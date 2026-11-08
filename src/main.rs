@@ -9,13 +9,12 @@ use eframe::egui;
 use egui::{Align, Color32, Layout, RichText, Rounding, Stroke, Vec2};
 use engine::{fetch_history, fetch_meta, spawn_run, Engine, Meta, RunRequest, SessionInfo};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Instant;
 
 const AGENTS: [&str; 3] = ["nyx", "build", "plan"];
-const EFFORTS: [&str; 5] = ["minimal", "low", "medium", "high", "max"];
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
@@ -106,6 +105,7 @@ struct OctoApp {
     session_id: Option<String>,
     sessions: Vec<SessionInfo>,
     models: Vec<String>,
+    efforts: HashMap<String, Vec<String>>,
     model: String,
     agent: String,
     effort: String,
@@ -141,6 +141,7 @@ impl OctoApp {
             session_id: None,
             sessions: Vec::new(),
             models: Vec::new(),
+            efforts: HashMap::new(),
             model: p.model,
             agent: if p.agent.trim().is_empty() {
                 AGENTS[0].to_string()
@@ -238,6 +239,7 @@ impl OctoApp {
             match m {
                 Meta::Models(list) => self.models = list,
                 Meta::Sessions(list) => self.sessions = list,
+                Meta::Efforts(map) => self.efforts = map,
                 Meta::History(msgs) => {
                     self.loading_history = false;
                     self.messages = msgs
@@ -528,30 +530,41 @@ impl OctoApp {
                     }
                 });
 
-            // Effort
-            let effort_label = if self.effort.is_empty() {
+            // Effort - zalezny od modelu. Niektore modele nie maja efortu.
+            let model_efforts = self.efforts.get(&self.model).cloned().unwrap_or_default();
+            let has_effort = !self.model.is_empty() && !model_efforts.is_empty();
+            // jesli aktualny effort nie pasuje do modelu - wyczysc
+            if !self.effort.is_empty() && !model_efforts.contains(&self.effort) {
+                self.effort.clear();
+                changed = true;
+            }
+            let effort_label = if !has_effort {
+                "effort: brak".to_string()
+            } else if self.effort.is_empty() {
                 "effort: domyslny".to_string()
             } else {
                 format!("effort: {}", self.effort)
             };
-            egui::ComboBox::from_id_salt("cb_effort")
-                .selected_text(RichText::new(effort_label).size(12.5))
-                .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_value(&mut self.effort, String::new(), "domyslny")
-                        .clicked()
-                    {
-                        changed = true;
-                    }
-                    for e in EFFORTS {
+            ui.add_enabled_ui(has_effort, |ui| {
+                egui::ComboBox::from_id_salt("cb_effort")
+                    .selected_text(RichText::new(effort_label).size(12.5))
+                    .show_ui(ui, |ui| {
                         if ui
-                            .selectable_value(&mut self.effort, e.to_string(), e)
+                            .selectable_value(&mut self.effort, String::new(), "domyslny")
                             .clicked()
                         {
                             changed = true;
                         }
-                    }
-                });
+                        for e in &model_efforts {
+                            if ui
+                                .selectable_value(&mut self.effort, e.clone(), e)
+                                .clicked()
+                            {
+                                changed = true;
+                            }
+                        }
+                    });
+            });
         });
         if changed {
             self.persist();

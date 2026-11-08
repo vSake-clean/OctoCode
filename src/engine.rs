@@ -1,6 +1,7 @@
 //! Silnik OctoCode: steruje `opencode` przez komendy CLI (bez HTTP API).
 //! Uruchamia `opencode run --format json` i parsuje strumien NDJSON na zdarzenia.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -240,31 +241,66 @@ pub struct HistMsg {
 pub enum Meta {
     Models(Vec<String>),
     Sessions(Vec<SessionInfo>),
+    /// Mapa "provider/model" -> lista dostepnych effortow (pusta = model nie ma efortu).
+    Efforts(HashMap<String, Vec<String>>),
     History(Vec<HistMsg>),
     HistoryError(String),
 }
 
+/// Czyta lokalny katalog modeli opencode (~/.cache/opencode/models.json) i buduje
+/// mape model -> dostepne efforty (z pola reasoning_options typu "effort").
+fn load_effort_map() -> Option<HashMap<String, Vec<String>>> {
+    let home = std::env::var("HOME").ok()?;
+    let p = PathBuf::from(home).join(".cache/opencode/models.json");
+    let s = std::fs::read_to_string(p).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&s).ok()?;
+    let obj = v.as_object()?;
+    let mut map = HashMap::new();
+    for (prov, pv) in obj {
+        let models = match pv.get("models").and_then(|m| m.as_object()) {
+            Some(m) => m,
+            None => continue,
+        };
+        for (mid, mv) in models {
+            let key = format!("{prov}/{mid}");
+            let mut efforts = Vec::new();
+            if let Some(opts) = mv.get("reasoning_options").and_then(|o| o.as_array()) {
+                for o in opts {
+                    if o.get("type").and_then(|t| t.as_str()) == Some("effort") {
+                        if let Some(vals) = o.get("values").and_then(|x| x.as_array()) {
+                            for val in vals {
+                                if let Some(vs) = val.as_str() {
+                                    efforts.push(vs.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            map.insert(key, efforts);
+        }
+    }
+    Some(map)
+}
+
 /// Pobiera liste modeli (`opencode models`) i liste sesji (`opencode session list`).
 pub fn fetch_meta(cwd: PathBuf, tx: Sender<Meta>) {
+    // Efforty: lokalny plik - w osobnym watku (parsowanie duzego JSON).
+    let tx_eff = tx.clone();
+    thread::spawn(move || {
+        if let Some(map) = load_effort_map() {
+            let _ = tx_eff.send(Meta::Efforts(map));
+        }
+    });
+    // Sesje (to glowna zawartosc sidebara) - najpierw, w osobnym watku.
+    let tx_sess = tx.clone();
+    let cwd_sess = cwd.clone();
     thread::spawn(move || {
         let bin = opencode_bin();
-
-        if let Ok(out) = Command::new(&bin).arg("models").current_dir(&cwd).output() {
-            let s = String::from_utf8_lossy(&out.stdout);
-            let models: Vec<String> = s
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty() && l.contains('/'))
-                .collect();
-            if !models.is_empty() {
-                let _ = tx.send(Meta::Models(models));
-            }
-        }
-
         if let Ok(out) = Command::new(&bin)
             .arg("session")
             .arg("list")
-            .current_dir(&cwd)
+            .current_dir(&cwd_sess)
             .output()
         {
             let s = String::from_utf8_lossy(&out.stdout);
@@ -282,7 +318,22 @@ pub fn fetch_meta(cwd: PathBuf, tx: Sender<Meta>) {
                     v.push(SessionInfo { id, title, date });
                 }
             }
-            let _ = tx.send(Meta::Sessions(v));
+            let _ = tx_sess.send(Meta::Sessions(v));
+        }
+    });
+    // Modele - osobny watek (najwolniejsze, nie blokuje sesji).
+    thread::spawn(move || {
+        let bin = opencode_bin();
+        if let Ok(out) = Command::new(&bin).arg("models").current_dir(&cwd).output() {
+            let s = String::from_utf8_lossy(&out.stdout);
+            let models: Vec<String> = s
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty() && l.contains('/'))
+                .collect();
+            if !models.is_empty() {
+                let _ = tx.send(Meta::Models(models));
+            }
         }
     });
 }
@@ -342,6 +393,12 @@ fn parse_history(s: &str) -> Option<Vec<HistMsg>> {
                         .unwrap_or("tool");
                     tools.push(name.to_string());
                 }
+            }
+        }
+        // Wiadomosci uzytkownika trzymaja tekst w polu top-level "text".
+        if text.trim().is_empty() {
+            if let Some(t) = m.get("text").and_then(|x| x.as_str()) {
+                text = t.to_string();
             }
         }
         let text = clean_text(&text);
