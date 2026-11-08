@@ -39,3 +39,7 @@ Stan (sesje, model, katalog) zapisywany w `~/.local/share/octocode/state.json`.
 
 - **Enter** — wyslij, **Shift+Enter** — nowa linia
 - **Ctrl+N** — nowy czat
+
+## Dodatkowe
+
+- `OCTO_OPEN=ses_...` otwiera konkretna sesje od razu po starcie (pomocne do podgladu).
