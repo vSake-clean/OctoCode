@@ -133,12 +133,19 @@ impl OctoApp {
         let (meta_tx, meta_rx) = channel();
         // Pobierz modele i liste sesji w tle (CLI).
         fetch_meta(PathBuf::from(&cwd), meta_tx.clone());
+        // Opcjonalnie otworz konkretna sesje na starcie (OCTO_OPEN=ses_...).
+        let open_id = std::env::var("OCTO_OPEN")
+            .ok()
+            .filter(|s| s.starts_with("ses"));
+        if let Some(ref id) = open_id {
+            fetch_history(id.clone(), PathBuf::from(&cwd), meta_tx.clone());
+        }
         OctoApp {
             messages: Vec::new(),
             input: String::new(),
             busy: false,
             rx: None,
-            session_id: None,
+            session_id: open_id.clone(),
             sessions: Vec::new(),
             models: Vec::new(),
             efforts: HashMap::new(),
@@ -157,7 +164,7 @@ impl OctoApp {
             err_banner: None,
             meta_tx,
             meta_rx,
-            loading_history: false,
+            loading_history: open_id.is_some(),
         }
     }
 
@@ -834,6 +841,12 @@ fn draw_message(ui: &mut egui::Ui, m: &Message, thinking: bool) {
         Layout::left_to_right(Align::TOP)
     };
 
+    // Szerokosc dostepna w kolumnie; dymek nigdy nie przekracza panelu.
+    let full_w = ui.available_width();
+    let avatar_w = if is_user { 0.0 } else { 40.0 }; // 34 maskotka + 6 odstep
+    // maks. szerokosc tresci dymka (reszta to marginesy + awatar)
+    let max_content = ((full_w - avatar_w) * 0.80).clamp(120.0, 600.0);
+
     ui.with_layout(align, |ui| {
         // maskotka przy asystencie
         if !is_user {
@@ -855,26 +868,29 @@ fn draw_message(ui: &mut egui::Ui, m: &Message, thinking: bool) {
                 Stroke::new(1.0_f32, theme::ACCENT_DIM.linear_multiply(0.35))
             })
             .show(ui, |ui| {
-                ui.set_max_width(ui.available_width().min(640.0));
-                // narzedzia
-                if !m.tools.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        for tc in &m.tools {
-                            tool_chip(ui, tc);
-                        }
-                    });
-                    ui.add_space(6.0);
-                }
-                if thinking && m.content.trim().is_empty() {
-                    let dots = thinking_dots(ui);
-                    ui.label(
-                        RichText::new(format!("osmiorniczka mysli{dots}"))
-                            .italics()
-                            .color(theme::TEXT_MUTED),
-                    );
-                } else {
-                    render_markdownish(ui, &m.content, is_user);
-                }
+                ui.set_max_width(max_content);
+                // WAZNE: wymus uklad pionowy w dymku (Frame dziedziczy poziomy
+                // uklad rodzica, przez co tekst by sie nie zawijal i wychodzil za okno).
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    if !m.tools.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            for tc in &m.tools {
+                                tool_chip(ui, tc);
+                            }
+                        });
+                    }
+                    if thinking && m.content.trim().is_empty() {
+                        let dots = thinking_dots(ui);
+                        ui.label(
+                            RichText::new(format!("osmiorniczka mysli{dots}"))
+                                .italics()
+                                .color(theme::TEXT_MUTED),
+                        );
+                    } else {
+                        render_markdownish(ui, &m.content);
+                    }
+                });
             });
     });
 }
@@ -902,16 +918,23 @@ fn thinking_dots(ui: &egui::Ui) -> String {
 }
 
 /// Prosty renderer: wykrywa bloki ``` i renderuje je monospace, reszta jako tekst.
-fn render_markdownish(ui: &mut egui::Ui, content: &str, user: bool) {
-    let text_col = if user { theme::TEXT } else { theme::TEXT };
+/// Wszystko zawija sie do szerokosci dymka (brak wychodzenia za okno).
+fn render_markdownish(ui: &mut egui::Ui, content: &str) {
     let mut in_code = false;
     let mut buf = String::new();
 
     let flush_text = |ui: &mut egui::Ui, buf: &mut String| {
-        if !buf.is_empty() {
-            ui.label(RichText::new(buf.trim_end_matches('\n')).color(text_col).size(15.0));
-            buf.clear();
+        if !buf.trim().is_empty() {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(buf.trim_end_matches('\n'))
+                        .color(theme::TEXT)
+                        .size(15.0),
+                )
+                .wrap(),
+            );
         }
+        buf.clear();
     };
     let flush_code = |ui: &mut egui::Ui, buf: &mut String| {
         let code = buf.trim_end_matches('\n').to_string();
@@ -920,6 +943,7 @@ fn render_markdownish(ui: &mut egui::Ui, content: &str, user: bool) {
             .rounding(Rounding::same(8.0))
             .inner_margin(egui::Margin::same(10.0))
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.add(
                     egui::Label::new(
                         RichText::new(code)
