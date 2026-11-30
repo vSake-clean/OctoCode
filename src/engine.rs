@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 use std::thread;
 
 /// Zdarzenia plynace ze strumienia opencode do UI.
@@ -15,8 +17,14 @@ pub enum Engine {
     Session(String),
     /// Model zaczyna krok pracy.
     StepStart,
-    /// Wywolanie narzedzia (np. edycja pliku, bash).
-    Tool { name: String, status: String },
+    /// Wywolanie narzedzia (np. edycja pliku, bash) - z wejsciem i wynikiem.
+    Tool {
+        id: String,
+        name: String,
+        status: String,
+        input: serde_json::Value,
+        output: String,
+    },
     /// Blok rozumowania / "myslenia".
     Reasoning(String),
     /// Finalny tekst odpowiedzi asystenta (czesc o danym id).
@@ -29,6 +37,12 @@ pub enum Engine {
     Done(i32),
     /// Blad uruchomienia procesu.
     Error(String),
+    /// Biezacy status do paska (np. czekanie na rozszerzenie przegladarki).
+    Status(String),
+    /// Ile znakow ruchu w czacie DeepSeek od ostatniego pelnego promptu agenta.
+    DsTraffic(usize),
+    /// Adres biezacego czatu na chat.deepseek.com (do kontynuowania zapisanej rozmowy).
+    DsChatUrl(String),
 }
 
 /// Znajdz binarke opencode: najpierw ~/.opencode/bin/opencode, potem PATH.
@@ -51,8 +65,86 @@ pub struct RunRequest {
     pub cwd: PathBuf,
 }
 
+/// Uchwyt do dzialajacego `opencode run` - pozwala go przerwac.
+#[derive(Clone, Default)]
+pub struct RunHandle {
+    pid: Arc<AtomicU32>,
+    /// Flaga anulowania (silnik DeepSeek nie ma procesu do zabicia).
+    pub cancel: Arc<AtomicBool>,
+    /// Zabij tylko biezaca komende (silnik DeepSeek) i kontynuuj petle agenta.
+    pub skip: Arc<AtomicBool>,
+    /// Decyzja uzytkownika o komendzie czekajacej na zatwierdzenie (silnik DeepSeek):
+    /// 0 = brak decyzji, 1 = uruchom, 2 = odrzuc.
+    pub approval: Arc<std::sync::atomic::AtomicU8>,
+}
+
+impl RunHandle {
+    /// Przerywa proces opencode razem z jego dziecmi (cala grupa procesow).
+    pub fn stop(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        let pid = self.pid.load(Ordering::SeqCst);
+        if pid == 0 {
+            return;
+        }
+        let kill = |sig: &str| {
+            let _ = Command::new("kill")
+                .arg(sig)
+                .arg("--")
+                .arg(format!("-{pid}"))
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        };
+        kill("-TERM");
+        // gdyby cos zignorowalo SIGTERM - dobij po chwili
+        let pid_arc = self.pid.clone();
+        thread::spawn(move || {
+            thread::sleep(std::time::Duration::from_millis(1500));
+            if pid_arc.load(Ordering::SeqCst) == pid {
+                let _ = Command::new("kill")
+                    .arg("-KILL")
+                    .arg("--")
+                    .arg(format!("-{pid}"))
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        });
+    }
+}
+
+/// Wynik narzedzia: `state.output`, `state.metadata.output` albo tekst z `state.content`.
+fn tool_output(state: &serde_json::Value) -> String {
+    if let Some(o) = state.get("output").and_then(|x| x.as_str()) {
+        return o.to_string();
+    }
+    if let Some(o) = state
+        .get("metadata")
+        .and_then(|m| m.get("output"))
+        .and_then(|x| x.as_str())
+    {
+        return o.to_string();
+    }
+    let mut out = String::new();
+    if let Some(arr) = state.get("content").and_then(|c| c.as_array()) {
+        for c in arr {
+            if let Some(t) = c.get("text").and_then(|x| x.as_str()) {
+                out.push_str(t);
+            }
+        }
+    }
+    if out.is_empty() {
+        if let Some(e) = state.get("error").and_then(|x| x.as_str()) {
+            out = e.to_string();
+        }
+    }
+    out
+}
+
 /// Uruchamia `opencode run` w osobnym watku i strumieniuje zdarzenia kanalem.
-pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) {
+pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) -> RunHandle {
+    let handle = RunHandle::default();
+    let pid_slot = handle.pid.clone();
     thread::spawn(move || {
         let bin = opencode_bin();
         let mut cmd = Command::new(bin);
@@ -80,6 +172,12 @@ pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) {
         cmd.stderr(Stdio::piped());
         // Upewnij sie, ze opencode nie probuje trybu interaktywnego.
         cmd.env("CI", "1");
+        // Wlasna grupa procesow - Stop zabija opencode razem z dziecmi.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -90,6 +188,7 @@ pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) {
                 return;
             }
         };
+        pid_slot.store(child.id(), Ordering::SeqCst);
 
         // Watek czytajacy stderr.
         if let Some(err) = child.stderr.take() {
@@ -184,14 +283,22 @@ pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) {
                                 .or_else(|| part.get("name").and_then(|x| x.as_str()))
                                 .unwrap_or("tool")
                                 .to_string();
-                            let status = part
-                                .get("state")
-                                .and_then(|s| s.get("status"))
+                            let state = part.get("state").cloned().unwrap_or_default();
+                            let status = state
+                                .get("status")
                                 .and_then(|x| x.as_str())
                                 .or_else(|| part.get("status").and_then(|x| x.as_str()))
                                 .unwrap_or("")
                                 .to_string();
-                            let _ = tx.send(Engine::Tool { name, status });
+                            let id = part
+                                .get("callID")
+                                .and_then(|x| x.as_str())
+                                .or_else(|| part.get("id").and_then(|x| x.as_str()))
+                                .unwrap_or("")
+                                .to_string();
+                            let input = state.get("input").cloned().unwrap_or_default();
+                            let output = tool_output(&state);
+                            let _ = tx.send(Engine::Tool { id, name, status, input, output });
                         }
                     }
                 }
@@ -199,8 +306,10 @@ pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) {
         }
 
         let code = child.wait().map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
+        pid_slot.store(0, Ordering::SeqCst);
         let _ = tx.send(Engine::Done(code));
     });
+    handle
 }
 
 /// Usuwa znaczniki modelu w rodzaju wiodacego "[N]" z tekstu odpowiedzi.
@@ -228,12 +337,23 @@ pub struct SessionInfo {
     pub date: String,
 }
 
+/// Wywolanie narzedzia z historii sesji.
+#[derive(Debug, Clone)]
+pub struct HistTool {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    pub input: serde_json::Value,
+    pub output: String,
+}
+
 /// Jedna wiadomosc z historii sesji.
 #[derive(Debug, Clone)]
 pub struct HistMsg {
     pub is_user: bool,
     pub text: String,
-    pub tools: Vec<String>,
+    pub tools: Vec<HistTool>,
+    pub reasoning: String,
 }
 
 /// Zdarzenia meta dostarczane do UI.
@@ -245,6 +365,29 @@ pub enum Meta {
     Efforts(HashMap<String, Vec<String>>),
     History(Vec<HistMsg>),
     HistoryError(String),
+    /// Wynik `opencode session delete` (Ok(id) albo blad).
+    Deleted(Result<String, String>),
+}
+
+/// Usuwa sesje (`opencode session delete <id>`).
+pub fn delete_session(id: String, cwd: PathBuf, tx: Sender<Meta>) {
+    thread::spawn(move || {
+        let res = Command::new(opencode_bin())
+            .arg("session")
+            .arg("delete")
+            .arg(&id)
+            .current_dir(&cwd)
+            .output();
+        let msg = match res {
+            Ok(o) if o.status.success() => Ok(id),
+            Ok(o) => Err(format!(
+                "nie udalo sie usunac sesji: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            )),
+            Err(e) => Err(format!("nie udalo sie usunac sesji: {e}")),
+        };
+        let _ = tx.send(Meta::Deleted(msg));
+    });
 }
 
 /// Czyta lokalny katalog modeli opencode (~/.cache/opencode/models.json) i buduje
@@ -342,15 +485,32 @@ pub fn fetch_meta(cwd: PathBuf, tx: Sender<Meta>) {
 pub fn fetch_history(id: String, cwd: PathBuf, tx: Sender<Meta>) {
     thread::spawn(move || {
         let bin = opencode_bin();
-        match Command::new(&bin)
+        // Eksport do pliku, nie do potoku: przy duzych sesjach opencode konczy
+        // proces zanim oprozni bufor potoku i JSON jest uciety.
+        let tmp = std::env::temp_dir().join(format!(
+            "octocode-export-{}-{}.json",
+            std::process::id(),
+            id
+        ));
+        let file = match std::fs::File::create(&tmp) {
+            Ok(f) => f,
+            Err(e) => {
+                let _ = tx.send(Meta::HistoryError(format!("export nieudany: {e}")));
+                return;
+            }
+        };
+        let res = Command::new(&bin)
             .arg("session")
             .arg("export")
             .arg(&id)
             .current_dir(&cwd)
-            .output()
-        {
-            Ok(o) => {
-                let s = String::from_utf8_lossy(&o.stdout);
+            .stdout(Stdio::from(file))
+            .stderr(Stdio::null())
+            .status();
+        let data = std::fs::read_to_string(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        match res.and(data) {
+            Ok(s) => {
                 match parse_history(&s) {
                     Some(msgs) => {
                         let _ = tx.send(Meta::History(msgs));
@@ -378,6 +538,7 @@ fn parse_history(s: &str) -> Option<Vec<HistMsg>> {
         let is_user = typ == "user";
         let mut text = String::new();
         let mut tools = Vec::new();
+        let mut reasoning = String::new();
         if let Some(content) = m.get("content").and_then(|c| c.as_array()) {
             for p in content {
                 let pt = p.get("type").and_then(|x| x.as_str()).unwrap_or("");
@@ -385,13 +546,31 @@ fn parse_history(s: &str) -> Option<Vec<HistMsg>> {
                     if let Some(t) = p.get("text").and_then(|x| x.as_str()) {
                         text.push_str(t);
                     }
+                } else if pt == "reasoning" || pt == "thinking" {
+                    if let Some(t) = p.get("text").and_then(|x| x.as_str()) {
+                        if !reasoning.is_empty() {
+                            reasoning.push_str("\n\n");
+                        }
+                        reasoning.push_str(t);
+                    }
                 } else if pt.contains("tool") {
                     let name = p
                         .get("tool")
                         .and_then(|x| x.as_str())
                         .or_else(|| p.get("name").and_then(|x| x.as_str()))
                         .unwrap_or("tool");
-                    tools.push(name.to_string());
+                    let state = p.get("state").cloned().unwrap_or_default();
+                    tools.push(HistTool {
+                        id: p.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                        name: name.to_string(),
+                        status: state
+                            .get("status")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        input: state.get("input").cloned().unwrap_or_default(),
+                        output: tool_output(&state),
+                    });
                 }
             }
         }
@@ -409,6 +588,7 @@ fn parse_history(s: &str) -> Option<Vec<HistMsg>> {
             is_user,
             text,
             tools,
+            reasoning,
         });
     }
     Some(out)

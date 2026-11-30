@@ -1,0 +1,1780 @@
+//! Silnik DeepSeek (bez API i bez tokena).
+//!
+//! OctoCode wystawia lokalny most HTTP (127.0.0.1:8767). Rozszerzenie Firefoksa
+//! pyta go o wiadomosci (/poll), wpisuje je w czat chat.deepseek.com i odsyla
+//! odpowiedzi (/reply). Komendy z blokow ```bash wykonuje OctoCode (poza agentem
+//! `plan` - tam komendy sa tylko pokazywane). Wynik wraca do DeepSeeka jako [WYNIK].
+//!
+//! Zabezpieczenie zamiast tokena: most przyjmuje wylacznie POST-y z naglowkiem
+//! Origin rozszerzenia (moz-extension://...). Zadna strona www nie moze go podrobic.
+
+use crate::engine::{Engine, RunHandle};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// W testach inny port - prawdziwe rozszerzenie Firefoksa odpytuje 8767 i podbieralo by zadania.
+const PORT: u16 = if cfg!(test) { 18767 } else { 8767 };
+/// Po tylu znakach ruchu w czacie DeepSeek (wiadomosci + odpowiedzi) wysylamy prompt agenta
+/// jeszcze raz - DeepSeek obcina poczatek dlugiej rozmowy i model zapomina instrukcje.
+pub const REPRIME_CHARS: usize = 40_000;
+const CMD_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_OUT: usize = 8000;
+
+// ============================== MOST (HTTP) ==============================
+
+#[derive(Clone)]
+struct Job {
+    id: u64,
+    text: String,
+    new_chat: bool,
+    /// adres czatu DeepSeek, na ktory rozszerzenie ma przejsc przed wyslaniem (kontynuacja rozmowy)
+    goto: Option<String>,
+    /// zalaczniki do wgrania do czatu: [{name, mime, b64}]
+    files: Vec<Value>,
+}
+
+#[derive(Clone, Default)]
+struct Reply {
+    text: String,
+    done: bool,
+    error: Option<String>,
+    /// adres strony DeepSeek, z ktorej przyszla odpowiedz
+    url: Option<String>,
+    rev: u64,
+}
+
+/// Kanaly: "main" (glowny czat) i "sub1".."sub3" (karty subagentow). Kazda karta
+/// DeepSeek odpytuje most jako jeden kanal i dostaje tylko jego zadania.
+#[derive(Default)]
+struct State {
+    next_id: u64,
+    pending: HashMap<String, Job>,
+    inflight: HashMap<String, Job>,
+    replies: HashMap<u64, Reply>,
+    last_id: HashMap<String, u64>,
+    cancelled: HashSet<u64>,
+    last_poll: HashMap<String, Instant>,
+    /// kiedy ostatnio poprosilismy rozszerzenie o otwarcie karty dla kanalu
+    spawned: HashMap<String, Instant>,
+    /// karty subagentow do zamkniecia (zamknie je rozszerzenie przy najblizszym /poll)
+    release: HashSet<String>,
+    /// pacing zadan subagentow (DeepSeek odpowiada "Messages too frequent"): odstep miedzy
+    /// kolejnymi wyslanymi zadaniami; rozszerzenie zglasza limit (/ratelimit), odstep rosnie
+    gap_ms: u64,
+    last_dispatch: Option<Instant>,
+}
+
+#[derive(Default)]
+pub struct Bridge {
+    st: Mutex<State>,
+    cv: Condvar,
+}
+
+static BRIDGE: OnceLock<Arc<Bridge>> = OnceLock::new();
+
+/// Zwraca globalny most; przy pierwszym wywolaniu startuje serwer.
+pub fn bridge() -> Arc<Bridge> {
+    BRIDGE
+        .get_or_init(|| {
+            let b = Arc::new(Bridge::default());
+            let bb = b.clone();
+            thread::spawn(move || serve(bb));
+            b
+        })
+        .clone()
+}
+
+/// Podstawowy odstep miedzy zadaniami subagentow wydawanymi kartom (w testach krotki).
+const BASE_GAP_MS: u64 = if cfg!(test) { 20 } else { 2500 };
+const MAX_GAP_MS: u64 = 30_000;
+
+/// Dozwolone nazwy kanalow (cokolwiek innego = "main").
+fn valid_chan(c: &str) -> bool {
+    c == "main"
+        || c.strip_prefix("sub")
+            .and_then(|n| n.parse::<u8>().ok())
+            .map_or(false, |n| (1..=MAX_AGENTS as u8).contains(&n) && !c.starts_with("sub0") && c.len() <= 5)
+}
+
+impl Bridge {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.st.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Rozszerzenie zyje (heartbeat z karty DeepSeek).
+    fn touch(&self, chan: &str) {
+        self.lock().last_poll.insert(chan.to_string(), Instant::now());
+    }
+
+    /// Czy rozszerzenie odpytywalo most / wyslalo ping w ostatnich 30 s.
+    pub fn connected(&self) -> bool {
+        self.lock()
+            .last_poll
+            .values()
+            .any(|t| t.elapsed() < Duration::from_secs(30))
+    }
+
+    fn submit(
+        &self,
+        chan: &str,
+        text: String,
+        new_chat: bool,
+        goto: Option<String>,
+        files: Vec<Value>,
+    ) -> u64 {
+        let mut g = self.lock();
+        g.next_id += 1;
+        let id = g.next_id;
+        if let Some(old) = g.last_id.insert(chan.to_string(), id) {
+            g.replies.remove(&old);
+        }
+        // karta tego kanalu nie zyje (zamknieta/nigdy nie otwarta): pozwol od razu poprosic o nowa
+        if g.last_poll.get(chan).map_or(true, |t| t.elapsed() > Duration::from_secs(30)) {
+            g.spawned.remove(chan);
+        }
+        g.release.remove(chan);
+        g.pending.insert(chan.to_string(), Job { id, text, new_chat, goto, files });
+        g.inflight.remove(chan);
+        self.cv.notify_all();
+        id
+    }
+
+    fn cancel(&self, id: u64) {
+        let mut g = self.lock();
+        g.cancelled.insert(id);
+        g.pending.retain(|_, j| j.id != id);
+        g.inflight.retain(|_, j| j.id != id);
+        self.cv.notify_all();
+    }
+
+    /// Czeka do 300 ms na nowa wersje odpowiedzi na zadanie `id`.
+    fn wait_reply(&self, id: u64, seen: u64) -> Option<Reply> {
+        let deadline = Instant::now() + Duration::from_millis(300);
+        let mut g = self.lock();
+        loop {
+            if let Some(r) = g.replies.get(&id) {
+                if r.rev != seen {
+                    return Some(r.clone());
+                }
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            g = self
+                .cv
+                .wait_timeout(g, deadline - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+
+    /// Long-poll karty (kanalu): czeka do 20 s na zadanie. Zwraca tez kanaly subagentow,
+    /// ktore maja zadanie, ale nie maja jeszcze otwartej karty (rozszerzenie ja otworzy).
+    /// Rozszerzenie dostalo od DeepSeeka "Messages too frequent": zwolnij tempo subagentow.
+    fn rate_limited(&self) {
+        let mut g = self.lock();
+        let cur = if g.gap_ms == 0 { BASE_GAP_MS } else { g.gap_ms };
+        g.gap_ms = (cur * 2).min(MAX_GAP_MS);
+        g.last_dispatch = Some(Instant::now());
+        self.cv.notify_all();
+    }
+
+    fn release(&self, chan: &str) {
+        let mut g = self.lock();
+        g.release.insert(chan.to_string());
+        self.cv.notify_all();
+    }
+
+    fn poll(&self, chan: &str) -> (Option<Job>, Vec<String>, bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut g = self.lock();
+        loop {
+            g.last_poll.insert(chan.to_string(), Instant::now());
+            if g.pending.contains_key(chan) {
+                let gap = Duration::from_millis(if g.gap_ms == 0 { BASE_GAP_MS } else { g.gap_ms });
+                let wait = if chan.starts_with("sub") {
+                    g.last_dispatch.map_or(Duration::ZERO, |t| gap.saturating_sub(t.elapsed()))
+                } else {
+                    Duration::ZERO
+                };
+                if wait.is_zero() {
+                    let j = g.pending.remove(chan).unwrap();
+                    g.inflight.insert(chan.to_string(), j.clone());
+                    if chan.starts_with("sub") {
+                        g.last_dispatch = Some(Instant::now());
+                    }
+                    return (Some(j), Vec::new(), false);
+                }
+                // poczekaj na swoja kolej (nie dluzej niz do konca long-polla)
+                let until = deadline.min(Instant::now() + wait);
+                let now = Instant::now();
+                if now < until {
+                    g = self.cv.wait_timeout(g, until - now).unwrap_or_else(|e| e.into_inner()).0;
+                    continue;
+                }
+            }
+            if g.release.remove(chan) {
+                g.last_poll.remove(chan);
+                g.spawned.remove(chan);
+                return (None, Vec::new(), true);
+            }
+            let stale: Vec<String> = g
+                .pending
+                .keys()
+                .filter(|c| {
+                    c.as_str() != chan
+                        && c.starts_with("sub")
+                        && g.last_poll.get(*c).map_or(true, |t| t.elapsed() > Duration::from_secs(30))
+                        && g.spawned.get(*c).map_or(true, |t| t.elapsed() > Duration::from_secs(120))
+                })
+                .cloned()
+                .collect();
+            if !stale.is_empty() {
+                for c in &stale {
+                    g.spawned.insert(c.clone(), Instant::now());
+                }
+                return (None, stale, false);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return (None, Vec::new(), false);
+            }
+            g = self
+                .cv
+                .wait_timeout(g, deadline - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+
+    /// Rozszerzenie musi przeladowac strone (nowy czat) - oddaj zadanie bez flagi new_chat.
+    fn requeue(&self, id: u64) {
+        let mut g = self.lock();
+        let chan = g.inflight.iter().find(|(_, j)| j.id == id).map(|(c, _)| c.clone());
+        if let Some(c) = chan {
+            if let Some(mut j) = g.inflight.remove(&c) {
+                j.new_chat = false;
+                j.goto = None;
+                g.pending.insert(c, j);
+            }
+        }
+        self.cv.notify_all();
+    }
+
+    /// Zapisuje (czesciowa) odpowiedz. Zwraca true, gdy zadanie anulowano.
+    fn post_reply(
+        &self,
+        id: u64,
+        text: String,
+        done: bool,
+        error: Option<String>,
+        url: Option<String>,
+    ) -> bool {
+        let mut g = self.lock();
+        if g.cancelled.contains(&id) {
+            return true;
+        }
+        if done && error.is_none() && g.gap_ms > BASE_GAP_MS {
+            g.gap_ms = (g.gap_ms * 9 / 10).max(BASE_GAP_MS);
+        }
+        let rev = g.replies.get(&id).map_or(0, |r| r.rev) + 1;
+        g.replies.insert(id, Reply { text, done, error, url, rev });
+        self.cv.notify_all();
+        false
+    }
+}
+
+fn serve(b: Arc<Bridge>) {
+    let l = match TcpListener::bind(("127.0.0.1", PORT)) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("[deepseek] nie moge otworzyc 127.0.0.1:{PORT}: {e}");
+            return;
+        }
+    };
+    for s in l.incoming().flatten() {
+        let b = b.clone();
+        thread::spawn(move || handle(b, s));
+    }
+}
+
+fn respond(w: &mut TcpStream, code: u16, body: &str, origin: &str) {
+    let reason = match code {
+        200 => "OK",
+        204 => "No Content",
+        403 => "Forbidden",
+        404 => "Not Found",
+        _ => "Error",
+    };
+    let cors = if origin.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Access-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Headers: Content-Type\r\n\
+             Access-Control-Allow-Methods: POST, OPTIONS\r\nAccess-Control-Allow-Private-Network: true\r\n"
+        )
+    };
+    let msg = format!(
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{cors}Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = w.write_all(msg.as_bytes());
+}
+
+fn handle(b: Arc<Bridge>, stream: TcpStream) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let mut w = match stream.try_clone() {
+        Ok(w) => w,
+        Err(_) => return,
+    };
+    let mut r = BufReader::new(stream);
+    let mut line = String::new();
+    if r.read_line(&mut line).unwrap_or(0) == 0 {
+        return;
+    }
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let path = parts.next().unwrap_or("").to_string();
+    let mut len = 0usize;
+    let mut origin = String::new();
+    loop {
+        let mut h = String::new();
+        if r.read_line(&mut h).unwrap_or(0) == 0 {
+            return;
+        }
+        let h = h.trim_end();
+        if h.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = h.split_once(':') {
+            let v = v.trim();
+            match k.to_ascii_lowercase().as_str() {
+                "content-length" => len = v.parse().unwrap_or(0),
+                "origin" => origin = v.to_string(),
+                _ => {}
+            }
+        }
+    }
+    let ok_origin =
+        origin.starts_with("moz-extension://") || origin.starts_with("chrome-extension://");
+    if !ok_origin {
+        eprintln!("[deepseek] odrzucono zadanie, origin={origin:?}");
+        respond(&mut w, 403, r#"{"error":"forbidden"}"#, "");
+        return;
+    }
+    if method == "OPTIONS" {
+        respond(&mut w, 204, "", &origin);
+        return;
+    }
+    if method != "POST" || len > 4_000_000 {
+        respond(&mut w, 403, r#"{"error":"forbidden"}"#, &origin);
+        return;
+    }
+    let mut body = vec![0u8; len];
+    if r.read_exact(&mut body).is_err() {
+        return;
+    }
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let id = v.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
+    // kanal wstawia rozszerzenie (po karcie, z ktorej przyszlo zapytanie)
+    let chan = v
+        .get("chan")
+        .and_then(|x| x.as_str())
+        .filter(|c| valid_chan(c))
+        .unwrap_or("main")
+        .to_string();
+    let out = match path.as_str() {
+        "/poll" => {
+            let (job, spawn, close) = b.poll(&chan);
+            match job {
+                Some(j) => json!({"job": {"id": j.id, "text": j.text, "new_chat": j.new_chat,
+                                           "goto": j.goto, "files": j.files}, "spawn": spawn}),
+                None => json!({"job": null, "spawn": spawn, "close": close}),
+            }
+        }
+        "/ping" => {
+            b.touch(&chan);
+            json!({"ok": true})
+        }
+        "/ratelimit" => {
+            b.rate_limited();
+            json!({"ok": true})
+        }
+        "/requeue" => {
+            b.requeue(id);
+            json!({"ok": true})
+        }
+        "/reply" => {
+            let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let done = v.get("done").and_then(|x| x.as_bool()).unwrap_or(false);
+            let err = v.get("error").and_then(|x| x.as_str()).map(|s| s.to_string());
+            let url = v.get("url").and_then(|x| x.as_str()).map(|s| s.to_string());
+            json!({"cancel": b.post_reply(id, text, done, err, url)})
+        }
+        _ => {
+            respond(&mut w, 404, r#"{"error":"not found"}"#, &origin);
+            return;
+        }
+    };
+    respond(&mut w, 200, &out.to_string(), &origin);
+}
+
+// ============================== PROMPTY ==============================
+
+fn protocol(cwd: &str, sub: bool) -> String {
+    let delegate = if sub {
+        ""
+    } else {
+        "- Niezalezne, czasochlonne zadania mozesz zlecic subagentom: blok ```subagent z trescia zadania. Mozesz zlecic wiele zadan naraz (do 50 blokow w jednej odpowiedzi): OctoCode uruchamia je rownolegle, reszta czeka w kolejce. Subagent ma wlasny czat BEZ historii - zadanie musi byc samodzielne (sciezki, cel, oczekiwany wynik, jaka rola: research, kod, testy...). Dwoch subagentow nie powinno edytowac tego samego pliku. Po bloku subagent ZATRZYMAJ SIE: wyniki wroca jako [WYNIK SUBAGENTA]. Uzywaj ich do badan, przegladow, rownoleglych poprawek - nie do drobiazgow.\n"
+    };
+    format!(
+        "Jestes agentem programistycznym w aplikacji OctoCode. Srodowisko uzytkownika: Linux, katalog roboczy: {cwd}.\n\n\
+PROTOKOL NARZEDZI:\n\
+- Polecenia terminala zapisuj w blokach ```bash. Tylko bloki ```bash sa traktowane jako polecenia; przyklady kodu, ktorych nie chcesz uruchamiac, dawaj jako ```text lub w innym jezyku.\n\
+- Gdy polecenia sa wykonywane, po bloku bash ZATRZYMAJ SIE i czekaj. Wynik wroci w nastepnej wiadomosci zaczynajacej sie od [WYNIK].\n\
+- Kazda komenda ma limit 60 s, potem jest zabijana (dostaniesz wynik z czescia wyjscia i znacznikiem [TIMEOUT]). Procesy dlugo dzialajace (serwery, petle, watch, tail -f, ping) uruchamiaj w tle: nohup komenda > log.txt 2>&1 &  i sprawdzaj log osobna komenda, albo ogranicz je przez `timeout 10 komenda`.\n\
+- Katalog roboczy zachowuje sie miedzy komendami (cd dziala). Pliki tworz przez heredoc (cat > plik <<'EOF' ... EOF). Nie uzywaj polecen interaktywnych (vim, nano, less) ani wymagajacych potwierdzenia (uzywaj -y).\n\
+- Dlugosc komendy nie jest ograniczona - nawet bardzo dlugie pliki wpisuj jednym heredocem. Jesli tresc zawiera potrojne backticki (```), otocz caly blok bash czterema: ````bash ... ````.\n\
+- Gdy zadanie jest skonczone, podsumuj je krotko BEZ bloku bash.\n\
+{delegate}\
+- Odpowiadaj w jezyku uzytkownika."
+    )
+}
+
+const BUILD_MODE: &str = "TRYB BUILD: polecenia z blokow ```bash sa wykonywane automatycznie. Realizuj zadanie do konca samodzielnie: czytaj, edytuj, uruchamiaj, testuj. Przed komendami destrukcyjnymi (rm -rf, git reset --hard, force push) najpierw zapytaj o zgode.";
+
+const PLAN_MODE: &str = "TRYB PLAN: tylko analizujesz i planujesz. Polecenia z blokow ```bash NIE sa wykonywane - OctoCode jedynie pokazuje je uzytkownikowi, wiec nie oczekuj wiadomosci [WYNIK] i nie zgaduj wynikow. Zaproponuj plan krok po kroku i wypisz komendy, ktore uruchomilbys w trybie build.";
+
+/// Usuwa front-matter YAML (--- ... ---) z poczatku pliku agenta.
+fn strip_frontmatter(s: &str) -> &str {
+    let t = s.trim_start();
+    if let Some(rest) = t.strip_prefix("---") {
+        if let Some(end) = rest.find("\n---") {
+            let after = &rest[end + 4..];
+            return after.trim_start_matches(|c| c != '\n').trim_start();
+        }
+    }
+    s
+}
+
+/// Buduje prompt agenta. Prompt nyx jest czytany z pliku dopiero tu, w czasie dzialania,
+/// i trafia wylacznie do czatu DeepSeek - nigdy do interfejsu ani logow.
+fn build_prompt(agent: &str, cwd: &str, sub: bool) -> Result<String, String> {
+    let mode = match agent {
+        "plan" => PLAN_MODE.to_string(),
+        "build" => BUILD_MODE.to_string(),
+        _ => {
+            let home = std::env::var("HOME").map_err(|_| "brak $HOME".to_string())?;
+            let p = PathBuf::from(home).join(".config/opencode/agents/nyx.md");
+            let raw = std::fs::read_to_string(&p)
+                .map_err(|_| "nie moge wczytac promptu agenta nyx".to_string())?;
+            format!(
+                "{}\n\nPolecenia z blokow ```bash sa wykonywane automatycznie.",
+                strip_frontmatter(&raw)
+            )
+        }
+    };
+    Ok(format!("{}\n\n{}", protocol(cwd, sub), mode))
+}
+
+// ============================== PARSOWANIE / WYKONANIE ==============================
+
+/// Wyciaga zawartosc zamknietych blokow ```bash/sh/shell/zsh.
+fn bash_blocks(text: &str) -> Vec<String> {
+    blocks_of(text, &["bash", "sh", "shell", "zsh"])
+}
+
+/// Zamkniete bloki ```subagent - zadania dla subagentow.
+fn subagent_blocks(text: &str) -> Vec<String> {
+    blocks_of(text, &["subagent"])
+}
+
+fn blocks_of(text: &str, langs: &[&str]) -> Vec<String> {
+    // (czy wykonywalny, dlugosc plotka, glebokosc wewnetrznych blokow ```jezyk, tresc)
+    let mut out = Vec::new();
+    let mut cur: Option<(bool, usize, usize, String)> = None;
+    for line in text.lines() {
+        let t = line.trim_start();
+        let ticks = t.chars().take_while(|&c| c == '`').count();
+        let rest = t[ticks..].trim();
+        let is_fence = ticks >= 3;
+        match cur.as_mut() {
+            None => {
+                if is_fence {
+                    let exec = langs.contains(&rest.to_lowercase().as_str());
+                    cur = Some((exec, ticks, 0, String::new()));
+                }
+            }
+            Some((exec, n, depth, body)) => {
+                if is_fence && rest.is_empty() && ticks >= *n {
+                    if *depth > 0 {
+                        // koniec wewnetrznego bloku (np. markdown wpisywany do pliku)
+                        *depth -= 1;
+                    } else {
+                        if *exec && !body.trim().is_empty() {
+                            out.push(body.trim_end().to_string());
+                        }
+                        cur = None;
+                        continue;
+                    }
+                } else if is_fence && !rest.is_empty() && *n == 3 {
+                    // wewnetrzny otwierajacy ```jezyk - nie zamyka zewnetrznego bloku
+                    *depth += 1;
+                }
+                body.push_str(line);
+                body.push('\n');
+            }
+        }
+    }
+    out
+}
+
+fn kill_group(pid: u32) {
+    let _ = Command::new("kill")
+        .args(["-KILL", "--", &format!("-{pid}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Wykonuje komende w `bash -c`; zachowuje katalog roboczy miedzy wywolaniami.
+fn run_cmd(
+    cmd: &str,
+    cwd: &mut PathBuf,
+    cancel: &AtomicBool,
+    skip: &AtomicBool,
+    on_out: &mut dyn FnMut(String),
+) -> (i32, String) {
+    skip.store(false, Ordering::SeqCst);
+    let script = format!("exec 2>&1\n{cmd}\n__rc=$?\necho \"__CWD__$PWD\"\nexit $__rc");
+    let mut c = Command::new("bash");
+    c.arg("-c")
+        .arg(script)
+        .current_dir(&*cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        c.process_group(0);
+    }
+    let mut child = match c.spawn() {
+        Ok(c) => c,
+        Err(e) => return (127, format!("nie udalo sie uruchomic bash: {e}")),
+    };
+    let mut pipe = child.stdout.take().expect("stdout");
+    let (btx, brx) = channel::<Vec<u8>>();
+    thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = pipe.read(&mut buf) {
+            if n == 0 || btx.send(buf[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+
+    let start = Instant::now();
+    let mut out: Vec<u8> = Vec::new();
+    let mut rc = -1;
+    let mut note = "";
+    let mut emitted = (0usize, Instant::now());
+    loop {
+        while let Ok(ch) = brx.try_recv() {
+            if out.len() < 2_000_000 {
+                out.extend(ch);
+            }
+        }
+        // wyjscie na zzywo (ostatnie ~4000 znakow) co 500 ms, gdy cos przybylo
+        if out.len() != emitted.0 && emitted.1.elapsed() > Duration::from_millis(500) {
+            let s = String::from_utf8_lossy(&out);
+            let chars: Vec<char> = s.chars().collect();
+            let from = chars.len().saturating_sub(4000);
+            on_out(chars[from..].iter().collect());
+            emitted = (out.len(), Instant::now());
+        }
+        match child.try_wait() {
+            Ok(Some(st)) => {
+                rc = st.code().unwrap_or(-1);
+                thread::sleep(Duration::from_millis(100));
+                while let Ok(ch) = brx.try_recv() {
+                    if out.len() < 2_000_000 {
+                        out.extend(ch);
+                    }
+                }
+                break;
+            }
+            Ok(None) => {}
+            Err(_) => break,
+        }
+        let cancelled = cancel.load(Ordering::SeqCst);
+        let skipped = skip.load(Ordering::SeqCst);
+        if cancelled || skipped || start.elapsed() > CMD_TIMEOUT {
+            kill_group(child.id());
+            let _ = child.wait();
+            thread::sleep(Duration::from_millis(100));
+            while let Ok(ch) = brx.try_recv() {
+                if out.len() < 2_000_000 {
+                    out.extend(ch);
+                }
+            }
+            if cancelled {
+                rc = 124;
+                note = "\n[PRZERWANO]";
+            } else if skipped {
+                rc = 130;
+                note = "\n[POMINIETO przez uzytkownika - komenda zabita]";
+            } else {
+                rc = 124;
+                note = "\n[TIMEOUT po 60s - komenda zabita. Dlugo dzialajace procesy uruchamiaj w tle: nohup ... > log 2>&1 &]";
+            }
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    let s = String::from_utf8_lossy(&out).to_string();
+    let mut lines: Vec<&str> = s.lines().collect();
+    if let Some(i) = lines.iter().rposition(|l| l.starts_with("__CWD__")) {
+        let dir = PathBuf::from(&lines[i][7..]);
+        if dir.is_dir() {
+            *cwd = dir;
+        }
+        lines.remove(i);
+    }
+    let mut text = lines.join("\n").trim().to_string();
+    text.push_str(note);
+    if text.chars().count() > MAX_OUT {
+        let head: String = text.chars().take(MAX_OUT / 2).collect();
+        let tail: Vec<char> = text.chars().rev().take(MAX_OUT / 2).collect();
+        let tail: String = tail.into_iter().rev().collect();
+        text = format!("{head}\n...[ucieto]...\n{tail}");
+    }
+    (rc, text)
+}
+
+// ============================== PETLA AGENTA ==============================
+
+#[derive(Default)]
+pub struct DsRequest {
+    pub text: String,
+    pub agent: String,
+    pub cwd: PathBuf,
+    /// pierwsza wiadomosc rozmowy: rozszerzenie otwiera nowy czat DeepSeek
+    pub new_chat: bool,
+    /// dolacz prompt agenta (pierwsza wiadomosc, zmiana agenta albo ponowne przypomnienie)
+    pub send_prompt: bool,
+    /// to ponowne przypomnienie tego samego agenta (rozmowa urosla), nie zmiana trybu
+    pub reprime: bool,
+    /// ruch w czacie od ostatniego pelnego promptu (znaki)
+    pub since_prime: usize,
+    /// adres zapisanego czatu DeepSeek, do ktorego rozszerzenie ma wrocic (tylko pierwszy krok)
+    pub chat_url: Option<String>,
+    /// build/nyx: kazda komenda czeka na zatwierdzenie uzytkownika
+    pub approve: bool,
+    /// tylko odpowiedz tekstowa (np. /compact): komendy z odpowiedzi nigdy nie sa uruchamiane
+    pub dry: bool,
+    /// kanal karty DeepSeek: pusty = "main", "sub1".."sub3" = subagent
+    pub chan: String,
+    /// to subagent: nie moze zlecac kolejnych subagentow
+    pub sub: bool,
+    /// zalaczniki do wgrania do czatu (tylko pierwszy krok): [{name, mime, b64}]
+    pub files: Vec<Value>,
+    /// ile subagentow moze dzialac naraz (0 = domyslnie 3)
+    pub max_agents: usize,
+}
+
+impl DsRequest {
+    fn chan_name(&self) -> &str {
+        if valid_chan(&self.chan) { &self.chan } else { "main" }
+    }
+}
+
+static APPROVAL_LOCK: Mutex<()> = Mutex::new(());
+
+/// Jak `await_approval`, ale tylko jedna komenda naraz (subagenci dziela jeden przycisk).
+fn await_approval_locked(approval: &AtomicU8, cancel: &AtomicBool) -> Option<bool> {
+    let _g = loop {
+        if cancel.load(Ordering::SeqCst) {
+            return None;
+        }
+        match APPROVAL_LOCK.try_lock() {
+            Ok(g) => break g,
+            Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+            Err(_) => thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    await_approval(approval, cancel)
+}
+
+/// Czeka na decyzje uzytkownika. Some(true) = uruchom, Some(false) = odrzuc, None = anulowano.
+fn await_approval(approval: &AtomicU8, cancel: &AtomicBool) -> Option<bool> {
+    approval.store(0, Ordering::SeqCst);
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            return None;
+        }
+        match approval.swap(0, Ordering::SeqCst) {
+            1 => return Some(true),
+            2 => return Some(false),
+            _ => thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
+/// Tylko adresy czatow DeepSeek - nic poza tym rozszerzenie nie dostanie do otwarcia.
+pub fn valid_chat_url(u: &str) -> bool {
+    u.starts_with("https://chat.deepseek.com/a/chat/s/")
+        && u.len() < 200
+        && u.chars().all(|c| c.is_ascii_alphanumeric() || "/:.-_?=&%".contains(c))
+}
+
+pub fn spawn_run(req: DsRequest, tx: Sender<Engine>) -> RunHandle {
+    let handle = RunHandle::default();
+    let cancel = handle.cancel.clone();
+    let skip = handle.skip.clone();
+    let approval = handle.approval.clone();
+    thread::spawn(move || {
+        let mut since = req.since_prime;
+        let code = run(req, &tx, &cancel, &skip, &approval, &mut since);
+        let _ = tx.send(Engine::DsTraffic(since));
+        let _ = tx.send(Engine::Done(code));
+    });
+    handle
+}
+
+static LAST_OPEN: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn open_browser() {
+    if cfg!(test) {
+        return; // testy nie moga otwierac prawdziwej przegladarki
+    }
+    // nie otwieraj kolejnej karty, jesli niedawno juz otwierano (np. Firefox sie jeszcze laduje)
+    {
+        let mut l = LAST_OPEN.lock().unwrap_or_else(|e| e.into_inner());
+        if l.map_or(false, |t| t.elapsed() < Duration::from_secs(120)) {
+            return;
+        }
+        *l = Some(Instant::now());
+    }
+    for bin in ["firefox-esr", "firefox"] {
+        if let Ok(mut child) = Command::new(bin)
+            .arg("https://chat.deepseek.com/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            thread::spawn(move || {
+                let _ = child.wait();
+            });
+            return;
+        }
+    }
+}
+
+const MODE_HEAD: &str = "[ZMIANA TRYBU: od teraz obowiazuja ponizsze instrukcje, wczesniejsze przestaja obowiazywac]\n\n";
+const REPRIME_HEAD: &str = "[PRZYPOMNIENIE: ponizej te same instrukcje co na poczatku rozmowy - nadal obowiazuja w calosci]\n\n";
+
+/// Krotkie przypomnienie dolaczane do kazdej wiadomosci uzytkownika (poza tymi z pelnym promptem).
+fn reminder(agent: &str) -> String {
+    format!("[Przypomnienie: obowiazuja instrukcje agenta '{agent}' i protokol narzedzi (polecenia w ```bash, wyniki w [WYNIK]) podane na poczatku rozmowy.]")
+}
+
+/// Maksymalna liczba subagentow dzialajacych naraz (kazdy to osobna karta DeepSeek) i w jednym zleceniu.
+pub const MAX_AGENTS: usize = 50;
+/// Ile kart subagentow zostaje otwartych miedzy zleceniami (reszta jest zamykana).
+const KEEP_TABS: usize = 3;
+
+fn tail_chars(s: &str, n: usize) -> String {
+    let c: Vec<char> = s.chars().collect();
+    if c.len() <= n { s.to_string() } else { format!("...{}", c[c.len() - n..].iter().collect::<String>()) }
+}
+
+fn sub_task_text(task: &str) -> String {
+    format!(
+        "[JESTES SUBAGENTEM. Zlecil Ci to glowny agent; nie widzisz jego rozmowy ani historii, wiec polegaj tylko na tym zadaniu. Wykonaj je samodzielnie (komendy w blokach bash wykonuja sie normalnie), a na koncu odpowiedz zwiezlym podsumowaniem wynikow BEZ bloku bash - to podsumowanie wroci do glownego agenta.]\n\nZADANIE:\n{task}"
+    )
+}
+
+struct SubState {
+    task: String,
+    log: String,
+    cur: String,
+    pending: bool,
+    last: String,
+    err: Option<String>,
+    code: Option<i32>,
+    last_emit: Instant,
+}
+
+/// Laczny limit tekstu wynikow wracajacych do glownego agenta (rozmowa DeepSeek nie jest z gumy).
+const REPORT_BUDGET: usize = 40_000;
+
+/// Uruchamia subagentow w puli `max_agents` roboczych kart DeepSeek (reszta zadan czeka w kolejce).
+/// Postep widac w czacie jako chipy "subagent"; zwraca tekst [WYNIK SUBAGENTA] dla glownego agenta.
+#[allow(clippy::too_many_arguments)]
+fn run_subagents(
+    all_tasks: &[String],
+    step: usize,
+    req: &DsRequest,
+    cwd: &std::path::Path,
+    tx: &Sender<Engine>,
+    cancel: &AtomicBool,
+    skip: &AtomicBool,
+    approval: &AtomicU8,
+) -> String {
+    let tasks = &all_tasks[..all_tasks.len().min(MAX_AGENTS)];
+    let n = tasks.len();
+    let workers = n.min(if req.max_agents == 0 { 3 } else { req.max_agents }.clamp(1, MAX_AGENTS));
+    let mut subs: Vec<SubState> = tasks
+        .iter()
+        .map(|t| SubState {
+            task: t.clone(),
+            log: String::new(),
+            cur: "w kolejce...\n".into(),
+            pending: false,
+            last: String::new(),
+            err: None,
+            code: None,
+            last_emit: Instant::now() - Duration::from_secs(10),
+        })
+        .collect();
+    let chip = |i: usize, s: &SubState| {
+        let done = s.code.is_some();
+        let status = if s.pending {
+            "pending"
+        } else if !done {
+            "running"
+        } else if s.err.is_some() || s.code != Some(0) {
+            "error"
+        } else {
+            "completed"
+        };
+        let mut out = format!("{}{}", s.log, s.cur);
+        if done {
+            let res = s.err.clone().unwrap_or_else(|| s.last.clone());
+            out.push_str(&format!("--- wynik ---\n{}", tail_chars(&res, 4000)));
+        }
+        Engine::Tool {
+            id: format!("sub{step}-{i}"),
+            name: "subagent".into(),
+            status: status.into(),
+            input: json!({ "task": s.task }),
+            output: out,
+        }
+    };
+    for (i, s) in subs.iter().enumerate() {
+        let _ = tx.send(chip(i, s));
+    }
+
+    let (etx, erx) = channel::<(usize, Engine)>();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    thread::scope(|sc| {
+        for w in 0..workers {
+            let etx = etx.clone();
+            let next = &next;
+            sc.spawn(move || loop {
+                if cancel.load(Ordering::SeqCst) {
+                    break;
+                }
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                if i >= n {
+                    break;
+                }
+                let _ = etx.send((i, Engine::Status("start".into())));
+                let (stx, srx) = channel::<Engine>();
+                let sreq = DsRequest {
+                    text: sub_task_text(&tasks[i]),
+                    agent: req.agent.clone(),
+                    cwd: cwd.to_path_buf(),
+                    new_chat: true,
+                    send_prompt: true,
+                    approve: req.approve,
+                    sub: true,
+                    chan: format!("sub{}", w + 1),
+                    ..Default::default()
+                };
+                sc.spawn(move || {
+                    let mut since = 0usize;
+                    let code = run(sreq, &stx, cancel, skip, approval, &mut since);
+                    let _ = stx.send(Engine::Done(code));
+                });
+                // przekazuj zdarzenia tego subagenta (z numerem zadania) do petli glownej
+                while let Ok(ev) = srx.recv() {
+                    let done = matches!(ev, Engine::Done(_));
+                    let _ = etx.send((i, ev));
+                    if done {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(etx);
+        loop {
+            match erx.recv_timeout(Duration::from_millis(100)) {
+                Ok((i, ev)) => {
+                    let s = &mut subs[i];
+                    let mut force = false;
+                    match ev {
+                        Engine::Status(_) => s.cur = "uruchamiam karte subagenta...\n".into(),
+                        Engine::Tool { status, input, output, .. } => {
+                            let cmd = input["command"].as_str().unwrap_or("").to_string();
+                            let short = tail_chars(cmd.lines().next().unwrap_or(""), 120);
+                            match status.as_str() {
+                                "pending" => {
+                                    s.pending = true;
+                                    force = true;
+                                    s.cur = format!("czeka na zatwierdzenie: {short}\n");
+                                }
+                                "running" => {
+                                    s.pending = false;
+                                    force = true;
+                                    s.cur = format!("▶ {short}\n");
+                                }
+                                _ => {
+                                    s.pending = false;
+                                    s.cur.clear();
+                                    s.log.push_str(&format!("$ {short}\n{}\n", tail_chars(output.trim(), 300)));
+                                    s.log = tail_chars(&s.log, 3000);
+                                }
+                            }
+                        }
+                        Engine::Text { text, .. } => {
+                            s.last = text.trim().to_string();
+                            if s.cur.starts_with("uruchamiam") {
+                                s.cur = "odpowiada...\n".into();
+                                force = true;
+                            }
+                        }
+                        Engine::Error(e) => s.err = Some(e),
+                        Engine::Done(c) => {
+                            s.code = Some(c);
+                            s.cur.clear();
+                            s.pending = false;
+                            force = true;
+                        }
+                        _ => {}
+                    }
+                    // chipy odswiezaj co najwyzej 4x/s na subagenta (50 agentow = duzo zdarzen)
+                    if force || s.last_emit.elapsed() > Duration::from_millis(400) {
+                        s.last_emit = Instant::now();
+                        let _ = tx.send(chip(i, &subs[i]));
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    });
+    // anulowanie: zadania, ktore nie zdazyly ruszyc, tez sa zakonczone
+    for (i, s) in subs.iter_mut().enumerate() {
+        if s.code.is_none() {
+            s.code = Some(130);
+            s.cur.clear();
+            s.pending = false;
+            let _ = tx.send(chip(i, s));
+        }
+    }
+    // zamknij nadmiarowe karty subagentow (zostaje KEEP_TABS do ponownego uzycia)
+    let b = bridge();
+    for w in KEEP_TABS..workers {
+        b.release(&format!("sub{}", w + 1));
+    }
+
+    let per = (REPORT_BUDGET / n.max(1)).clamp(600, 6000);
+    let mut report = String::new();
+    if all_tasks.len() > n {
+        report.push_str(&format!("[UWAGA] Uruchomiono tylko pierwsze {n} z {} zadan (limit {MAX_AGENTS}).\n", all_tasks.len()));
+    }
+    for (k, s) in subs.iter().enumerate() {
+        let body = match (&s.err, s.last.is_empty()) {
+            (Some(e), _) => format!("BLAD subagenta: {e}"),
+            (None, true) => "(subagent nie zwrocil odpowiedzi)".to_string(),
+            (None, false) => tail_chars(&s.last, per),
+        };
+        let title = tail_chars(s.task.lines().next().unwrap_or(""), 80);
+        let fence = if body.contains("```") { "````" } else { "```" };
+        report.push_str(&format!("[WYNIK SUBAGENTA #{}] zadanie: {title}\n{fence}text\n{body}\n{fence}\n", k + 1));
+    }
+    report
+}
+
+fn run(
+    req: DsRequest,
+    tx: &Sender<Engine>,
+    cancel: &AtomicBool,
+    skip: &AtomicBool,
+    approval: &AtomicU8,
+    since: &mut usize,
+) -> i32 {
+    let b = bridge();
+
+    let mut outgoing = if req.send_prompt {
+        match build_prompt(&req.agent, &req.cwd.to_string_lossy(), req.sub) {
+            Ok(p) => {
+                *since = 0;
+                let head = if req.new_chat {
+                    ""
+                } else if req.reprime {
+                    REPRIME_HEAD
+                } else {
+                    MODE_HEAD
+                };
+                format!("{head}{p}\n\n[ZADANIE UZYTKOWNIKA]\n{}", req.text)
+            }
+            Err(e) => {
+                let _ = tx.send(Engine::Error(e));
+                return 1;
+            }
+        }
+    } else {
+        format!("{}\n\n{}", req.text, reminder(&req.agent))
+    };
+
+    // Rozszerzenie musi byc polaczone; jesli nie - otworz DeepSeek w Firefoksie.
+    if !b.connected() {
+        let _ = tx.send(Engine::Status(
+            "czekam na rozszerzenie (otwieram chat.deepseek.com)...".into(),
+        ));
+        open_browser();
+        let start = Instant::now();
+        while !b.connected() {
+            if cancel.load(Ordering::SeqCst) {
+                return 0;
+            }
+            if start.elapsed() > Duration::from_secs(60) {
+                let _ = tx.send(Engine::Error(
+                    "Rozszerzenie DeepSeek nie odpowiada. Zainstaluj je i otworz chat.deepseek.com w Firefoksie.".into(),
+                ));
+                return 1;
+            }
+            thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    let mut cwd = req.cwd.clone();
+    let mut new_chat = req.new_chat;
+    let mut goto = req.chat_url.clone().filter(|u| valid_chat_url(u));
+    let mut last_url = String::new();
+    let mut files = req.files.clone();
+    for step in 0usize.. {
+        let _ = tx.send(Engine::StepStart);
+        let id = b.submit(req.chan_name(), outgoing.clone(), new_chat, goto.take(), std::mem::take(&mut files));
+        new_chat = false;
+
+        let mut seen = 0u64;
+        let mut last_act = Instant::now();
+        let final_text;
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                b.cancel(id);
+                return 0;
+            }
+            match b.wait_reply(id, seen) {
+                Some(r) => {
+                    seen = r.rev;
+                    last_act = Instant::now();
+                    if let Some(e) = r.error {
+                        b.cancel(id);
+                        let _ = tx.send(Engine::Error(e));
+                        return 1;
+                    }
+                    if let Some(u) = &r.url {
+                        if *u != last_url && valid_chat_url(u) {
+                            last_url = u.clone();
+                            let _ = tx.send(Engine::DsChatUrl(u.clone()));
+                        }
+                    }
+                    let prefix = if step > 0 { "\n\n" } else { "" };
+                    let _ = tx.send(Engine::Text {
+                        id: format!("ds{step:03}"),
+                        text: format!("{prefix}{}", r.text),
+                    });
+                    if r.done {
+                        final_text = r.text;
+                        break;
+                    }
+                }
+                None => {
+                    if last_act.elapsed() > Duration::from_secs(240) {
+                        b.cancel(id);
+                        let _ = tx.send(Engine::Error(
+                            "Brak odpowiedzi z rozszerzenia (240 s). Sprawdz karte DeepSeek.".into(),
+                        ));
+                        return 1;
+                    }
+                }
+            }
+        }
+
+        *since += outgoing.chars().count() + final_text.chars().count();
+
+        let cmds = bash_blocks(&final_text);
+        let subs = if req.sub || req.dry { Vec::new() } else { subagent_blocks(&final_text) };
+        if (cmds.is_empty() && subs.is_empty()) || req.dry {
+            return 0;
+        }
+        // PLAN: tylko pokaz komendy, niczego nie wykonuj.
+        if req.agent == "plan" {
+            for (i, c) in cmds.iter().enumerate() {
+                let _ = tx.send(Engine::Tool {
+                    id: format!("ds{step}-{i}"),
+                    name: "bash".into(),
+                    status: "pending".into(),
+                    input: json!({ "command": c }),
+                    output: "plan: komenda nie zostala wykonana".into(),
+                });
+            }
+            for (i, t) in subs.iter().enumerate() {
+                let _ = tx.send(Engine::Tool {
+                    id: format!("sub{step}-{i}"),
+                    name: "subagent".into(),
+                    status: "pending".into(),
+                    input: json!({ "task": t }),
+                    output: "plan: subagent nie zostal uruchomiony".into(),
+                });
+            }
+            return 0;
+        }
+
+        let mut report = String::new();
+        for (i, c) in cmds.iter().enumerate() {
+            let tid = format!("ds{step}-{i}");
+            let input = json!({ "command": c });
+            if req.approve {
+                let _ = tx.send(Engine::Status("czekam na zatwierdzenie komendy".into()));
+                let _ = tx.send(Engine::Tool {
+                    id: tid.clone(),
+                    name: "bash".into(),
+                    status: "pending".into(),
+                    input: input.clone(),
+                    output: "czeka na zatwierdzenie".into(),
+                });
+                match await_approval_locked(approval, cancel) {
+                    None => return 0,
+                    Some(true) => {}
+                    Some(false) => {
+                        let _ = tx.send(Engine::Tool {
+                            id: tid,
+                            name: "bash".into(),
+                            status: "error".into(),
+                            input,
+                            output: "odrzucone przez uzytkownika".into(),
+                        });
+                        let label = if cmds.len() > 1 { format!(" #{}", i + 1) } else { String::new() };
+                        report.push_str(&format!(
+                            "[WYNIK{label}] Uzytkownik odrzucil te komende - nie zostala uruchomiona. Zaproponuj inne podejscie albo zapytaj, czego oczekuje.\n"
+                        ));
+                        continue;
+                    }
+                }
+            }
+            let _ = tx.send(Engine::Status("wykonuje komende...".into()));
+            let _ = tx.send(Engine::Tool {
+                id: tid.clone(),
+                name: "bash".into(),
+                status: "running".into(),
+                input: input.clone(),
+                output: String::new(),
+            });
+            let (rc, out) = {
+                let (txl, tidl, inl) = (tx.clone(), tid.clone(), input.clone());
+                let mut live = move |partial: String| {
+                    let _ = txl.send(Engine::Tool {
+                        id: tidl.clone(),
+                        name: "bash".into(),
+                        status: "running".into(),
+                        input: inl.clone(),
+                        output: partial,
+                    });
+                };
+                run_cmd(c, &mut cwd, cancel, skip, &mut live)
+            };
+            let _ = tx.send(Engine::Tool {
+                id: tid,
+                name: "bash".into(),
+                status: if rc == 0 { "completed" } else { "error" }.into(),
+                input,
+                output: out.clone(),
+            });
+            if cancel.load(Ordering::SeqCst) {
+                return 0;
+            }
+            let label = if cmds.len() > 1 { format!(" #{}", i + 1) } else { String::new() };
+            let shown = if out.is_empty() { "(brak wyjscia)" } else { out.as_str() };
+            report.push_str(&format!(
+                "[WYNIK{label}] (exit {rc}, cwd: {})\n```text\n{shown}\n```\n",
+                cwd.display()
+            ));
+        }
+        if !subs.is_empty() && !cancel.load(Ordering::SeqCst) {
+            report.push_str(&run_subagents(&subs, step, &req, &cwd, tx, cancel, skip, approval));
+            if cancel.load(Ordering::SeqCst) {
+                return 0;
+            }
+        }
+        outgoing = report;
+        // Dluga seria krokow: przypomnij prompt agenta, zanim DeepSeek utnie poczatek rozmowy.
+        if *since > REPRIME_CHARS {
+            if let Ok(p) = build_prompt(&req.agent, &cwd.to_string_lossy(), req.sub) {
+                outgoing = format!("{REPRIME_HEAD}{p}\n\n{outgoing}");
+                *since = 0;
+            }
+        }
+    }
+    0 // petla krokow nie ma limitu - konczy ja brak komend, Stop albo blad
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_only_bash_blocks() {
+        let t = "tekst\n```bash\nls -la\ncd /tmp\n```\n```text\nnie to\n```\n```sh\necho hi\n```\n```bash\nniezamkniety";
+        assert_eq!(bash_blocks(t), vec!["ls -la\ncd /tmp", "echo hi"]);
+    }
+
+    #[test]
+    fn nested_fences_do_not_truncate_commands() {
+        // plik markdown z blokiem kodu wewnatrz heredoca
+        let t = "```bash\ncat > n.md <<'EOF'\n# T\n```rust\nfn main() {}\n```\nkoniec\nEOF\n```\npo";
+        let b = bash_blocks(t);
+        assert_eq!(b.len(), 1);
+        assert!(b[0].contains("fn main() {}") && b[0].ends_with("EOF"), "{}", b[0]);
+        // dluzszy plot: wewnetrzne ``` (rowniez gole) nie zamykaja bloku
+        let t = "````bash\necho a\n```\necho b\n````\n";
+        assert_eq!(bash_blocks(t), vec!["echo a\n```\necho b"]);
+        // niezamkniety blok jest ignorowany
+        assert!(bash_blocks("```bash\necho x").is_empty());
+    }
+
+    #[test]
+    fn strips_frontmatter() {
+        assert_eq!(strip_frontmatter("---\na: b\n---\nTresc"), "Tresc");
+        assert_eq!(strip_frontmatter("Bez frontmattera"), "Bez frontmattera");
+    }
+
+    #[test]
+    fn run_cmd_keeps_cwd_and_output() {
+        let c = AtomicBool::new(false);
+        let mut cwd = PathBuf::from("/tmp");
+        let sk = AtomicBool::new(false);
+        let (rc, out) = run_cmd("cd /usr; echo hi; echo err >&2; false", &mut cwd, &c, &sk, &mut |_| {});
+        assert_eq!(rc, 1);
+        assert_eq!(out, "hi\nerr");
+        assert_eq!(cwd, PathBuf::from("/usr"));
+    }
+
+    fn post(path: &str, origin: Option<&str>, body: &str) -> (u16, String) {
+        let mut s = TcpStream::connect(("127.0.0.1", PORT)).unwrap();
+        let o = origin.map(|o| format!("Origin: {o}\r\n")).unwrap_or_default();
+        let req = format!(
+            "POST {path} HTTP/1.1\r\nHost: x\r\n{o}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).unwrap();
+        let code = resp.split_whitespace().nth(1).unwrap().parse().unwrap();
+        (code, resp.split("\r\n\r\n").nth(1).unwrap_or("").to_string())
+    }
+
+    #[test]
+    fn skip_kills_infinite_loop_with_partial_output_and_streams() {
+        use std::sync::Arc;
+        let c = AtomicBool::new(false);
+        let sk = Arc::new(AtomicBool::new(false));
+        let sk2 = sk.clone();
+        let mut cwd = PathBuf::from("/tmp");
+        let mut seen = String::new();
+        let t0 = Instant::now();
+        let (rc, out) = run_cmd(
+            "while true; do echo tick; sleep 0.2; done",
+            &mut cwd,
+            &c,
+            &sk,
+            &mut |p| {
+                seen = p;
+                if seen.contains("tick") {
+                    sk2.store(true, Ordering::SeqCst);
+                }
+            },
+        );
+        assert!(t0.elapsed() < Duration::from_secs(10));
+        assert_eq!(rc, 130);
+        assert!(out.contains("tick") && out.contains("POMINIETO"), "{out}");
+        assert!(seen.contains("tick"));
+    }
+
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    /// Udaje rozszerzenie: odbiera zadania i odpowiada kolejnymi tekstami z `replies`.
+    fn fake_extension(replies: Vec<&'static str>) -> thread::JoinHandle<Vec<String>> {
+        thread::spawn(move || {
+            let mut got = Vec::new();
+            let deadline = Instant::now() + Duration::from_secs(15);
+            for rep in replies {
+                let job = loop {
+                    if Instant::now() > deadline {
+                        got.push("<<BRAK ZADANIA W 15s>>".to_string());
+                        return got;
+                    }
+                    let (_, body) = post("/poll", Some("moz-extension://t"), "{}");
+                    let v: Value = serde_json::from_str(&body).unwrap();
+                    if !v["job"].is_null() {
+                        break v["job"].clone();
+                    }
+                };
+                got.push(job["text"].as_str().unwrap().to_string());
+                let b = json!({"id": job["id"], "text": rep, "done": true}).to_string();
+                post("/reply", Some("moz-extension://t"), &b);
+            }
+            got
+        })
+    }
+
+    fn run_agent(agent: &str, replies: Vec<&'static str>) -> (Vec<String>, Vec<Engine>) {
+        let req = DsRequest {
+            text: "zrob cos".into(),
+            agent: agent.into(),
+            cwd: PathBuf::from("/tmp"),
+            new_chat: false,
+            send_prompt: false,
+            reprime: false,
+            since_prime: 0,
+            chat_url: None,
+            ..Default::default()
+        };
+        run_req(req, replies)
+    }
+
+    fn run_req(req: DsRequest, replies: Vec<&'static str>) -> (Vec<String>, Vec<Engine>) {
+        bridge();
+        thread::sleep(Duration::from_millis(300)); // serwer musi zdazyc zwiazac port
+        let ext = fake_extension(replies);
+        let (tx, rx) = channel();
+        let _h = spawn_run(req, tx);
+        let mut evs = Vec::new();
+        loop {
+            let e = rx.recv_timeout(Duration::from_secs(20)).expect("timeout");
+            let done = matches!(e, Engine::Done(_));
+            evs.push(e);
+            if done {
+                break;
+            }
+        }
+        let got = ext.join().unwrap();
+        (got, evs)
+    }
+
+    #[test]
+    fn build_executes_and_sends_result_back() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let (got, evs) = run_agent(
+            "build",
+            vec!["Robie.\n```bash\necho hi-from-build\n```", "Gotowe."],
+        );
+        assert!(got[0].starts_with("zrob cos"), "{}", got[0]);
+        assert!(got[0].contains("[Przypomnienie") && got[0].contains("'build'"), "{}", got[0]);
+        assert!(got[1].starts_with("[WYNIK]") && got[1].contains("hi-from-build"), "{}", got[1]);
+        assert!(evs.iter().any(|e| matches!(e, Engine::Tool { status, output, .. }
+            if status == "completed" && output == "hi-from-build")));
+    }
+
+    #[test]
+    fn reprime_resends_agent_prompt_and_reports_traffic() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let req = DsRequest {
+            text: "dalej".into(),
+            agent: "build".into(),
+            cwd: PathBuf::from("/tmp"),
+            new_chat: false,
+            send_prompt: true,
+            reprime: true,
+            since_prime: REPRIME_CHARS + 5,
+            chat_url: None,
+            ..Default::default()
+        };
+        let (got, evs) = run_req(req, vec!["ok"]);
+        assert!(got[0].starts_with("[PRZYPOMNIENIE"), "{}", got[0]);
+        assert!(got[0].contains("TRYB BUILD") && got[0].contains("[ZADANIE UZYTKOWNIKA]\ndalej"));
+        // licznik ruchu zostal wyzerowany przez pelny prompt
+        let traffic = evs.iter().find_map(|e| match e { Engine::DsTraffic(n) => Some(*n), _ => None });
+        assert!(matches!(traffic, Some(n) if n < REPRIME_CHARS), "{traffic:?}");
+    }
+
+    #[test]
+    fn long_run_has_no_step_limit_and_reprimes_midway() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        // 30 krokow (> dawny limit 25), potem odpowiedz bez komendy
+        let mut replies: Vec<&'static str> = vec!["```bash\necho x\n```"; 30];
+        replies.push("koniec");
+        let req = DsRequest {
+            text: "duzo".into(),
+            agent: "build".into(),
+            cwd: PathBuf::from("/tmp"),
+            new_chat: false,
+            send_prompt: false,
+            reprime: false,
+            // tuz przed progiem: po pierwszym kroku nastapi ponowne wyslanie promptu
+            since_prime: REPRIME_CHARS - 10,
+            chat_url: None,
+            ..Default::default()
+        };
+        let (got, evs) = run_req(req, replies);
+        assert_eq!(got.len(), 31, "{got:?}");
+        assert!(got[1].starts_with("[PRZYPOMNIENIE"), "po przekroczeniu progu brak przypomnienia");
+        assert!(got[2].starts_with("[WYNIK]"), "przypomnienie tylko raz");
+        assert!(!evs.iter().any(|e| matches!(e, Engine::Error(_))), "limit krokow nadal dziala");
+    }
+
+    #[test]
+    fn chat_url_is_validated_and_reported() {
+        assert!(valid_chat_url("https://chat.deepseek.com/a/chat/s/0a1b-2c3d"));
+        assert!(!valid_chat_url("https://evil.example/a/chat/s/x"));
+        assert!(!valid_chat_url("https://chat.deepseek.com/"));
+        assert!(!valid_chat_url("https://chat.deepseek.com/a/chat/s/x y"));
+        assert!(!valid_chat_url("https://chat.deepseek.com/a/chat/s/x\"onload=1"));
+    }
+
+    #[test]
+    fn approve_waits_then_runs_or_rejects() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        for allow in [true, false] {
+            let marker = format!("/tmp/octocode_approve_marker_{allow}");
+            let _ = std::fs::remove_file(&marker);
+            bridge();
+            thread::sleep(Duration::from_millis(300));
+            let reply: &'static str =
+                Box::leak(format!("```bash\ntouch {marker}\n```").into_boxed_str());
+            let ext = fake_extension(vec![reply, "koniec"]);
+            let (tx, rx) = channel();
+            let h = spawn_run(
+                DsRequest {
+                    text: "x".into(),
+                    agent: "build".into(),
+                    cwd: PathBuf::from("/tmp"),
+                    approve: true,
+                    ..Default::default()
+                },
+                tx,
+            );
+            // czeka na zatwierdzenie: nic nie uruchomione
+            loop {
+                let e = rx.recv_timeout(Duration::from_secs(20)).expect("timeout");
+                if matches!(&e, Engine::Tool { status, .. } if status == "pending") {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(500));
+            assert!(!std::path::Path::new(&marker).exists(), "uruchomiono bez zgody");
+            h.approval.store(if allow { 1 } else { 2 }, Ordering::SeqCst);
+            loop {
+                if matches!(rx.recv_timeout(Duration::from_secs(20)).expect("timeout"), Engine::Done(_)) {
+                    break;
+                }
+            }
+            assert_eq!(std::path::Path::new(&marker).exists(), allow);
+            let got = ext.join().unwrap();
+            if !allow {
+                assert!(got[1].contains("odrzucil"), "{}", got[1]);
+            }
+            let _ = std::fs::remove_file(&marker);
+        }
+    }
+
+    #[test]
+    fn dry_run_never_executes() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let marker = "/tmp/octocode_dry_marker";
+        let _ = std::fs::remove_file(marker);
+        let req = DsRequest {
+            text: "x".into(),
+            agent: "build".into(),
+            cwd: PathBuf::from("/tmp"),
+            dry: true,
+            ..Default::default()
+        };
+        let (got, _) = run_req(req, vec!["```bash\ntouch /tmp/octocode_dry_marker\n```"]);
+        assert_eq!(got.len(), 1);
+        assert!(!std::path::Path::new(marker).exists());
+    }
+
+    #[test]
+    fn subagents_run_in_parallel_tabs_and_report_back() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        bridge();
+        thread::sleep(Duration::from_millis(300));
+        let marker = "/tmp/octocode_sub_marker";
+        let _ = std::fs::remove_file(marker);
+        // Udaje rozszerzenie: karta "main" + karty subagentow otwierane na zadanie "spawn".
+        let ext = thread::spawn(move || {
+            let mut got: Vec<String> = Vec::new();
+            let mut subs: Vec<thread::JoinHandle<String>> = Vec::new();
+            let deadline = Instant::now() + Duration::from_secs(25);
+            let mut main_jobs = 0;
+            while main_jobs < 2 && Instant::now() < deadline {
+                let (_, body) = post("/poll", Some("moz-extension://t"), r#"{"chan":"main"}"#);
+                let v: Value = serde_json::from_str(&body).unwrap();
+                for c in v["spawn"].as_array().unwrap() {
+                    let chan = c.as_str().unwrap().to_string();
+                    subs.push(thread::spawn(move || {
+                        let b = json!({"chan": chan}).to_string();
+                        let job = loop {
+                            let (_, body) = post("/poll", Some("moz-extension://t"), &b);
+                            let v: Value = serde_json::from_str(&body).unwrap();
+                            if !v["job"].is_null() {
+                                break v["job"].clone();
+                            }
+                        };
+                        let text = job["text"].as_str().unwrap().to_string();
+                        let reply = if text.contains("ZADANIE:\nA") {
+                            "```bash\ntouch /tmp/octocode_sub_marker\n```".to_string()
+                        } else {
+                            "Wynik B gotowy".to_string()
+                        };
+                        let r = json!({"id": job["id"], "text": reply, "done": true}).to_string();
+                        post("/reply", Some("moz-extension://t"), &r);
+                        // subagent A dostaje wynik komendy i konczy podsumowaniem
+                        if text.contains("ZADANIE:\nA") {
+                            let job2 = loop {
+                                let (_, body) = post("/poll", Some("moz-extension://t"), &b);
+                                let v: Value = serde_json::from_str(&body).unwrap();
+                                if !v["job"].is_null() {
+                                    break v["job"].clone();
+                                }
+                            };
+                            let r = json!({"id": job2["id"], "text": "Wynik A gotowy", "done": true}).to_string();
+                            post("/reply", Some("moz-extension://t"), &r);
+                        }
+                        text
+                    }));
+                }
+                if !v["job"].is_null() {
+                    main_jobs += 1;
+                    got.push(v["job"]["text"].as_str().unwrap().to_string());
+                    let reply = if main_jobs == 1 {
+                        "Deleguje.\n```subagent\nA\n```\n```subagent\nB\n```"
+                    } else {
+                        "Koniec"
+                    };
+                    let r = json!({"id": v["job"]["id"], "text": reply, "done": true}).to_string();
+                    post("/reply", Some("moz-extension://t"), &r);
+                }
+            }
+            for h in subs {
+                got.push(format!("SUB<<{}", h.join().unwrap()));
+            }
+            got
+        });
+        let (tx, rx) = channel();
+        let _h = spawn_run(
+            DsRequest { text: "zrob".into(), agent: "build".into(), cwd: PathBuf::from("/tmp"), ..Default::default() },
+            tx,
+        );
+        let mut evs = Vec::new();
+        loop {
+            let e = rx.recv_timeout(Duration::from_secs(40)).expect("timeout");
+            let done = matches!(e, Engine::Done(_));
+            evs.push(e);
+            if done {
+                break;
+            }
+        }
+        let got = ext.join().unwrap();
+        assert!(std::path::Path::new(marker).exists(), "subagent A nie wykonal komendy");
+        let _ = std::fs::remove_file(marker);
+        // glowny agent dostal oba wyniki
+        let report = got.iter().find(|g| g.contains("[WYNIK SUBAGENTA #1]")).expect("brak raportu");
+        assert!(report.contains("Wynik A gotowy") && report.contains("[WYNIK SUBAGENTA #2]") && report.contains("Wynik B gotowy"), "{report}");
+        // subagenci dostali samodzielny prompt (z protokolem, bez zlecania dalej)
+        let subtext = got.iter().find(|g| g.starts_with("SUB<<") && g.contains("ZADANIE:\nA")).unwrap();
+        assert!(subtext.contains("JESTES SUBAGENTEM") && !subtext.contains("```subagent"), "{subtext}");
+        // chipy postepu
+        assert!(evs.iter().any(|e| matches!(e, Engine::Tool { name, status, .. } if name == "subagent" && status == "completed")));
+    }
+
+    #[test]
+    fn many_subagents_use_bounded_pool_and_extra_tabs_close() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        bridge();
+        thread::sleep(Duration::from_millis(300));
+        const N: usize = 12;
+        let used: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+        let closed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let (u2, c2) = (used.clone(), closed.clone());
+        let ext = thread::spawn(move || {
+            let mut got = Vec::new();
+            let mut tabs: Vec<thread::JoinHandle<()>> = Vec::new();
+            let mut started: HashSet<String> = HashSet::new();
+            let deadline = Instant::now() + Duration::from_secs(40);
+            let mut main_jobs = 0;
+            while main_jobs < 2 && Instant::now() < deadline {
+                let (_, body) = post("/poll", Some("moz-extension://t"), r#"{"chan":"main"}"#);
+                let v: Value = serde_json::from_str(&body).unwrap();
+                for c in v["spawn"].as_array().unwrap() {
+                    let chan = c.as_str().unwrap().to_string();
+                    if !started.insert(chan.clone()) {
+                        continue;
+                    }
+                    let (used, closed) = (u2.clone(), c2.clone());
+                    tabs.push(thread::spawn(move || {
+                        let b = json!({"chan": chan}).to_string();
+                        let end = Instant::now() + Duration::from_secs(35);
+                        while Instant::now() < end {
+                            let (_, body) = post("/poll", Some("moz-extension://t"), &b);
+                            let v: Value = serde_json::from_str(&body).unwrap();
+                            if v["close"] == true {
+                                closed.lock().unwrap().push(chan.clone());
+                                return;
+                            }
+                            if v["job"].is_null() {
+                                continue;
+                            }
+                            used.lock().unwrap().insert(chan.clone());
+                            let t = v["job"]["text"].as_str().unwrap();
+                            let task = t.split("ZADANIE:\n").nth(1).unwrap_or("?").lines().next().unwrap().to_string();
+                            thread::sleep(Duration::from_millis(150));
+                            let r = json!({"id": v["job"]["id"], "text": format!("R:{task}"), "done": true}).to_string();
+                            post("/reply", Some("moz-extension://t"), &r);
+                        }
+                    }));
+                }
+                if !v["job"].is_null() {
+                    main_jobs += 1;
+                    got.push(v["job"]["text"].as_str().unwrap().to_string());
+                    let reply = if main_jobs == 1 {
+                        let mut t = String::from("Deleguje.\n");
+                        for i in 1..=N {
+                            t.push_str(&format!("```subagent\nT{i}\n```\n"));
+                        }
+                        t
+                    } else {
+                        "Koniec".to_string()
+                    };
+                    let r = json!({"id": v["job"]["id"], "text": reply, "done": true}).to_string();
+                    post("/reply", Some("moz-extension://t"), &r);
+                }
+            }
+            for h in tabs {
+                let _ = h.join();
+            }
+            got
+        });
+        let (tx, rx) = channel();
+        let _h = spawn_run(
+            DsRequest {
+                text: "rój".into(),
+                agent: "build".into(),
+                cwd: PathBuf::from("/tmp"),
+                max_agents: 5,
+                ..Default::default()
+            },
+            tx,
+        );
+        loop {
+            let e = rx.recv_timeout(Duration::from_secs(60)).expect("timeout");
+            if matches!(e, Engine::Done(_)) {
+                break;
+            }
+        }
+        // porzadki testu: zamknij tez karty, ktore zostaja miedzy zleceniami
+        for c in 1..=KEEP_TABS {
+            bridge().release(&format!("sub{c}"));
+        }
+        let got = ext.join().unwrap();
+        let report = got.iter().find(|g| g.contains("[WYNIK SUBAGENTA #1]")).expect("brak raportu");
+        for i in 1..=N {
+            assert!(report.contains(&format!("R:T{i}\n")), "brak wyniku T{i}");
+        }
+        let used = used.lock().unwrap();
+        assert!(used.len() <= 5 && used.iter().all(|c| valid_chan(c)), "{used:?}");
+        // karty ponad KEEP_TABS (sub4, sub5) dostaly polecenie zamkniecia
+        let mut closed = closed.lock().unwrap().clone();
+        closed.sort();
+        assert!(closed.contains(&"sub4".to_string()) && closed.contains(&"sub5".to_string()), "{closed:?}");
+    }
+
+    #[test]
+    fn rate_limit_report_slows_dispatch_and_recovers() {
+        let b = Bridge::default();
+        b.rate_limited();
+        assert_eq!(b.lock().gap_ms, BASE_GAP_MS * 2);
+        b.rate_limited();
+        assert_eq!(b.lock().gap_ms, BASE_GAP_MS * 4);
+        for _ in 0..40 {
+            b.post_reply(1, "x".into(), true, None, None);
+        }
+        assert_eq!(b.lock().gap_ms, BASE_GAP_MS, "tempo wraca po udanych odpowiedziach");
+        for _ in 0..20 {
+            b.rate_limited();
+        }
+        assert!(b.lock().gap_ms <= MAX_GAP_MS);
+    }
+
+    #[test]
+    fn subagent_blocks_parse_and_chan_validation() {
+        let t = "x\n```subagent\nzrob A\nwiecej\n```\n```bash\nls\n```\n```subagent\nB\n```";
+        assert_eq!(subagent_blocks(t), vec!["zrob A\nwiecej", "B"]);
+        assert_eq!(bash_blocks(t), vec!["ls"]);
+        assert!(valid_chan("main") && valid_chan("sub1") && valid_chan("sub50") && !valid_chan("sub51") && !valid_chan("sub0") && !valid_chan("sub05") && !valid_chan("sub") && !valid_chan("../x") && !valid_chan(""));
+        assert!(!protocol("/tmp", true).contains("```subagent"));
+        assert!(protocol("/tmp", false).contains("```subagent"));
+    }
+
+    #[test]
+    fn plan_only_shows_commands() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let marker = "/tmp/octocode_plan_marker";
+        let _ = std::fs::remove_file(marker);
+        let (got, evs) = run_agent(
+            "plan",
+            vec!["Plan:\n```bash\ntouch /tmp/octocode_plan_marker\n```"],
+        );
+        assert_eq!(got.len(), 1);
+        assert!(!std::path::Path::new(marker).exists(), "plan wykonal komende!");
+        assert!(evs.iter().any(|e| matches!(e, Engine::Tool { status, input, .. }
+            if status == "pending" && input["command"] == "touch /tmp/octocode_plan_marker")));
+    }
+
+    #[test]
+    fn bridge_flow_and_origin_check() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let b = bridge();
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(post("/poll", None, "{}").0, 403);
+        assert_eq!(post("/poll", Some("https://evil.example"), "{}").0, 403);
+
+        let id = b.submit("main", "czesc".into(), true, Some("https://chat.deepseek.com/a/chat/s/x".into()), vec![]);
+        let (c, body) = post("/poll", Some("moz-extension://abc"), "{}");
+        assert_eq!(c, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["job"]["text"], "czesc");
+        assert_eq!(v["job"]["new_chat"], true);
+        assert_eq!(v["job"]["goto"], "https://chat.deepseek.com/a/chat/s/x");
+        assert!(b.connected());
+
+        let r = format!(r#"{{"id":{id},"text":"```bash\nls\n```","done":true}}"#);
+        let (c, body) = post("/reply", Some("moz-extension://abc"), &r);
+        assert_eq!((c, body.as_str()), (200, r#"{"cancel":false}"#));
+        let rep = b.wait_reply(id, 0).unwrap();
+        assert!(rep.done);
+        assert_eq!(bash_blocks(&rep.text), vec!["ls"]);
+
+        b.cancel(id);
+        let (_, body) = post("/reply", Some("moz-extension://abc"), &r);
+        assert_eq!(body, r#"{"cancel":true}"#);
+    }
+}
