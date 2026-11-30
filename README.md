@@ -1,6 +1,8 @@
 # 🐙 OctoCode
 
-Fioletowa osmiorniczka — desktopowa nakladka na **opencode**, napisana w **Rust** (egui/eframe).
+**Polski** | [English](README.en.md)
+
+Fioletowa osmiorniczka - desktopowa nakladka na **opencode**, napisana w **Rust** (egui/eframe).
 Styl zblizony do Claude Code desktop: pasek boczny z historia, czat z dymkami, pole wpisywania.
 
 ## Zrzuty ekranu
@@ -17,7 +19,7 @@ opencode run --format json --auto [-s <sesja>] [-m <model>] "<wiadomosc>"
 
 Strumien NDJSON z `opencode` jest parsowany na biezaco (start kroku, narzedzia,
 tekst, statystyki) i renderowany w interfejsie. Sesje sa kontynuowane przez
-przekazanie `-s <id>` — dlatego historia rozmowy jest zachowana po stronie opencode.
+przekazanie `-s <id>` - dlatego historia rozmowy jest zachowana po stronie opencode.
 
 ## Silnik DeepSeek (bez API, bez tokena)
 
@@ -113,7 +115,7 @@ i skrot `OctoCode.desktop` na pulpicie. Skrot odpala `run.sh`.
 
 ## Wymagania
 
-- Rust (cargo) — jest w `~/.cargo/bin`
+- Rust (cargo) - jest w `~/.cargo/bin`
 - zainstalowany `opencode` (wykrywany w `~/.opencode/bin/opencode` lub w PATH)
 - Linux + GTK/X11 lub Wayland (egui)
 
@@ -126,15 +128,15 @@ i skrot `OctoCode.desktop` na pulpicie. Skrot odpala `run.sh`.
 
 ## Ustawienia (⚙)
 
-- **Model** — `provider/model`, np. `opencode/big-pickle`. Puste = model domyslny.
-- **Katalog roboczy** — w nim opencode widzi pliki i uruchamia narzedzia.
+- **Model** - `provider/model`, np. `opencode/big-pickle`. Puste = model domyslny.
+- **Katalog roboczy** - w nim opencode widzi pliki i uruchamia narzedzia.
 
 Stan (sesje, model, katalog) zapisywany w `~/.local/share/octocode/state.json`.
 
 ## Skroty
 
-- **Enter** — wyslij, **Shift+Enter** — nowa linia
-- **Ctrl+N** — nowy czat
+- **Enter** - wyslij, **Shift+Enter** - nowa linia
+- **Ctrl+N** - nowy czat
 
 ## Dodatkowe
 
@@ -143,8 +145,8 @@ Stan (sesje, model, katalog) zapisywany w `~/.local/share/octocode/state.json`.
 
 ## Dodatkowe komendy
 
-- `/compact` – DeepSeek podsumowuje rozmowe (bez uruchamiania komend), a nastepna wiadomosc otwiera nowy czat z tym podsumowaniem.
-- `/approve [on|off]` – build/nyx pokazuja komende i czekaja na przyciski „uruchom" / „odrzuc" (DeepSeek).
+- `/compact` - DeepSeek podsumowuje rozmowe (bez uruchamiania komend), a nastepna wiadomosc otwiera nowy czat z tym podsumowaniem.
+- `/approve [on|off]` - build/nyx pokazuja komende i czekaja na przyciski „uruchom" / „odrzuc" (DeepSeek).
 - `/rename <nazwa>`, `/export [plik.md]`, `/search <tekst>`, `/clear`.
 - Zmiana silnika (menu albo `/deepseek`, `/opencode`) zawsze zaczyna nowy czat.
 
