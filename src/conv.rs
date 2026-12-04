@@ -174,6 +174,8 @@ pub(crate) struct RunOpts {
     pub(crate) rounds: usize,
     /// silniki, ktore agent moze wybierac przy delegacji
     pub(crate) engines: Vec<String>,
+    /// automatyczna zmiana silnika po bledach
+    pub(crate) fallback: fallback::Policy,
 }
 
 /// Skutki zdarzen rozmowy, ktore obsluguje aplikacja (maskotka, panel boczny).
@@ -259,6 +261,13 @@ pub(crate) struct Conv {
     pub(crate) fresh_session: bool,
     /// wariant odrzucony przez opencode w biezacym przebiegu
     pub(crate) rejected: Option<(String, String)>,
+    /// zmiana silnika: obserwacja narzedzi tury, powod zapetlenia (czeka na koniec przebiegu),
+    /// silniki juz probowane w tej turze, ponowienia na biezacym, czy wysylka to ponowienie
+    pub(crate) watch: fallback::Watch,
+    pub(crate) fb_reason: Option<String>,
+    pub(crate) fb_tried: Vec<EngineSpec>,
+    pub(crate) fb_retries: usize,
+    pub(crate) fb_resend: bool,
     pub(crate) loading_history: bool,
     /// skonczyla odpowiedz w tle i nie byla jeszcze ogladana
     pub(crate) unseen: bool,
@@ -312,6 +321,11 @@ impl Conv {
             last_prompt: None,
             fresh_session: false,
             rejected: None,
+            watch: Default::default(),
+            fb_reason: None,
+            fb_tried: Vec::new(),
+            fb_retries: 0,
+            fb_resend: false,
             loading_history: false,
             unseen: false,
         }
@@ -444,6 +458,14 @@ impl Conv {
             return;
         }
         self.last_prompt = Some(Queued { text: text.clone(), display: display.clone(), attachments: self.attachments.clone() });
+        // nowa tura od uzytkownika zeruje licznik prob; ponowienie po bledzie go kontynuuje
+        if std::mem::take(&mut self.fb_resend) {
+        } else {
+            self.fb_tried.clear();
+            self.fb_retries = 0;
+        }
+        self.watch = Default::default();
+        self.fb_reason = None;
         let caps = opts.caps.get(&self.model).cloned();
         // zalaczniki: tekst do promptu, obrazy/PDF do wgrania w czat na stronie
         // albo przekazania opencode (`-f`), gdy model przyjmuje taki rodzaj wejscia
@@ -486,6 +508,7 @@ impl Conv {
 
         let (tx, rx) = channel();
         self.rx = Some(rx);
+        self.turn_no += 1;
         #[cfg(test)]
         if self.engine == "test" {
             drop(tx);
@@ -493,7 +516,6 @@ impl Conv {
         }
         // tura w drzewie zadan i ustawienia delegacji (subagenci, druga opinia)
         let mode = if self.compacting { Mode::Solo } else { self.mode };
-        self.turn_no += 1;
         let deleg = Deleg {
             default: opts.sub_engine.clone(),
             engines: opts.engines.clone(),
@@ -568,6 +590,14 @@ impl Conv {
             // ukryte instrukcje (wycinane z historii): delegacja na poczatku sesji, tryb orkiestratora
             let own = EngineSpec::of_conv(&self.engine, self.effective_model());
             let mut head = String::new();
+            // nowa sesja po zmianie silnika: skrot wczesniejszej rozmowy
+            if self.session_id.is_none() {
+                if let Some(c) = self.carry.take() {
+                    head.push_str(&orchestra::hidden(&format!(
+                        "[KONTEKST: wczesniejsza czesc tej rozmowy (prowadzona innym silnikiem) - uzyj jej jako tla]\n{c}\n[KONIEC KONTEKSTU]"
+                    )));
+                }
+            }
             if self.session_id.is_none() || orchestrator.is_some() {
                 head.push_str(&orchestra::opencode_prefix(&deleg, &own));
             }
@@ -747,7 +777,8 @@ impl Conv {
     }
 
     /// Odbiera zdarzenia silnika; zwraca skutki dla aplikacji.
-    pub(crate) fn drain(&mut self) -> Vec<Effect> {
+    pub(crate) fn drain(&mut self, opts: &RunOpts) -> Vec<Effect> {
+        let mut failed = false;
         let mut fx = Vec::new();
         let mut done = false;
         let mut events: Vec<Engine> = Vec::new();
@@ -798,18 +829,37 @@ impl Conv {
                         match pos {
                             Some(p) => {
                                 let t = &mut m.tools[p];
-                                t.status = status;
+                                t.status = status.clone();
                                 if !input.is_null() {
-                                    t.input = input;
+                                    t.input = input.clone();
                                 }
                                 if !output.is_empty() {
-                                    t.output = output;
+                                    t.output = output.clone();
                                 }
                             }
-                            None => m.tools.push(ToolChip { id, name: name.clone(), status, input, output }),
+                            None => m.tools.push(ToolChip { id: id.clone(), name: name.clone(), status: status.clone(), input: input.clone(), output: output.clone() }),
                         }
                     }
-                    if !self.stopped {
+                    // AI sie zapetla: przerwij przebieg, po jego koncu zmien silnik
+                    let p = &opts.fallback;
+                    if p.enabled && !p.chain.is_empty() && !self.stopped && self.fb_reason.is_none() {
+                        let sig = match self.cur_assistant().and_then(|m| m.tools.iter().find(|t| t.id == id && !id.is_empty())) {
+                            Some(t) => fallback::tool_sig(&t.input),
+                            None => fallback::tool_sig(&input),
+                        };
+                        let out = self
+                            .cur_assistant()
+                            .and_then(|m| m.tools.iter().find(|t| t.id == id && !id.is_empty()).map(|t| t.output.clone()))
+                            .unwrap_or(output);
+                        if let Some(r) = self.watch.tool(&id, &name, &status, &sig, &out, p.fail_streak) {
+                            self.status = format!("AI sie zapetla ({r}) - zmieniam silnik...");
+                            self.fb_reason = Some(r);
+                            if let Some(h) = &self.run {
+                                h.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                            }
+                        }
+                    }
+                    if !self.stopped && self.fb_reason.is_none() {
                         self.status = format!("narzedzie: {name}");
                     }
                 }
@@ -846,6 +896,7 @@ impl Conv {
                     if let Some(r) = engine::rejected_variant(&e) {
                         self.rejected = Some(r);
                     }
+                    self.watch.error(&e);
                     self.err_banner = Some(e);
                     fx.push(Effect::Mood(theme::Mood::Sad));
                 }
@@ -882,6 +933,7 @@ impl Conv {
                     }
                     if !stopped {
                         let ok = code == 0 && !empty && self.err_banner.is_none();
+                        failed = !ok;
                         fx.push(Effect::Mood(if ok { theme::Mood::Happy } else { theme::Mood::Sad }));
                     }
                 }
@@ -891,7 +943,9 @@ impl Conv {
             self.busy = false;
             self.rx = None;
             self.run = None;
-            self.retry_without_variant(&mut fx);
+            if !self.retry_without_variant(&mut fx) {
+                self.maybe_fallback(failed, &opts.fallback, &mut fx);
+            }
             fx.push(Effect::Finished);
             if self.compacting {
                 self.compacting = false;
@@ -935,14 +989,14 @@ impl Conv {
 
     /// opencode odrzucil wariant (`model#wariant`): zapomnij go i wyslij te sama wiadomosc
     /// jeszcze raz bez wariantu (trafia na poczatek kolejki).
-    fn retry_without_variant(&mut self, fx: &mut Vec<Effect>) {
-        let Some((model, variant)) = self.rejected.take() else { return };
+    fn retry_without_variant(&mut self, fx: &mut Vec<Effect>) -> bool {
+        let Some((model, variant)) = self.rejected.take() else { return false };
         fx.push(Effect::VariantRejected(model, variant.clone()));
         if self.stopped || self.effort != variant {
-            return;
+            return false;
         }
         self.effort.clear();
-        let Some(q) = self.last_prompt.take() else { return };
+        let Some(q) = self.last_prompt.take() else { return false };
         // nieudana proba (pytanie + komunikat bledu) znika z rozmowy
         if self.messages.len() >= 2 && self.messages[self.messages.len() - 2].role == Role::User {
             self.messages.truncate(self.messages.len() - 2);
@@ -955,6 +1009,127 @@ impl Conv {
         self.queue_paused = false;
         self.status = format!("wariant \"{variant}\" niedostepny - ponawiam bez niego");
         fx.push(Effect::Mood(theme::Mood::Working));
+        true
+    }
+
+    /// Po nieudanym przebiegu: ponowienie na tym samym silniku (blad przejsciowy) albo przejscie
+    /// na nastepny silnik z lancucha zapasowego (blad bez szans, wyczerpane ponowienia, zapetlenie).
+    fn maybe_fallback(&mut self, failed: bool, p: &fallback::Policy, fx: &mut Vec<Effect>) {
+        let looped = self.fb_reason.take();
+        if !p.enabled || self.compacting || (self.stopped && looped.is_none()) || (!failed && looped.is_none()) {
+            return;
+        }
+        let Some(q) = self.last_prompt.clone() else { return };
+        let err = self.err_banner.clone().unwrap_or_else(|| "pusta odpowiedz".into());
+        // blad przejsciowy: ponow na tym samym silniku (nieudana proba znika z rozmowy)
+        if looped.is_none() && !fallback::hopeless(&err) && self.fb_retries < p.retries {
+            self.fb_retries += 1;
+            if self.messages.len() >= 2 && self.messages[self.messages.len() - 2].role == Role::User {
+                self.messages.truncate(self.messages.len() - 2);
+            }
+            if self.fresh_session {
+                self.session_id = None;
+            }
+            self.err_banner = None;
+            self.fb_resend = true;
+            self.queue.push_front(q);
+            self.queue_paused = false;
+            self.status = format!("blad silnika - ponawiam ({}/{}): {}", self.fb_retries, p.retries, truncate(&err, 80));
+            fx.push(Effect::Mood(theme::Mood::Working));
+            return;
+        }
+        let cur = EngineSpec::of_conv(&self.engine, self.effective_model());
+        if !self.fb_tried.iter().any(|t| fallback::same(t, &cur)) {
+            self.fb_tried.push(cur.clone());
+        }
+        let Some(next) = fallback::next(&p.chain, &cur, &self.fb_tried) else {
+            if !p.chain.is_empty() {
+                self.status = "lancuch zapasowy wyczerpany - zmien silnik recznie".into();
+            }
+            return;
+        };
+        let why = looped.clone().unwrap_or_else(|| format!("blad silnika: {}", truncate(&err, 160)));
+        let note = fallback::handoff(&cur.label(), &why, &self.watch.errors);
+        // chip w nieudanej odpowiedzi i wezel w drzewie zadan
+        let fb_id = format!("t{}-fb", self.turn_no);
+        if let Some(m) = self.cur_assistant() {
+            m.tools.push(ToolChip {
+                id: fb_id.clone(),
+                name: "fallback".into(),
+                status: "completed".into(),
+                input: serde_json::json!({"engine": next.label(), "reason": why}),
+                output: note.clone(),
+            });
+        }
+        if self.turn_no > 0 {
+            let mut node = TaskInfo::new(fb_id, Some(format!("t{}", self.turn_no)), next.label(), format!("zmieniono na {}: {why}", next.label()));
+            node = node.finish("completed");
+            self.tasks.push(node);
+        }
+        // silnik innego rodzaju nie zna historii: dostaje jej skrot (jak po /compact)
+        let cross = self.switch_to(&next);
+        if cross {
+            let msgs: Vec<(bool, String)> = self
+                .messages
+                .iter()
+                .map(|m| (m.role == Role::User, m.content.clone()))
+                .collect();
+            let t = fallback::transcript(&msgs, 6000);
+            self.carry = Some(match self.carry.take() {
+                Some(c) => format!("{c}\n\n{t}"),
+                None => t,
+            });
+        }
+        // zapetlenie: nowy silnik dostaje przekazanie; blad silnika: ta sama wiadomosc jeszcze raz
+        let text = if looped.is_some() { format!("{note}\n\nZADANIE OD UZYTKOWNIKA:\n{}", q.text) } else { q.text };
+        self.err_banner = None;
+        self.fb_resend = true;
+        self.fb_retries = 0;
+        self.queue.push_front(Queued { text, display: format!("[{}] {}", next.label(), q.display), attachments: q.attachments });
+        self.queue_paused = false;
+        self.status = format!("zmieniono na {} ({why})", next.label());
+        fx.push(Effect::Mood(theme::Mood::Working));
+    }
+
+    /// Przelacza rozmowe na `spec`. Zwraca true, gdy nowy silnik nie zna historii (inny rodzaj
+    /// albo inna strona) - opencode -> opencode zostaje w tej samej sesji z nowym modelem.
+    fn switch_to(&mut self, spec: &EngineSpec) -> bool {
+        let was_web = web::is_web(&self.engine);
+        let cross = match spec {
+            EngineSpec::Opencode(m) => {
+                if was_web {
+                    self.engine = "opencode".into();
+                    self.session_id = None;
+                }
+                let (model, variant) = match m {
+                    Some(m) => match m.split_once('#') {
+                        Some((a, b)) => (a.to_string(), b.to_string()),
+                        None => (m.clone(), String::new()),
+                    },
+                    None => (String::new(), String::new()),
+                };
+                self.model = model;
+                self.effort = variant;
+                was_web
+            }
+            EngineSpec::Web(site) => {
+                let cross = self.engine != *site;
+                self.engine = site.clone();
+                self.session_id = None;
+                cross
+            }
+        };
+        if cross {
+            if let Some(c) = self.chan.take() {
+                web::bridge().free(&c, true);
+            }
+            self.ds_started = false;
+            self.ds_primed = None;
+            self.ds_since_prime = 0;
+            self.ds_chat_url = None;
+            self.ds_goto = false;
+        }
+        cross
     }
 
     /// Suma tokenow i kosztu rozmowy oraz zajetosc kontekstu (do paska statusu).
@@ -1127,7 +1302,7 @@ mod tests {
         c.rx = Some(rx);
         tx.send(Engine::Text { id: "t".into(), text: "ok".into() }).unwrap();
         tx.send(Engine::Done(0)).unwrap();
-        c.drain();
+        c.drain(&opts());
     }
 
     fn users(c: &Conv) -> Vec<String> {
@@ -1210,7 +1385,7 @@ mod tests {
         c.rx = Some(rx);
         tx.send(Engine::Error("Variant unavailable for opencode/m: high".into())).unwrap();
         tx.send(Engine::Done(1)).unwrap();
-        let fx = c.drain();
+        let fx = c.drain(&opts());
         assert!(fx.iter().any(|e| matches!(e, Effect::VariantRejected(m, v) if m == "opencode/m" && v == "high")));
         assert!(c.effort.is_empty(), "wariant zapomniany");
         assert!(c.messages.is_empty(), "nieudana proba znika z rozmowy");
@@ -1230,9 +1405,118 @@ mod tests {
         tx.send(Engine::StepFinish { tokens_in: 18000, tokens_out: 100, cost: 0.0, context: 18100 }).unwrap();
         tx.send(Engine::StepFinish { tokens_in: 20000, tokens_out: 900, cost: 0.0, context: 20900 }).unwrap();
         tx.send(Engine::Done(0)).unwrap();
-        c.drain();
+        c.drain(&opts());
         assert_eq!(c.usage_line(200_000).unwrap(), "39k tok · kontekst 10% z 200k");
         c.cost_total = 0.0123;
         assert_eq!(c.usage_line(0).unwrap(), "39k tok · $0.0123");
+    }
+
+    fn fb_opts(chain: Vec<EngineSpec>, retries: usize) -> RunOpts {
+        RunOpts {
+            fallback: fallback::Policy { enabled: true, chain, retries, fail_streak: 2 },
+            ..opts()
+        }
+    }
+
+    /// Wysyla "pytanie" i konczy przebieg bledem.
+    fn fail_with(c: &mut Conv, o: &RunOpts, err: &str) -> Vec<Effect> {
+        if !c.busy {
+            c.pump(o);
+        }
+        let (tx, rx) = channel();
+        c.rx = Some(rx);
+        tx.send(Engine::Error(err.into())).unwrap();
+        tx.send(Engine::Done(1)).unwrap();
+        c.drain(o)
+    }
+
+    #[test]
+    fn hopeless_error_switches_to_next_model_in_same_session() {
+        let o = fb_opts(vec![EngineSpec::Opencode(Some("opencode/b".into())), EngineSpec::Web("qwen".into())], 2);
+        let mut c = Conv::new(1, "/tmp", "test", "opencode/a", "high", "build");
+        c.submit("pytanie".into(), "pytanie".into(), &o);
+        c.session_id = Some("ses_1".into());
+        fail_with(&mut c, &o, "Free usage limit reached. Connect a provider");
+        // limit: bez ponawiania, od razu nastepny model; sesja zostaje (opencode -> opencode)
+        assert_eq!((c.model.as_str(), c.effort.as_str(), c.session_id.as_deref()), ("opencode/b", "", Some("ses_1")));
+        let chip = c.messages.last().unwrap().tools.iter().find(|t| t.name == "fallback").expect("chip zmiany");
+        assert_eq!(chip.input["engine"], "opencode/b");
+        assert!(c.tasks.iter().any(|t| t.id == "t1-fb" && t.parent.as_deref() == Some("t1")), "{:?}", c.tasks);
+        c.pump(&o);
+        assert_eq!(users(&c), vec!["pytanie", "[opencode/b] pytanie"]);
+        assert!(c.carry.is_none(), "ta sama sesja - bez skrotu rozmowy");
+        // nastepny tez pada: strona web dostaje skrot rozmowy
+        fail_with(&mut c, &o, "429 Too Many Requests");
+        assert_eq!(c.engine, "qwen");
+        assert!(c.carry.as_deref().unwrap_or("").contains("Uzytkownik: pytanie"), "{:?}", c.carry);
+    }
+
+    #[test]
+    fn exhausted_chain_stops_switching() {
+        let o = fb_opts(vec![EngineSpec::Opencode(Some("opencode/b".into()))], 0);
+        let mut c = Conv::new(1, "/tmp", "test", "opencode/a", "", "build");
+        c.submit("pytanie".into(), "pytanie".into(), &o);
+        fail_with(&mut c, &o, "Free usage limit reached");
+        assert_eq!(c.model, "opencode/b");
+        fail_with(&mut c, &o, "Free usage limit reached");
+        // a juz probowany w tej turze - nie wracamy do niego w kolko
+        assert!(c.status.contains("wyczerpany"), "{}", c.status);
+        assert!(c.queue.is_empty());
+        // nowa wiadomosc od uzytkownika zaczyna liczenie od nowa
+        c.submit("nowe".into(), "nowe".into(), &o);
+        assert!(c.fb_tried.is_empty());
+    }
+
+    #[test]
+    fn transient_error_is_retried_before_switching() {
+        let o = fb_opts(vec![EngineSpec::Opencode(Some("opencode/b".into()))], 1);
+        let mut c = Conv::new(1, "/tmp", "test", "opencode/a", "", "build");
+        c.submit("pytanie".into(), "pytanie".into(), &o);
+        fail_with(&mut c, &o, "socket hang up");
+        assert_eq!(c.model, "opencode/a", "najpierw ponowienie na tym samym modelu");
+        assert!(c.messages.is_empty(), "nieudana proba znika");
+        assert_eq!(c.queue.front().map(|q| q.display.as_str()), Some("pytanie"));
+        fail_with(&mut c, &o, "socket hang up");
+        assert_eq!(c.model, "opencode/b", "ponowienia wyczerpane - nastepny model");
+        assert_eq!(c.queue.front().map(|q| q.display.as_str()), Some("[opencode/b] pytanie"));
+    }
+
+    #[test]
+    fn looping_agent_is_stopped_and_handed_over() {
+        let o = fb_opts(vec![EngineSpec::Opencode(Some("opencode/b".into()))], 2);
+        let mut c = Conv::new(1, "/tmp", "test", "opencode/a", "", "build");
+        c.submit("napraw build".into(), "napraw build".into(), &o);
+        c.run = Some(RunHandle::default());
+        let h = c.run.clone().unwrap();
+        let (tx, rx) = channel();
+        c.rx = Some(rx);
+        for (i, cmd) in ["cargo build", "cargo build --release"].iter().enumerate() {
+            let input = serde_json::json!({"command": cmd});
+            tx.send(Engine::Tool { id: format!("c{i}"), name: "bash".into(), status: "error".into(), input, output: "error[E0425]".into() }).unwrap();
+        }
+        c.drain(&o);
+        assert!(h.cancel.load(std::sync::atomic::Ordering::SeqCst), "przebieg przerwany");
+        assert!(c.fb_reason.is_some() && c.status.contains("zapetla"), "{}", c.status);
+        tx.send(Engine::Done(130)).unwrap();
+        c.drain(&o);
+        assert_eq!(c.model, "opencode/b");
+        let q = c.queue.front().expect("przekazanie w kolejce");
+        assert!(q.text.starts_with("[PRZEKAZANIE OD OCTOCODE] Poprzedni silnik (opencode/a)"), "{}", q.text);
+        assert!(q.text.contains("bash `cargo build`: error[E0425]") && q.text.ends_with("ZADANIE OD UZYTKOWNIKA:\nnapraw build"), "{}", q.text);
+    }
+
+    #[test]
+    fn disabled_or_stopped_does_not_switch() {
+        let mut o = fb_opts(vec![EngineSpec::Opencode(Some("opencode/b".into()))], 0);
+        o.fallback.enabled = false;
+        let mut c = Conv::new(1, "/tmp", "test", "opencode/a", "", "build");
+        c.submit("pytanie".into(), "pytanie".into(), &o);
+        fail_with(&mut c, &o, "Free usage limit reached");
+        assert_eq!((c.model.as_str(), c.queue.len()), ("opencode/a", 0));
+        o.fallback.enabled = true;
+        c.submit("drugie".into(), "drugie".into(), &o);
+        c.stopped = true;
+        fail_with(&mut c, &o, "Free usage limit reached");
+        assert_eq!((c.model.as_str(), c.queue.len()), ("opencode/a", 0), "Stop uzytkownika to nie blad");
     }
 }

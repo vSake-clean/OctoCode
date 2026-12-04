@@ -5,6 +5,7 @@
 mod conv;
 mod chats;
 mod engine;
+mod fallback;
 mod markdown;
 mod orchestra;
 mod theme;
@@ -35,7 +36,7 @@ use ui_widgets::*;
 use util::*;
 
 /// Komendy z "/": (nazwa, argumenty, opis, czy przyjmuje argumenty).
-const SLASH: [(&str, &str, &str, bool); 21] = [
+const SLASH: [(&str, &str, &str, bool); 22] = [
     ("/loop", "[30s|5m|1h] <prompt>", "powtarzaj prompt cyklicznie (bez interwalu agent sam wybiera)", true),
     ("/loop stop", "", "zatrzymaj petle", false),
     ("/new", "", "nowy czat (Ctrl+N)", false),
@@ -54,6 +55,7 @@ const SLASH: [(&str, &str, &str, bool); 21] = [
     ("/search", "<tekst>", "pokaz tylko wiadomosci z tekstem (puste = wyczysc)", true),
     ("/clear", "", "wyczysc widok (rozmowa zostaje)", false),
     ("/tryb", "[solo|plan|orkiestra]", "tryb pracy: solo, planer -> wykonawca (-> recenzent), orkiestrator z subagentami", true),
+    ("/fallback", "[on|off]", "automatyczna zmiana modelu/silnika po bledach (lancuch zapasowy w ustawieniach)", true),
     ("/swarm", "<cel>", "rój subagentow: agent rozbija cel na zadania i zleca je rownolegle (na dowolnych silnikach)", true),
     ("/agents", "[1-50]", "ile subagentow moze dzialac naraz (kazdy = karta w przegladarce)", true),
     ("/attach", "<plik>", "dolacz plik/obraz do nastepnej wiadomosci (lub przeciagnij go do okna)", true),
@@ -159,6 +161,23 @@ struct Persisted {
     /// silniki, ktore agent moze wywolywac (puste = wszystkie)
     #[serde(default)]
     engines: Vec<String>,
+    /// automatyczna zmiana silnika: wlaczona, lancuch zapasowy, ponowienia, prog zapetlenia
+    #[serde(default = "yes")]
+    fallback_on: bool,
+    #[serde(default)]
+    fallback: Vec<String>,
+    #[serde(default = "default_retries")]
+    fb_retries: usize,
+    #[serde(default = "default_streak")]
+    fb_streak: usize,
+}
+
+fn default_retries() -> usize {
+    2
+}
+
+fn default_streak() -> usize {
+    5
 }
 
 fn default_rounds() -> usize {
@@ -198,6 +217,11 @@ struct OctoApp {
     reviewer: String,
     review_rounds: usize,
     engines: Vec<String>,
+    /// zmiana silnika po bledach
+    fallback_on: bool,
+    fallback: Vec<String>,
+    fb_retries: usize,
+    fb_streak: usize,
     /// zapisane rozmowy OctoCode (wszystkie katalogi; panel boczny filtruje po cwd)
     stored: Vec<chats::Head>,
     /// historia promptow + stan przegladania strzalkami
@@ -278,6 +302,10 @@ impl OctoApp {
             reviewer: p.reviewer,
             review_rounds: p.review_rounds.clamp(1, 5),
             engines: if p.engines.is_empty() { all_engines() } else { p.engines },
+            fallback_on: p.fallback_on,
+            fallback: p.fallback,
+            fb_retries: p.fb_retries.min(5),
+            fb_streak: p.fb_streak.clamp(2, 20),
             stored: Vec::new(),
             history: p.history,
             hist_idx: None,
@@ -343,6 +371,12 @@ impl OctoApp {
             reviewer: spec(&self.reviewer),
             rounds: self.review_rounds,
             engines: self.engines.clone(),
+            fallback: fallback::Policy {
+                enabled: self.fallback_on,
+                chain: self.fallback.iter().filter_map(|s| EngineSpec::parse(s)).collect(),
+                retries: self.fb_retries,
+                fail_streak: self.fb_streak,
+            },
         }
     }
 
@@ -371,6 +405,10 @@ impl OctoApp {
             reviewer: self.reviewer.clone(),
             review_rounds: self.review_rounds,
             engines: self.engines.clone(),
+            fallback_on: self.fallback_on,
+            fallback: self.fallback.clone(),
+            fb_retries: self.fb_retries,
+            fb_streak: self.fb_streak,
         };
         save_state(&p);
     }
@@ -750,6 +788,34 @@ impl OctoApp {
                 }
                 None => self.say("uzycie: /tryb solo|plan|orkiestra"),
             },
+            "/fallback" => {
+                match arg {
+                    "on" => self.fallback_on = true,
+                    "off" => self.fallback_on = false,
+                    "" => {}
+                    _ => {
+                        self.say("uzycie: /fallback on|off");
+                        return true;
+                    }
+                }
+                self.persist();
+                let chain: Vec<String> =
+                    self.fallback.iter().filter_map(|s| EngineSpec::parse(s)).map(|s| s.label()).collect();
+                let msg = match (self.fallback_on, chain.is_empty()) {
+                    (false, _) => "zmiana silnika po bledach: wylaczona".to_string(),
+                    (true, true) => format!(
+                        "zmiana silnika: tylko ponowienia ({}x) - dodaj silniki zapasowe w ustawieniach",
+                        self.fb_retries
+                    ),
+                    (true, false) => format!(
+                        "zmiana silnika: {} (ponowienia {}x, zapetlenie po {} bledach narzedzi)",
+                        chain.join(" -> "),
+                        self.fb_retries,
+                        self.fb_streak
+                    ),
+                };
+                self.say(msg);
+            }
             "/swarm" => {
                 if arg.is_empty() {
                     self.say("uzycie: /swarm <cel projektu>");
@@ -908,7 +974,7 @@ impl OctoApp {
         let mut any_busy = false;
         let (mut refresh, mut chats_changed) = (false, false);
         for i in 0..self.convs.len() {
-            let fx = self.convs[i].drain();
+            let fx = self.convs[i].drain(&opts);
             for e in fx {
                 match e {
                     // maskotka reaguje na rozmowe, ktora widac

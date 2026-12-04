@@ -45,6 +45,10 @@ impl OctoApp {
                     self.persist();
                 }
                 ui.add_space(16.0);
+                if self.fallback_settings(ui) {
+                    self.persist();
+                }
+                ui.add_space(16.0);
                 ui.horizontal(|ui| {
                     let ok = std::path::Path::new(self.cwd_edit.trim()).is_dir();
                     if accent_button(ui, "Zapisz", false).clicked() && ok {
@@ -105,6 +109,75 @@ impl OctoApp {
                     changed = true;
                 }
             }
+        });
+        changed
+    }
+}
+
+impl OctoApp {
+    /// Zmiana modelu lub silnika po bledach: lancuch zapasowy i progi.
+    fn fallback_settings(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed = false;
+        let models = self.models.clone();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Zmiana silnika po bledach").strong());
+            changed |= ui.checkbox(&mut self.fallback_on, "wlaczona").on_hover_text("/fallback on|off").changed();
+        });
+        ui.label(
+            RichText::new("blad bez szans (limit, brak dostepu) albo wyczerpane ponowienia, albo AI sie zapetla: nastepny silnik z listy przejmuje zadanie")
+                .size(11.5)
+                .color(theme::TEXT_MUTED),
+        );
+        ui.add_space(6.0);
+        ui.add_enabled_ui(self.fallback_on, |ui| {
+            let mut remove = None;
+            let mut up = None;
+            for (i, s) in self.fallback.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let label = EngineSpec::parse(s).map_or_else(|| s.clone(), |e| e.label());
+                    ui.label(RichText::new(format!("{}. {label}", i + 1)).size(13.0));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("x").on_hover_text("usun z listy").clicked() {
+                            remove = Some(i);
+                        }
+                        if i > 0 && ui.small_button("^").on_hover_text("wyzej").clicked() {
+                            up = Some(i);
+                        }
+                    });
+                });
+            }
+            if let Some(i) = remove {
+                self.fallback.remove(i);
+                changed = true;
+            }
+            if let Some(i) = up {
+                self.fallback.swap(i, i - 1);
+                changed = true;
+            }
+            let mut add = String::new();
+            ui.horizontal(|ui| {
+                ui.label("dodaj");
+                if engine_pick(ui, "fb_add", &mut add, "wybierz silnik...", &models) && !add.is_empty() {
+                    if !self.fallback.contains(&add) {
+                        self.fallback.push(add.clone());
+                        changed = true;
+                    }
+                }
+            });
+            egui::Grid::new("fb_grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                ui.label("ponowienia");
+                changed |= ui
+                    .add(egui::Slider::new(&mut self.fb_retries, 0..=5))
+                    .on_hover_text("ile razy ponowic na tym samym silniku po przejsciowym bledzie")
+                    .changed();
+                ui.end_row();
+                ui.label("zapetlenie po");
+                changed |= ui
+                    .add(egui::Slider::new(&mut self.fb_streak, 2..=20).suffix(" bledach"))
+                    .on_hover_text("tyle nieudanych komend/narzedzi z rzedu (albo ta sama komenda z tym samym bledem 3 razy)")
+                    .changed();
+                ui.end_row();
+            });
         });
         changed
     }
