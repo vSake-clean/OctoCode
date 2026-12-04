@@ -63,7 +63,10 @@ impl OctoApp {
             ui.label(RichText::new("Czesc, tu OctoCode").size(26.0).strong());
             ui.add_space(2.0);
             ui.label(
-                RichText::new(format!("Osmiorniczka na silniku {}. O co macka ma zadbac?", self.cur().engine))
+                RichText::new(format!(
+                    "Osmiorniczka na silniku {}. O co macka ma zadbac?",
+                    web::site(&self.cur().engine).map_or("opencode", |s| s.name)
+                ))
                     .size(14.0)
                     .color(theme::TEXT_MUTED),
             );

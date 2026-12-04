@@ -12,12 +12,13 @@ impl OctoApp {
         let (mut engine, mut model, mut effort, mut agent) =
             (c.engine.clone(), c.model.clone(), c.effort.clone(), c.agent.clone());
         let mut show_thinking = c.show_thinking;
+        let mut web_thinking = c.web_thinking;
         let (busy, run, loop_label) = (c.busy, c.run.clone(), c.loop_state.as_ref().map(|l| match l.next_at {
             Some(t) => format!("loop #{} · za {}", l.runs, fmt_clock(t.saturating_duration_since(Instant::now()).as_secs())),
             None => format!("loop #{} · pracuje", l.runs),
         }));
         let waiting_approval = c.busy
-            && c.engine == "deepseek"
+            && web::is_web(&c.engine)
             && c.agent != "plan"
             && c.messages.last().map_or(false, |m| m.tools.iter().any(|t| t.status == "pending"));
         let prev_engine = engine.clone();
@@ -33,25 +34,41 @@ impl OctoApp {
             ui.spacing_mut().button_padding = Vec2::new(9.0, 4.0);
             ui.spacing_mut().item_spacing.x = 6.0;
 
-            // Silnik: opencode (CLI) albo DeepSeek (przegladarka, bez API)
-            let is_ds = engine == "deepseek";
-            let eng_label = if is_ds {
-                if deepseek::bridge().connected() {
-                    "silnik: deepseek (polaczony)".to_string()
-                } else {
-                    "silnik: deepseek (brak rozszerzenia)".to_string()
+            // Silnik: opencode (CLI) albo czat w przegladarce (rozszerzenie, bez API)
+            let site = web::site(&engine);
+            let is_ds = site.is_some();
+            let eng_label = match site {
+                Some(s) => {
+                    let b = web::bridge();
+                    let state = if b.site_connected(s.key) {
+                        "polaczony"
+                    } else if b.connected() {
+                        "brak karty"
+                    } else {
+                        "brak rozszerzenia"
+                    };
+                    format!("silnik: {} ({state})", s.name)
                 }
-            } else {
-                "silnik: opencode".to_string()
+                None => "silnik: opencode".to_string(),
             };
             chip_room(ui, chip_width(ui, &eng_label, true));
             egui::ComboBox::from_id_salt("cb_engine")
                 .selected_text(chip_text(&eng_label))
                 .width(0.0)
                 .show_ui(ui, |ui| {
-                    for (k, name) in [("opencode", "opencode"), ("deepseek", "deepseek (przegladarka)")] {
-                        ui.selectable_value(&mut engine, k.to_string(), name);
+                    ui.set_min_width(200.0);
+                    ui.selectable_value(&mut engine, "opencode".to_string(), "opencode (CLI)");
+                    ui.separator();
+                    ui.label(RichText::new("w przegladarce (rozszerzenie)").size(11.0).color(theme::TEXT_MUTED));
+                    for s in &web::SITES {
+                        ui.selectable_value(&mut engine, s.key.to_string(), s.name).on_hover_text(s.home);
                     }
+                })
+                .response
+                .on_hover_text(if is_ds {
+                    "czat na stronie przez rozszerzenie OctoCode Web Agent; model wybierasz na stronie"
+                } else {
+                    "opencode CLI"
                 });
 
             // Model (tylko opencode)
@@ -103,7 +120,7 @@ impl OctoApp {
                     stop_loop = true;
                 }
             }
-            // Zatwierdzanie komend (tylko DeepSeek, agenty wykonujace)
+            // Zatwierdzanie komend (silniki web, agenty wykonujace)
             if is_ds && agent != "plan" {
                 let label = if self.approve { "zatwierdzanie: wl" } else { "zatwierdzanie: wyl" };
                 chip_room(ui, chip_width(ui, label, false));
@@ -134,7 +151,7 @@ impl OctoApp {
                 chip_room(ui, chip_width(ui, "pomin komende", false));
                 if ui
                     .button(chip_text("pomin komende"))
-                    .on_hover_text("zabija biezaca komende i wysyla czesciowy wynik do DeepSeeka")
+                    .on_hover_text("zabija biezaca komende i wysyla czesciowy wynik do czatu")
                     .clicked()
                 {
                     if let Some(h) = &run {
@@ -213,6 +230,27 @@ impl OctoApp {
                         .on_hover_text(if budget { "ile tokenow model moze przeznaczyc na myslenie" } else { "jak mocno model mysli" });
                 }
             }
+            // Silniki web: myslenie na stronie (DeepThink, Thinking...), jesli strona je ma
+            if is_ds {
+                let label = match web_thinking {
+                    None => "myslenie: jak na stronie",
+                    Some(true) => "myslenie: wl.",
+                    Some(false) => "myslenie: wyl.",
+                };
+                chip_room(ui, chip_width(ui, label, true));
+                egui::ComboBox::from_id_salt("cb_web_think")
+                    .selected_text(chip_text(label))
+                    .width(0.0)
+                    .show_ui(ui, |ui| {
+                        for (v, name) in [(None, "jak na stronie"), (Some(true), "wl."), (Some(false), "wyl.")] {
+                            if ui.selectable_value(&mut web_thinking, v, name).clicked() {
+                                changed = true;
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("rozszerzenie przelacza tryb myslenia strony przed wyslaniem (gdy strona go ma)");
+            }
             // --thinking: czy bloki rozumowania trafiaja do czatu
             if !is_ds {
                 chip_room(ui, chip_width(ui, "pokaz myslenie", false));
@@ -234,6 +272,7 @@ impl OctoApp {
             c.model = model;
             c.effort = effort;
             c.show_thinking = show_thinking;
+            c.web_thinking = web_thinking;
             c.agent = agent;
             self.remember_settings();
         }

@@ -3,7 +3,6 @@
 //! Desktop (Rust/egui). Steruje opencode przez komendy CLI, bez HTTP API.
 
 mod conv;
-mod deepseek;
 mod chats;
 mod engine;
 mod markdown;
@@ -14,6 +13,7 @@ mod ui_settings;
 mod ui_sidebar;
 mod ui_widgets;
 mod util;
+mod web;
 
 use eframe::egui;
 use egui::{Align, Color32, Layout, RichText, Rounding, Stroke, Vec2};
@@ -33,7 +33,7 @@ use ui_widgets::*;
 use util::*;
 
 /// Komendy z "/": (nazwa, argumenty, opis, czy przyjmuje argumenty).
-const SLASH: [(&str, &str, &str, bool); 19] = [
+const SLASH: [(&str, &str, &str, bool); 20] = [
     ("/loop", "[30s|5m|1h] <prompt>", "powtarzaj prompt cyklicznie (bez interwalu agent sam wybiera)", true),
     ("/loop stop", "", "zatrzymaj petle", false),
     ("/new", "", "nowy czat (Ctrl+N)", false),
@@ -41,17 +41,18 @@ const SLASH: [(&str, &str, &str, bool); 19] = [
     ("/build", "", "agent build: wykonuje komendy", false),
     ("/nyx", "", "agent nyx", false),
     ("/deepseek", "", "silnik: DeepSeek w przegladarce", false),
+    ("/silnik", "<opencode|deepseek|qwen|zai|chatgpt|kimi>", "zmien silnik (strony web przez rozszerzenie Firefoksa)", true),
     ("/opencode", "", "silnik: opencode CLI", false),
     ("/cwd", "<katalog>", "zmien katalog roboczy", true),
     ("/stop", "", "przerwij biezaca odpowiedz (Esc)", false),
-    ("/compact", "", "podsumuj rozmowe i kontynuuj w nowym czacie DeepSeek", false),
-    ("/approve", "[on|off]", "kazda komenda czeka na Twoje zatwierdzenie (DeepSeek)", true),
+    ("/compact", "", "podsumuj rozmowe i kontynuuj w nowym czacie na stronie (silniki web)", false),
+    ("/approve", "[on|off]", "kazda komenda czeka na Twoje zatwierdzenie (silniki web)", true),
     ("/rename", "<nazwa>", "zmien nazwe biezacej rozmowy", true),
     ("/export", "[plik.md]", "zapisz rozmowe jako Markdown", true),
     ("/search", "<tekst>", "pokaz tylko wiadomosci z tekstem (puste = wyczysc)", true),
     ("/clear", "", "wyczysc widok (rozmowa zostaje)", false),
     ("/swarm", "<cel>", "rój subagentow: agent rozbija cel na zadania (research, kod, testy) i zleca je rownolegle", true),
-    ("/agents", "[1-50]", "ile subagentow moze dzialac naraz (kazdy = karta DeepSeek)", true),
+    ("/agents", "[1-50]", "ile subagentow moze dzialac naraz (kazdy = karta w przegladarce)", true),
     ("/attach", "<plik>", "dolacz plik/obraz do nastepnej wiadomosci (lub przeciagnij go do okna)", true),
 ];
 
@@ -113,7 +114,7 @@ struct Persisted {
     agent: String,
     #[serde(default)]
     effort: String,
-    /// "opencode" (domyslnie) albo "deepseek" (przegladarka + rozszerzenie)
+    /// "opencode" (domyslnie) albo strona web: deepseek, qwen, zai, chatgpt, kimi (przegladarka + rozszerzenie)
     #[serde(default)]
     engine: String,
     #[serde(default)]
@@ -127,7 +128,7 @@ struct Persisted {
     /// historia wyslanych promptow (najstarszy pierwszy) - strzalka w gore
     #[serde(default)]
     history: Vec<String>,
-    /// DeepSeek build/nyx: komendy czekaja na zatwierdzenie
+    /// silniki web, build/nyx: komendy czekaja na zatwierdzenie
     #[serde(default)]
     approve: bool,
     /// ile subagentow dziala naraz (0 = domyslnie)
@@ -136,6 +137,9 @@ struct Persisted {
     /// `--thinking`: pokazuj rozumowanie modeli opencode (domyslnie tak)
     #[serde(default = "yes")]
     show_thinking: bool,
+    /// silniki web: myslenie na stronie (None = jak ustawione na stronie)
+    #[serde(default)]
+    web_thinking: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -157,6 +161,7 @@ struct OctoApp {
     agent: String,
     effort: String,
     show_thinking: bool,
+    web_thinking: Option<bool>,
     engine: String,
     /// zapisane rozmowy OctoCode (wszystkie katalogi; panel boczny filtruje po cwd)
     stored: Vec<chats::Head>,
@@ -165,7 +170,7 @@ struct OctoApp {
     hist_idx: Option<usize>,
     hist_draft: String,
     hist_shown: String,
-    /// czy komendy agenta czekaja na zatwierdzenie (DeepSeek)
+    /// czy komendy agenta czekaja na zatwierdzenie (silniki web)
     approve: bool,
     /// limit rownoleglych subagentow
     max_agents: usize,
@@ -207,15 +212,16 @@ impl OctoApp {
         } else {
             p.cwd
         };
-        // Most do rozszerzenia DeepSeek (nasluch lokalny, bez tokena).
-        deepseek::bridge();
+        // Most do rozszerzenia przegladarki (nasluch lokalny, bez tokena).
+        web::bridge();
         let (meta_tx, meta_rx) = channel();
         // Pobierz modele i liste sesji w tle (CLI).
         fetch_meta(PathBuf::from(&cwd), meta_tx.clone());
         let agent = if AGENTS.contains(&p.agent.as_str()) { p.agent } else { AGENTS[0].to_string() };
-        let engine = if p.engine == "deepseek" { p.engine } else { "opencode".into() };
+        let engine = if web::is_web(&p.engine) { p.engine } else { "opencode".into() };
         let mut first = Conv::new(1, &cwd, &engine, &p.model, &p.effort, &agent);
         first.show_thinking = p.show_thinking;
+        first.web_thinking = p.web_thinking;
         let mut app = OctoApp {
             convs: vec![first],
             active: 0,
@@ -228,6 +234,7 @@ impl OctoApp {
             agent,
             effort: p.effort,
             show_thinking: p.show_thinking,
+            web_thinking: p.web_thinking,
             engine,
             stored: Vec::new(),
             history: p.history,
@@ -235,7 +242,7 @@ impl OctoApp {
             hist_draft: String::new(),
             hist_shown: String::new(),
             approve: p.approve,
-            max_agents: if p.max_agents == 0 { 5 } else { p.max_agents.min(deepseek::MAX_AGENTS) },
+            max_agents: if p.max_agents == 0 { 5 } else { p.max_agents.min(web::MAX_AGENTS) },
             slash_sel: 0,
             slash_dismiss: None,
             slash_hover: false,
@@ -305,6 +312,7 @@ impl OctoApp {
             approve: self.approve,
             max_agents: self.max_agents,
             show_thinking: self.show_thinking,
+            web_thinking: self.web_thinking,
         };
         save_state(&p);
     }
@@ -316,6 +324,7 @@ impl OctoApp {
         self.model = c.model.clone();
         self.effort = c.effort.clone();
         self.show_thinking = c.show_thinking;
+        self.web_thinking = c.web_thinking;
         self.agent = c.agent.clone();
         self.persist();
     }
@@ -360,6 +369,7 @@ impl OctoApp {
     fn push_conv(&mut self) -> usize {
         let mut c = Conv::new(self.next_uid, &self.cwd, &self.engine, &self.model, &self.effort, &self.agent);
         c.show_thinking = self.show_thinking;
+        c.web_thinking = self.web_thinking;
         self.next_uid += 1;
         self.convs.push(c);
         self.convs.len() - 1
@@ -397,7 +407,7 @@ impl OctoApp {
         self.activate(i);
         let (engine, model, effort, agent) =
             (self.engine.clone(), self.model.clone(), self.effort.clone(), self.agent.clone());
-        let (cwd, thinking) = (self.cwd.clone(), self.show_thinking);
+        let (cwd, thinking, web_thinking) = (self.cwd.clone(), self.show_thinking, self.web_thinking);
         let c = self.cur_mut();
         c.reset();
         c.cwd = cwd;
@@ -407,6 +417,7 @@ impl OctoApp {
         c.model = model;
         c.effort = effort;
         c.show_thinking = thinking;
+        c.web_thinking = web_thinking;
         c.agent = agent;
     }
 
@@ -442,7 +453,7 @@ impl OctoApp {
         let c = self.cur_mut();
         c.engine = e.to_string();
         if let Some(ch) = c.chan.take() {
-            deepseek::bridge().free(&ch, true);
+            web::bridge().free(&ch, true);
         }
         self.say(format!("silnik: {e} - nowy czat"));
     }
@@ -578,6 +589,15 @@ impl OctoApp {
             "/deepseek" | "/opencode" => {
                 self.switch_engine(&word[1..]);
             }
+            "/silnik" => {
+                let e = arg.trim().to_lowercase();
+                if e == "opencode" || web::is_web(&e) {
+                    self.switch_engine(&e);
+                } else {
+                    let all: Vec<&str> = web::SITES.iter().map(|s| s.key).collect();
+                    self.say(format!("silniki: opencode, {}", all.join(", ")));
+                }
+            }
             "/cwd" => {
                 let path = match (arg.strip_prefix("~/"), std::env::var("HOME")) {
                     (Some(rest), Ok(h)) => format!("{h}/{rest}"),
@@ -622,7 +642,7 @@ impl OctoApp {
                 };
                 self.persist();
                 let msg = if self.approve {
-                    "zatwierdzanie WLACZONE: build/nyx pytaja przed kazda komenda (DeepSeek)"
+                    "zatwierdzanie WLACZONE: build/nyx pytaja przed kazda komenda (silniki web)"
                 } else {
                     "zatwierdzanie wylaczone: komendy wykonuja sie same"
                 };
@@ -640,28 +660,28 @@ impl OctoApp {
             "/export" => self.export_chat(arg),
             "/agents" => {
                 if arg.is_empty() {
-                    let msg = format!("subagenci: do {} naraz (/agents 1-{})", self.max_agents, deepseek::MAX_AGENTS);
+                    let msg = format!("subagenci: do {} naraz (/agents 1-{})", self.max_agents, web::MAX_AGENTS);
                     self.say(msg);
                 } else {
                     match arg.parse::<usize>() {
-                        Ok(n) if (1..=deepseek::MAX_AGENTS).contains(&n) => {
+                        Ok(n) if (1..=web::MAX_AGENTS).contains(&n) => {
                             self.max_agents = n;
                             self.persist();
                             self.say(if n > 8 {
-                                format!("subagenci: do {n} naraz - uwaga: kazdy to osobna karta Firefoksa (RAM, limity DeepSeek)")
+                                format!("subagenci: do {n} naraz - uwaga: kazdy to osobna karta Firefoksa (RAM, limity stron)")
                             } else {
                                 format!("subagenci: do {n} naraz")
                             });
                         }
-                        _ => self.say(format!("podaj liczbe 1-{}", deepseek::MAX_AGENTS)),
+                        _ => self.say(format!("podaj liczbe 1-{}", web::MAX_AGENTS)),
                     }
                 }
             }
             "/swarm" => {
                 if arg.is_empty() {
                     self.say("uzycie: /swarm <cel projektu>");
-                } else if self.cur().engine != "deepseek" {
-                    self.say("subagenci dzialaja na silniku DeepSeek");
+                } else if !web::is_web(&self.cur().engine) {
+                    self.say("subagenci dzialaja na silnikach web (np. /silnik deepseek)");
                 } else {
                     let prompt = format!(
                         "[TRYB ROJU] Cel: {arg}\n\nRozbij prace na niezalezne zadania i zlec je subagentami (osobne bloki ```subagent, do {} naraz, wiecej czeka w kolejce): np. jedni robia research i analize, inni pisza poszczegolne pliki lub moduly, inni testy i dokumentacje. Kazde zadanie ma byc samodzielne: podaj role, sciezki plikow, interfejsy, ktore musza pasowac do reszty, i oczekiwany wynik. Zadbaj, by dwoch subagentow nie edytowalo tego samego pliku. Gdy wroca wyniki, zintegruj calosc, uruchom i sprawdz, czy dziala; w razie potrzeby zlec poprawki kolejnej fali.",
@@ -853,7 +873,7 @@ impl OctoApp {
 impl eframe::App for OctoApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.now = ctx.input(|i| i.time);
-        if self.convs.iter().any(|c| c.engine == "deepseek") {
+        if self.convs.iter().any(|c| web::is_web(&c.engine)) {
             // odswiez wskaznik polaczenia z rozszerzeniem
             ctx.request_repaint_after(Duration::from_secs(2));
         }

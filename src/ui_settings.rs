@@ -49,7 +49,7 @@ impl OctoApp {
                         self.show_settings = false;
                     }
                     ui.label(
-                        RichText::new("silniki: opencode CLI / DeepSeek w przegladarce (bez API)")
+                        RichText::new("silniki: opencode CLI / DeepSeek, Qwen, Z.ai, ChatGPT, Kimi w przegladarce (bez API)")
                             .size(11.0)
                             .color(theme::TEXT_MUTED),
                     );
