@@ -185,15 +185,32 @@ pub(crate) fn reasoning_section(ui: &mut egui::Ui, text: &str, id: egui::Id) {
     });
 }
 
+/// Klucz (dane egui) chipa do rozwiniecia i pokazania - ustawia go drzewo zadan.
+pub(crate) const FOCUS_TOOL: &str = "focus_tool";
+
 /// Chipy narzedzi; klik rozwija szczegoly (komenda, diff, wynik).
 pub(crate) fn tools_section(ui: &mut egui::Ui, tools: &[ToolChip], id: egui::Id) {
     let mut open_list = Vec::new();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+        // klik w wezel drzewa zadan: rozwin ten chip i przewin do niego
+        let focus_key = egui::Id::new(FOCUS_TOOL);
+        let focus: Option<String> = ui.data(|d| d.get_temp(focus_key));
         for (ti, tc) in tools.iter().enumerate() {
             let key = id.with(("tool", ti));
+            let hit = focus.as_deref() == Some(tc.id.as_str());
+            if hit {
+                ui.data_mut(|d| {
+                    d.insert_temp(key, true);
+                    d.remove::<String>(focus_key);
+                });
+            }
             let open: bool = ui.data(|d| d.get_temp(key)).unwrap_or(false);
-            if tool_chip(ui, tc, open).clicked() {
+            let resp = tool_chip(ui, tc, open);
+            if hit {
+                resp.scroll_to_me(Some(egui::Align::Center));
+            }
+            if resp.clicked() {
                 ui.data_mut(|d| d.insert_temp(key, !open));
             }
             if open {

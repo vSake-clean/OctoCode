@@ -6,6 +6,7 @@ mod conv;
 mod chats;
 mod engine;
 mod markdown;
+mod orchestra;
 mod theme;
 mod ui_chat;
 mod ui_input;
@@ -18,9 +19,10 @@ mod web;
 use eframe::egui;
 use egui::{Align, Color32, Layout, RichText, Rounding, Stroke, Vec2};
 use engine::{
-    delete_session, fetch_history, fetch_meta, spawn_run, Engine, Meta, ModelCaps, RunHandle, RunRequest,
-    SessionInfo,
+    delete_session, fetch_history, fetch_meta, tree_rows, Engine, Meta, ModelCaps, RunHandle, RunRequest,
+    SessionInfo, TaskInfo,
 };
+use orchestra::{Deleg, EngineSpec, Mode};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -33,7 +35,7 @@ use ui_widgets::*;
 use util::*;
 
 /// Komendy z "/": (nazwa, argumenty, opis, czy przyjmuje argumenty).
-const SLASH: [(&str, &str, &str, bool); 20] = [
+const SLASH: [(&str, &str, &str, bool); 21] = [
     ("/loop", "[30s|5m|1h] <prompt>", "powtarzaj prompt cyklicznie (bez interwalu agent sam wybiera)", true),
     ("/loop stop", "", "zatrzymaj petle", false),
     ("/new", "", "nowy czat (Ctrl+N)", false),
@@ -51,7 +53,8 @@ const SLASH: [(&str, &str, &str, bool); 20] = [
     ("/export", "[plik.md]", "zapisz rozmowe jako Markdown", true),
     ("/search", "<tekst>", "pokaz tylko wiadomosci z tekstem (puste = wyczysc)", true),
     ("/clear", "", "wyczysc widok (rozmowa zostaje)", false),
-    ("/swarm", "<cel>", "rój subagentow: agent rozbija cel na zadania (research, kod, testy) i zleca je rownolegle", true),
+    ("/tryb", "[solo|plan|orkiestra]", "tryb pracy: solo, planer -> wykonawca (-> recenzent), orkiestrator z subagentami", true),
+    ("/swarm", "<cel>", "rój subagentow: agent rozbija cel na zadania i zleca je rownolegle (na dowolnych silnikach)", true),
     ("/agents", "[1-50]", "ile subagentow moze dzialac naraz (kazdy = karta w przegladarce)", true),
     ("/attach", "<plik>", "dolacz plik/obraz do nastepnej wiadomosci (lub przeciagnij go do okna)", true),
 ];
@@ -140,6 +143,31 @@ struct Persisted {
     /// silniki web: myslenie na stronie (None = jak ustawione na stronie)
     #[serde(default)]
     web_thinking: Option<bool>,
+    /// tryb pracy nowych rozmow (solo / plan / orkiestra)
+    #[serde(default)]
+    mode: Mode,
+    /// domyslny silnik subagentow ("" = ten sam co rozmowa)
+    #[serde(default)]
+    sub_engine: String,
+    /// tryb plan: planer ("" = silnik rozmowy) i recenzent ("" = bez recenzji)
+    #[serde(default)]
+    planner: String,
+    #[serde(default)]
+    reviewer: String,
+    #[serde(default = "default_rounds")]
+    review_rounds: usize,
+    /// silniki, ktore agent moze wywolywac (puste = wszystkie)
+    #[serde(default)]
+    engines: Vec<String>,
+}
+
+fn default_rounds() -> usize {
+    2
+}
+
+/// Wszystkie silniki: opencode i strony web.
+fn all_engines() -> Vec<String> {
+    std::iter::once("opencode".to_string()).chain(web::SITES.iter().map(|s| s.key.to_string())).collect()
 }
 
 fn yes() -> bool {
@@ -163,6 +191,13 @@ struct OctoApp {
     show_thinking: bool,
     web_thinking: Option<bool>,
     engine: String,
+    mode: Mode,
+    /// orkiestracja: silnik subagentow, planer, recenzent, rundy recenzji, dozwolone silniki
+    sub_engine: String,
+    planner: String,
+    reviewer: String,
+    review_rounds: usize,
+    engines: Vec<String>,
     /// zapisane rozmowy OctoCode (wszystkie katalogi; panel boczny filtruje po cwd)
     stored: Vec<chats::Head>,
     /// historia promptow + stan przegladania strzalkami
@@ -222,6 +257,7 @@ impl OctoApp {
         let mut first = Conv::new(1, &cwd, &engine, &p.model, &p.effort, &agent);
         first.show_thinking = p.show_thinking;
         first.web_thinking = p.web_thinking;
+        first.mode = p.mode;
         let mut app = OctoApp {
             convs: vec![first],
             active: 0,
@@ -236,6 +272,12 @@ impl OctoApp {
             show_thinking: p.show_thinking,
             web_thinking: p.web_thinking,
             engine,
+            mode: p.mode,
+            sub_engine: p.sub_engine,
+            planner: p.planner,
+            reviewer: p.reviewer,
+            review_rounds: p.review_rounds.clamp(1, 5),
+            engines: if p.engines.is_empty() { all_engines() } else { p.engines },
             stored: Vec::new(),
             history: p.history,
             hist_idx: None,
@@ -291,7 +333,17 @@ impl OctoApp {
     }
 
     fn opts(&self) -> RunOpts {
-        RunOpts { approve: self.approve, max_agents: self.max_agents, caps: self.caps.clone() }
+        let spec = |s: &str| if s.trim().is_empty() { None } else { EngineSpec::parse(s) };
+        RunOpts {
+            approve: self.approve,
+            max_agents: self.max_agents,
+            caps: self.caps.clone(),
+            sub_engine: spec(&self.sub_engine),
+            planner: spec(&self.planner),
+            reviewer: spec(&self.reviewer),
+            rounds: self.review_rounds,
+            engines: self.engines.clone(),
+        }
     }
 
     /// Komunikat w pasku statusu aktywnej rozmowy.
@@ -313,6 +365,12 @@ impl OctoApp {
             max_agents: self.max_agents,
             show_thinking: self.show_thinking,
             web_thinking: self.web_thinking,
+            mode: self.mode,
+            sub_engine: self.sub_engine.clone(),
+            planner: self.planner.clone(),
+            reviewer: self.reviewer.clone(),
+            review_rounds: self.review_rounds,
+            engines: self.engines.clone(),
         };
         save_state(&p);
     }
@@ -325,6 +383,7 @@ impl OctoApp {
         self.effort = c.effort.clone();
         self.show_thinking = c.show_thinking;
         self.web_thinking = c.web_thinking;
+        self.mode = c.mode;
         self.agent = c.agent.clone();
         self.persist();
     }
@@ -370,6 +429,7 @@ impl OctoApp {
         let mut c = Conv::new(self.next_uid, &self.cwd, &self.engine, &self.model, &self.effort, &self.agent);
         c.show_thinking = self.show_thinking;
         c.web_thinking = self.web_thinking;
+        c.mode = self.mode;
         self.next_uid += 1;
         self.convs.push(c);
         self.convs.len() - 1
@@ -407,7 +467,7 @@ impl OctoApp {
         self.activate(i);
         let (engine, model, effort, agent) =
             (self.engine.clone(), self.model.clone(), self.effort.clone(), self.agent.clone());
-        let (cwd, thinking, web_thinking) = (self.cwd.clone(), self.show_thinking, self.web_thinking);
+        let (cwd, thinking, web_thinking, mode) = (self.cwd.clone(), self.show_thinking, self.web_thinking, self.mode);
         let c = self.cur_mut();
         c.reset();
         c.cwd = cwd;
@@ -418,6 +478,7 @@ impl OctoApp {
         c.effort = effort;
         c.show_thinking = thinking;
         c.web_thinking = web_thinking;
+        c.mode = mode;
         c.agent = agent;
     }
 
@@ -677,17 +738,32 @@ impl OctoApp {
                     }
                 }
             }
+            "/tryb" => match Mode::parse(arg) {
+                Some(m) => {
+                    self.cur_mut().mode = m;
+                    self.remember_settings();
+                    self.say(format!("tryb: {} - {}", m.label(), m.hint()));
+                }
+                None if arg.is_empty() => {
+                    let m = self.cur().mode;
+                    self.say(format!("tryb: {} (dostepne: solo, plan, orkiestra)", m.label()));
+                }
+                None => self.say("uzycie: /tryb solo|plan|orkiestra"),
+            },
             "/swarm" => {
                 if arg.is_empty() {
                     self.say("uzycie: /swarm <cel projektu>");
-                } else if !web::is_web(&self.cur().engine) {
-                    self.say("subagenci dzialaja na silnikach web (np. /silnik deepseek)");
+                } else if self.cur().mode == Mode::Orkiestra {
+                    self.cur_mut().submit(arg.to_string(), format!("[rój] {arg}"), &opts);
                 } else {
-                    let prompt = format!(
-                        "[TRYB ROJU] Cel: {arg}\n\nRozbij prace na niezalezne zadania i zlec je subagentami (osobne bloki ```subagent, do {} naraz, wiecej czeka w kolejce): np. jedni robia research i analize, inni pisza poszczegolne pliki lub moduly, inni testy i dokumentacje. Kazde zadanie ma byc samodzielne: podaj role, sciezki plikow, interfejsy, ktore musza pasowac do reszty, i oczekiwany wynik. Zadbaj, by dwoch subagentow nie edytowalo tego samego pliku. Gdy wroca wyniki, zintegruj calosc, uruchom i sprawdz, czy dziala; w razie potrzeby zlec poprawki kolejnej fali.",
-                        self.max_agents
-                    );
-                    self.cur_mut().submit(prompt, format!("[rój] {arg}"), &opts);
+                    // jednorazowo prompt orkiestratora (w opencode ukryty, wycinany z historii)
+                    let o = orchestra::orchestrator_prompt(&self.engines, self.max_agents);
+                    let text = if web::is_web(&self.cur().engine) {
+                        format!("{o}\n\nCel: {arg}")
+                    } else {
+                        format!("{}Cel: {arg}", orchestra::hidden(&o))
+                    };
+                    self.cur_mut().submit(text, format!("[rój] {arg}"), &opts);
                 }
             }
             "/attach" => {

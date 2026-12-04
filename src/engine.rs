@@ -41,12 +41,96 @@ pub enum Engine {
     Status(String),
     /// Ile znakow ruchu w czacie DeepSeek od ostatniego pelnego promptu agenta.
     DsTraffic(usize),
-    /// Adres biezacego czatu na chat.deepseek.com (do kontynuowania zapisanej rozmowy).
+    /// Adres biezacego czatu na stronie (do kontynuowania zapisanej rozmowy).
     DsChatUrl(String),
+    /// Wezel drzewa zadan (tura, planer, wykonawca, recenzent, subagent) - nowy albo zmieniony.
+    Task(TaskInfo),
 }
 
-/// Znajdz binarke opencode: najpierw ~/.opencode/bin/opencode, potem PATH.
+/// Wezel drzewa zadan: kto kogo wywolal, na jakim silniku i z jakim skutkiem.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TaskInfo {
+    pub id: String,
+    #[serde(default)]
+    pub parent: Option<String>,
+    /// silnik ("opencode", "opencode/big-pickle#high", "qwen"...)
+    pub engine: String,
+    /// rola i zadanie, np. "subagent: napisz testy"
+    pub title: String,
+    /// running | pending | completed | error | cancelled
+    pub status: String,
+    /// czas uniksowy (s)
+    pub started: i64,
+    #[serde(default)]
+    pub ended: Option<i64>,
+}
+
+impl TaskInfo {
+    pub fn new(id: impl Into<String>, parent: Option<String>, engine: impl Into<String>, title: impl Into<String>) -> Self {
+        TaskInfo {
+            id: id.into(),
+            parent,
+            engine: engine.into(),
+            title: title.into(),
+            status: "running".into(),
+            started: now_secs(),
+            ended: None,
+        }
+    }
+
+    /// Ten sam wezel z koncowym statusem.
+    pub fn finish(&self, status: &str) -> Self {
+        TaskInfo { status: status.into(), ended: Some(now_secs()), ..self.clone() }
+    }
+
+    /// Czas pracy w sekundach (trwajacy wezel liczy do `now`).
+    pub fn secs(&self, now: i64) -> u64 {
+        (self.ended.unwrap_or(now) - self.started).max(0) as u64
+    }
+
+    pub fn active(&self) -> bool {
+        matches!(self.status.as_str(), "running" | "pending")
+    }
+}
+
+/// Wiersze drzewa zadan do pokazania: (glebokosc, indeks w `tasks`). Tylko tury, ktore maja
+/// dzieci (planer, recenzent, subagenci), ostatnie `max_roots`, dzieci w kolejnosci startu.
+pub fn tree_rows(tasks: &[TaskInfo], max_roots: usize) -> Vec<(usize, usize)> {
+    let known = |id: &str| tasks.iter().any(|t| t.id == id);
+    let is_root = |t: &TaskInfo| t.parent.as_deref().map_or(true, |p| !known(p));
+    let has_kids = |id: &str| tasks.iter().any(|t| t.parent.as_deref() == Some(id));
+    let roots: Vec<usize> = (0..tasks.len()).filter(|&i| is_root(&tasks[i]) && has_kids(&tasks[i].id)).collect();
+    let mut out = Vec::new();
+    fn walk(tasks: &[TaskInfo], i: usize, depth: usize, out: &mut Vec<(usize, usize)>) {
+        out.push((depth, i));
+        if depth >= 4 {
+            return;
+        }
+        for (j, t) in tasks.iter().enumerate() {
+            if j != i && t.parent.as_deref() == Some(tasks[i].id.as_str()) {
+                walk(tasks, j, depth + 1, out);
+            }
+        }
+    }
+    for &r in roots.iter().skip(roots.len().saturating_sub(max_roots)) {
+        walk(tasks, r, 0, &mut out);
+    }
+    out
+}
+
+pub fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Znajdz binarke opencode: $OCTOCODE_OPENCODE, ~/.opencode/bin/opencode, potem PATH.
 pub fn opencode_bin() -> PathBuf {
+    // wlasna sciezka (np. inna instalacja; testy podstawiaja atrape)
+    if let Some(p) = std::env::var_os("OCTOCODE_OPENCODE").filter(|p| !p.is_empty()) {
+        return PathBuf::from(p);
+    }
     if let Ok(home) = std::env::var("HOME") {
         let p = PathBuf::from(home).join(".opencode/bin/opencode");
         if p.exists() {
@@ -57,6 +141,7 @@ pub fn opencode_bin() -> PathBuf {
 }
 
 /// Parametry pojedynczego wyslania wiadomosci.
+#[derive(Clone)]
 pub struct RunRequest {
     pub text: String,
     pub session: Option<String>,
@@ -67,6 +152,8 @@ pub struct RunRequest {
     pub thinking: bool,
     /// obrazy/PDF dla modeli, ktore je przyjmuja (`-f`)
     pub files: Vec<PathBuf>,
+    /// sesja pomocnicza (subagent, planer, recenzent): `--archived`, nie zasmieca listy sesji
+    pub archived: bool,
 }
 
 /// Uchwyt do dzialajacego `opencode run` - pozwala go przerwac.
@@ -83,6 +170,11 @@ pub struct RunHandle {
 }
 
 impl RunHandle {
+    /// Uchwyt dla rownoleglego przebiegu (subagent): wlasny proces, wspolne anulowanie i decyzje.
+    pub fn child(&self) -> RunHandle {
+        RunHandle { pid: Arc::new(AtomicU32::new(0)), ..self.clone() }
+    }
+
     /// Przerywa proces opencode razem z jego dziecmi (cala grupa procesow).
     pub fn stop(&self) {
         self.cancel.store(true, Ordering::SeqCst);
@@ -146,10 +238,22 @@ fn tool_output(state: &serde_json::Value) -> String {
 }
 
 /// Uruchamia `opencode run` w osobnym watku i strumieniuje zdarzenia kanalem.
+#[allow(dead_code)]
 pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) -> RunHandle {
     let handle = RunHandle::default();
-    let pid_slot = handle.pid.clone();
+    let h = handle.clone();
     thread::spawn(move || {
+        let code = run_blocking(req, &tx, &h);
+        let _ = tx.send(Engine::Done(code));
+    });
+    handle
+}
+
+/// Jeden `opencode run` w biezacym watku: zdarzenia ida kanalem (bez Done), zwraca kod wyjscia.
+/// Flaga `cancel` uchwytu zabija proces (takze gdy kilka przebiegow dzieli jedno anulowanie).
+pub fn run_blocking(req: RunRequest, tx: &Sender<Engine>, handle: &RunHandle) -> i32 {
+    let pid_slot = handle.pid.clone();
+    {
         let bin = opencode_bin();
         let mut cmd = Command::new(bin);
         cmd.arg("run")
@@ -173,12 +277,16 @@ pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) -> RunHandle {
         if req.thinking {
             cmd.arg("--thinking");
         }
+        if req.archived {
+            cmd.arg("--archived");
+        }
         for f in &req.files {
             cmd.arg("-f").arg(f);
         }
         // "--" chroni tresc zaczynajaca sie od "-" przed potraktowaniem jej jak flagi
         cmd.arg("--").arg(&req.text);
-        cmd.current_dir(&req.cwd);
+        // opencode bierze katalog projektu z PWD (dziedziczonego po OctoCode), nie z cwd procesu
+        cmd.current_dir(&req.cwd).env("PWD", &req.cwd);
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
         // Upewnij sie, ze opencode nie probuje trybu interaktywnego.
@@ -190,16 +298,37 @@ pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) -> RunHandle {
             cmd.process_group(0);
         }
 
+        if handle.cancel.load(Ordering::SeqCst) {
+            return 0;
+        }
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
                 let _ = tx.send(Engine::Error(format!(
                     "Nie udalo sie uruchomic opencode: {e}"
                 )));
-                return;
+                return 1;
             }
         };
         pid_slot.store(child.id(), Ordering::SeqCst);
+        // anulowanie (Stop) zabija ten proces, nawet gdy uchwyt ma w pid inny przebieg
+        let finished = Arc::new(AtomicBool::new(false));
+        {
+            let (fin, cancel, pid) = (finished.clone(), handle.cancel.clone(), child.id());
+            thread::spawn(move || {
+                while !fin.load(Ordering::SeqCst) {
+                    if cancel.load(Ordering::SeqCst) {
+                        let _ = Command::new("kill")
+                            .args(["-TERM", "--", &format!("-{pid}")])
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .status();
+                        break;
+                    }
+                    thread::sleep(std::time::Duration::from_millis(100));
+                }
+            });
+        }
 
         // Watek czytajacy stderr.
         if let Some(err) = child.stderr.take() {
@@ -306,10 +435,10 @@ pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) -> RunHandle {
         }
 
         let code = child.wait().map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
-        pid_slot.store(0, Ordering::SeqCst);
-        let _ = tx.send(Engine::Done(code));
-    });
-    handle
+        finished.store(true, Ordering::SeqCst);
+        let _ = pid_slot.compare_exchange(child.id(), 0, Ordering::SeqCst, Ordering::SeqCst);
+        code
+    }
 }
 
 /// Statystyki kroku z czesci `step-finish`.
@@ -412,6 +541,7 @@ pub fn delete_session(id: String, cwd: PathBuf, tx: Sender<Meta>) {
             .arg("delete")
             .arg(&id)
             .current_dir(&cwd)
+            .env("PWD", &cwd)
             .output();
         let msg = match res {
             Ok(o) if o.status.success() => Ok(id),
@@ -563,6 +693,7 @@ pub fn fetch_meta(cwd: PathBuf, tx: Sender<Meta>) {
             .arg("session")
             .arg("list")
             .current_dir(&cwd_sess)
+            .env("PWD", &cwd_sess)
             .output()
         {
             let s = String::from_utf8_lossy(&out.stdout);
@@ -586,7 +717,7 @@ pub fn fetch_meta(cwd: PathBuf, tx: Sender<Meta>) {
     // Modele - osobny watek (najwolniejsze, nie blokuje sesji).
     thread::spawn(move || {
         let bin = opencode_bin();
-        if let Ok(out) = Command::new(&bin).arg("models").current_dir(&cwd).output() {
+        if let Ok(out) = Command::new(&bin).arg("models").current_dir(&cwd).env("PWD", &cwd).output() {
             let s = String::from_utf8_lossy(&out.stdout);
             let models: Vec<String> = s
                 .lines()
@@ -623,6 +754,7 @@ pub fn fetch_history(id: String, cwd: PathBuf, tx: Sender<Meta>, uid: u64) {
             .arg("export")
             .arg(&id)
             .current_dir(&cwd)
+            .env("PWD", &cwd)
             .stdout(Stdio::from(file))
             .stderr(Stdio::null())
             .status();
@@ -700,7 +832,8 @@ fn parse_history(s: &str) -> Option<Vec<HistMsg>> {
                 text = t.to_string();
             }
         }
-        let text = clean_text(&text);
+        // ukryte instrukcje OctoCode (delegacja, tryby) nie sa czescia rozmowy
+        let text = if is_user { crate::orchestra::strip_hidden(&text) } else { clean_text(&text) };
         if text.trim().is_empty() && tools.is_empty() {
             continue;
         }
@@ -733,6 +866,41 @@ mod tests {
             "inny": {"name": "bez modeli"}
         });
         parse_caps(&j)
+    }
+
+    #[test]
+    fn task_tree_rows() {
+        let t = |id: &str, parent: Option<&str>| TaskInfo::new(id, parent.map(String::from), "opencode", id);
+        let tasks = vec![
+            t("t1", None),
+            t("t2", None),
+            t("t2-plan", Some("t2")),
+            t("t2-exec", Some("t2")),
+            t("t2-sub1-0", Some("t2-exec")),
+            t("t2-sub1-1", Some("t2-exec")),
+            t("t3", None),
+            t("t3-sub1-0", Some("t3")),
+            t("sierota", Some("brak")),
+        ];
+        let ids = |rows: Vec<(usize, usize)>| rows.into_iter().map(|(d, i)| (d, tasks[i].id.clone())).collect::<Vec<_>>();
+        // t1 bez dzieci znika; t2 z planerem, wykonawca i subagentami; sierota bez dzieci znika
+        assert_eq!(
+            ids(tree_rows(&tasks, 5)),
+            vec![
+                (0, "t2".to_string()),
+                (1, "t2-plan".into()),
+                (1, "t2-exec".into()),
+                (2, "t2-sub1-0".into()),
+                (2, "t2-sub1-1".into()),
+                (0, "t3".into()),
+                (1, "t3-sub1-0".into()),
+            ]
+        );
+        assert_eq!(ids(tree_rows(&tasks, 1)), vec![(0, "t3".to_string()), (1, "t3-sub1-0".into())]);
+        let mut done = tasks[2].finish("completed");
+        done.started = 100;
+        done.ended = Some(130);
+        assert_eq!((done.secs(999), done.active(), tasks[2].active()), (30, false, true));
     }
 
     #[test]

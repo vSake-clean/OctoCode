@@ -9,6 +9,7 @@
 //! Origin rozszerzenia (moz-extension://...). Zadna strona www nie moze go podrobic.
 
 use crate::engine::{Engine, RunHandle};
+use crate::orchestra::{self, Deleg, EngineSpec};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -579,11 +580,18 @@ fn handle(b: Arc<Bridge>, stream: TcpStream) {
 
 // ============================== PROMPTY ==============================
 
-fn protocol(cwd: &str, sub: bool) -> String {
+/// Silniki opisywane agentowi, gdy rozmowa nie podala wlasnej listy: opencode i wszystkie strony.
+fn all_engines() -> Vec<String> {
+    std::iter::once("opencode".to_string()).chain(SITES.iter().map(|s| s.key.to_string())).collect()
+}
+
+fn protocol(cwd: &str, sub: bool, d: &Deleg, own: &str) -> String {
     let delegate = if sub {
-        ""
+        String::new()
     } else {
-        "- Niezalezne, czasochlonne zadania mozesz zlecic subagentom: blok ```subagent z trescia zadania. Mozesz zlecic wiele zadan naraz (do 50 blokow w jednej odpowiedzi): OctoCode uruchamia je rownolegle, reszta czeka w kolejce. Subagent ma wlasny czat BEZ historii - zadanie musi byc samodzielne (sciezki, cel, oczekiwany wynik, jaka rola: research, kod, testy...). Dwoch subagentow nie powinno edytowac tego samego pliku. Po bloku subagent ZATRZYMAJ SIE: wyniki wroca jako [WYNIK SUBAGENTA]. Uzywaj ich do badan, przegladow, rownoleglych poprawek - nie do drobiazgow.\n"
+        let engines = if d.engines.is_empty() { all_engines() } else { d.engines.clone() };
+        let default = d.default.as_ref().map_or_else(|| own.to_string(), |s| s.label());
+        format!("{}\n", orchestra::deleg_help(&engines, &default).trim_end())
     };
     format!(
         "Jestes agentem programistycznym w aplikacji OctoCode. Srodowisko uzytkownika: Linux, katalog roboczy: {cwd}.\n\n\
@@ -617,7 +625,7 @@ fn strip_frontmatter(s: &str) -> &str {
 
 /// Buduje prompt agenta. Prompt nyx jest czytany z pliku dopiero tu, w czasie dzialania,
 /// i trafia wylacznie do czatu na stronie - nigdy do interfejsu ani logow.
-fn build_prompt(agent: &str, cwd: &str, sub: bool) -> Result<String, String> {
+fn build_prompt(agent: &str, cwd: &str, sub: bool, d: &Deleg, own: &str) -> Result<String, String> {
     let mode = match agent {
         "plan" => PLAN_MODE.to_string(),
         "build" => BUILD_MODE.to_string(),
@@ -632,7 +640,7 @@ fn build_prompt(agent: &str, cwd: &str, sub: bool) -> Result<String, String> {
             )
         }
     };
-    Ok(format!("{}\n\n{}", protocol(cwd, sub), mode))
+    Ok(format!("{}\n\n{}", protocol(cwd, sub, d, own), mode))
 }
 
 // ============================== PARSOWANIE / WYKONANIE ==============================
@@ -642,15 +650,20 @@ fn bash_blocks(text: &str) -> Vec<String> {
     blocks_of(text, &["bash", "sh", "shell", "zsh"])
 }
 
-/// Zamkniete bloki ```subagent - zadania dla subagentow.
-fn subagent_blocks(text: &str) -> Vec<String> {
-    blocks_of(text, &["subagent"])
+fn blocks_of(text: &str, langs: &[&str]) -> Vec<String> {
+    fenced_blocks(text)
+        .into_iter()
+        .filter(|(info, _)| langs.contains(&info.to_lowercase().as_str()))
+        .map(|(_, body)| body)
+        .collect()
 }
 
-fn blocks_of(text: &str, langs: &[&str]) -> Vec<String> {
-    // (czy wykonywalny, dlugosc plotka, glebokosc wewnetrznych blokow ```jezyk, tresc)
+/// Zamkniete bloki kodu najwyzszego poziomu: (naglowek po ```, tresc). Wewnetrzne ```jezyk
+/// (np. markdown wpisywany heredocem) nie zamykaja zewnetrznego bloku.
+pub(crate) fn fenced_blocks(text: &str) -> Vec<(String, String)> {
+    // (naglowek, dlugosc plotka, glebokosc wewnetrznych blokow ```jezyk, tresc)
     let mut out = Vec::new();
-    let mut cur: Option<(bool, usize, usize, String)> = None;
+    let mut cur: Option<(String, usize, usize, String)> = None;
     for line in text.lines() {
         let t = line.trim_start();
         let ticks = t.chars().take_while(|&c| c == '`').count();
@@ -659,18 +672,17 @@ fn blocks_of(text: &str, langs: &[&str]) -> Vec<String> {
         match cur.as_mut() {
             None => {
                 if is_fence {
-                    let exec = langs.contains(&rest.to_lowercase().as_str());
-                    cur = Some((exec, ticks, 0, String::new()));
+                    cur = Some((rest.to_string(), ticks, 0, String::new()));
                 }
             }
-            Some((exec, n, depth, body)) => {
+            Some((info, n, depth, body)) => {
                 if is_fence && rest.is_empty() && ticks >= *n {
                     if *depth > 0 {
                         // koniec wewnetrznego bloku (np. markdown wpisywany do pliku)
                         *depth -= 1;
                     } else {
-                        if *exec && !body.trim().is_empty() {
-                            out.push(body.trim_end().to_string());
+                        if !body.trim().is_empty() {
+                            out.push((std::mem::take(info), body.trim_end().to_string()));
                         }
                         cur = None;
                         continue;
@@ -709,6 +721,7 @@ fn run_cmd(
     c.arg("-c")
         .arg(script)
         .current_dir(&*cwd)
+        .env("PWD", &*cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -813,7 +826,7 @@ fn run_cmd(
 
 // ============================== PETLA AGENTA ==============================
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct DsRequest {
     pub text: String,
     pub agent: String,
@@ -836,6 +849,12 @@ pub struct DsRequest {
     pub chan: String,
     /// myslenie na stronie (DeepThink itp.) dla pierwszego kroku: None = bez zmian
     pub thinking: Option<bool>,
+    /// sam tekst, bez promptu agenta i przypomnienia (pytanie o druga opinie)
+    pub plain: bool,
+    /// przedrostek id czesci tekstu i chipow (kolejny przebieg w tej samej odpowiedzi)
+    pub id_prefix: String,
+    /// delegacja: domyslny silnik subagentow, opisywane silniki, wezel drzewa zadan
+    pub deleg: Deleg,
     /// to subagent: nie moze zlecac kolejnych subagentow
     pub sub: bool,
     /// zalaczniki do wgrania do czatu (tylko pierwszy krok): [{name, mime, b64}]
@@ -897,14 +916,13 @@ pub fn valid_chat_url_of(site_key: &str, u: &str) -> bool {
         && u.chars().all(|c| c.is_ascii_alphanumeric() || "/:.-_?=&%".contains(c))
 }
 
+#[allow(dead_code)] // testy mostu; aplikacja uzywa orchestra::spawn_turn
 pub fn spawn_run(req: DsRequest, tx: Sender<Engine>) -> RunHandle {
     let handle = RunHandle::default();
-    let cancel = handle.cancel.clone();
-    let skip = handle.skip.clone();
-    let approval = handle.approval.clone();
+    let h = handle.clone();
     thread::spawn(move || {
         let mut since = req.since_prime;
-        let code = run(req, &tx, &cancel, &skip, &approval, &mut since);
+        let (code, _) = run(req, &tx, &h, &mut since);
         let _ = tx.send(Engine::DsTraffic(since));
         let _ = tx.send(Engine::Done(code));
     });
@@ -955,236 +973,24 @@ pub const MAX_AGENTS: usize = 50;
 /// Ile kart subagentow zostaje otwartych miedzy zleceniami (reszta jest zamykana).
 const KEEP_TABS: usize = 3;
 
-fn tail_chars(s: &str, n: usize) -> String {
-    let c: Vec<char> = s.chars().collect();
-    if c.len() <= n { s.to_string() } else { format!("...{}", c[c.len() - n..].iter().collect::<String>()) }
+/// Czy po zwolnieniu kanalu subagenta zamknac jego karte (pierwsze KEEP_TABS zostaja otwarte).
+pub(crate) fn closes_after(chan: &str) -> bool {
+    chan_num(chan_name(chan), "sub").map_or(true, |n| n > KEEP_TABS)
 }
 
-fn sub_task_text(task: &str) -> String {
-    format!(
-        "[JESTES SUBAGENTEM. Zlecil Ci to glowny agent; nie widzisz jego rozmowy ani historii, wiec polegaj tylko na tym zadaniu. Wykonaj je samodzielnie (komendy w blokach bash wykonuja sie normalnie), a na koncu odpowiedz zwiezlym podsumowaniem wynikow BEZ bloku bash - to podsumowanie wroci do glownego agenta.]\n\nZADANIE:\n{task}"
-    )
-}
-
-struct SubState {
-    task: String,
-    log: String,
-    cur: String,
-    pending: bool,
-    last: String,
-    err: Option<String>,
-    code: Option<i32>,
-    last_emit: Instant,
-}
-
-/// Laczny limit tekstu wynikow wracajacych do glownego agenta (czat na stronie nie jest z gumy).
-const REPORT_BUDGET: usize = 40_000;
-
-/// Uruchamia subagentow w puli `max_agents` roboczych kart tej samej strony (reszta zadan czeka w kolejce).
-/// Postep widac w czacie jako chipy "subagent"; zwraca tekst [WYNIK SUBAGENTA] dla glownego agenta.
-#[allow(clippy::too_many_arguments)]
-fn run_subagents(
-    all_tasks: &[String],
-    step: usize,
-    req: &DsRequest,
-    cwd: &std::path::Path,
-    tx: &Sender<Engine>,
-    cancel: &AtomicBool,
-    skip: &AtomicBool,
-    approval: &AtomicU8,
-) -> String {
-    let tasks = &all_tasks[..all_tasks.len().min(MAX_AGENTS)];
-    let n = tasks.len();
-    let workers = n.min(if req.max_agents == 0 { 3 } else { req.max_agents }.clamp(1, MAX_AGENTS));
-    let mut subs: Vec<SubState> = tasks
-        .iter()
-        .map(|t| SubState {
-            task: t.clone(),
-            log: String::new(),
-            cur: "w kolejce...\n".into(),
-            pending: false,
-            last: String::new(),
-            err: None,
-            code: None,
-            last_emit: Instant::now() - Duration::from_secs(10),
-        })
-        .collect();
-    let chip = |i: usize, s: &SubState| {
-        let done = s.code.is_some();
-        let status = if s.pending {
-            "pending"
-        } else if !done {
-            "running"
-        } else if s.err.is_some() || s.code != Some(0) {
-            "error"
-        } else {
-            "completed"
-        };
-        let mut out = format!("{}{}", s.log, s.cur);
-        if done {
-            let res = s.err.clone().unwrap_or_else(|| s.last.clone());
-            out.push_str(&format!("--- wynik ---\n{}", tail_chars(&res, 4000)));
-        }
-        Engine::Tool {
-            id: format!("sub{step}-{i}"),
-            name: "subagent".into(),
-            status: status.into(),
-            input: json!({ "task": s.task }),
-            output: out,
-        }
-    };
-    for (i, s) in subs.iter().enumerate() {
-        let _ = tx.send(chip(i, s));
-    }
-
-    // kanaly kart subagentow z puli mostu (inne rozmowy moga miec wlasnych subagentow naraz)
+/// Petla agenta na stronie: wiadomosc, odpowiedz, komendy ```bash, delegacje, wynik z powrotem.
+/// Zwraca kod i koncowy tekst ostatniej odpowiedzi.
+pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mut usize) -> (i32, String) {
+    let (cancel, skip, approval) = (&*h.cancel, &*h.skip, &*h.approval);
     let b = bridge();
-    let parent = req.chan();
-    let chans: Vec<String> = (0..workers).map(|_| b.acquire(chan_site(&parent), "sub")).collect();
-    let (etx, erx) = channel::<(usize, Engine)>();
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    thread::scope(|sc| {
-        for w in 0..workers {
-            let etx = etx.clone();
-            let next = &next;
-            let chan = chans[w].clone();
-            sc.spawn(move || loop {
-                if cancel.load(Ordering::SeqCst) {
-                    break;
-                }
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                if i >= n {
-                    break;
-                }
-                let _ = etx.send((i, Engine::Status("start".into())));
-                let (stx, srx) = channel::<Engine>();
-                let sreq = DsRequest {
-                    text: sub_task_text(&tasks[i]),
-                    agent: req.agent.clone(),
-                    cwd: cwd.to_path_buf(),
-                    new_chat: true,
-                    send_prompt: true,
-                    approve: req.approve,
-                    sub: true,
-                    chan: chan.clone(),
-                    ..Default::default()
-                };
-                sc.spawn(move || {
-                    let mut since = 0usize;
-                    let code = run(sreq, &stx, cancel, skip, approval, &mut since);
-                    let _ = stx.send(Engine::Done(code));
-                });
-                // przekazuj zdarzenia tego subagenta (z numerem zadania) do petli glownej
-                while let Ok(ev) = srx.recv() {
-                    let done = matches!(ev, Engine::Done(_));
-                    let _ = etx.send((i, ev));
-                    if done {
-                        break;
-                    }
-                }
-            });
-        }
-        drop(etx);
-        loop {
-            match erx.recv_timeout(Duration::from_millis(100)) {
-                Ok((i, ev)) => {
-                    let s = &mut subs[i];
-                    let mut force = false;
-                    match ev {
-                        Engine::Status(_) => s.cur = "uruchamiam karte subagenta...\n".into(),
-                        Engine::Tool { status, input, output, .. } => {
-                            let cmd = input["command"].as_str().unwrap_or("").to_string();
-                            let short = tail_chars(cmd.lines().next().unwrap_or(""), 120);
-                            match status.as_str() {
-                                "pending" => {
-                                    s.pending = true;
-                                    force = true;
-                                    s.cur = format!("czeka na zatwierdzenie: {short}\n");
-                                }
-                                "running" => {
-                                    s.pending = false;
-                                    force = true;
-                                    s.cur = format!("▶ {short}\n");
-                                }
-                                _ => {
-                                    s.pending = false;
-                                    s.cur.clear();
-                                    s.log.push_str(&format!("$ {short}\n{}\n", tail_chars(output.trim(), 300)));
-                                    s.log = tail_chars(&s.log, 3000);
-                                }
-                            }
-                        }
-                        Engine::Text { text, .. } => {
-                            s.last = text.trim().to_string();
-                            if s.cur.starts_with("uruchamiam") {
-                                s.cur = "odpowiada...\n".into();
-                                force = true;
-                            }
-                        }
-                        Engine::Error(e) => s.err = Some(e),
-                        Engine::Done(c) => {
-                            s.code = Some(c);
-                            s.cur.clear();
-                            s.pending = false;
-                            force = true;
-                        }
-                        _ => {}
-                    }
-                    // chipy odswiezaj co najwyzej 4x/s na subagenta (50 agentow = duzo zdarzen)
-                    if force || s.last_emit.elapsed() > Duration::from_millis(400) {
-                        s.last_emit = Instant::now();
-                        let _ = tx.send(chip(i, &subs[i]));
-                    }
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-            }
-        }
-    });
-    // anulowanie: zadania, ktore nie zdazyly ruszyc, tez sa zakonczone
-    for (i, s) in subs.iter_mut().enumerate() {
-        if s.code.is_none() {
-            s.code = Some(130);
-            s.cur.clear();
-            s.pending = false;
-            let _ = tx.send(chip(i, s));
-        }
-    }
-    // zwolnij kanaly; karty ponad KEEP_TABS zamknij (sub1..sub3 zostaja do ponownego uzycia)
-    for c in &chans {
-        b.free(c, chan_num(chan_name(c), "sub").map_or(true, |n| n > KEEP_TABS));
-    }
+    let chan = req.chan();
+    let site = site(chan_site(&chan)).unwrap_or(&SITES[0]);
+    let px = req.id_prefix.clone();
 
-    let per = (REPORT_BUDGET / n.max(1)).clamp(600, 6000);
-    let mut report = String::new();
-    if all_tasks.len() > n {
-        report.push_str(&format!("[UWAGA] Uruchomiono tylko pierwsze {n} z {} zadan (limit {MAX_AGENTS}).\n", all_tasks.len()));
-    }
-    for (k, s) in subs.iter().enumerate() {
-        let body = match (&s.err, s.last.is_empty()) {
-            (Some(e), _) => format!("BLAD subagenta: {e}"),
-            (None, true) => "(subagent nie zwrocil odpowiedzi)".to_string(),
-            (None, false) => tail_chars(&s.last, per),
-        };
-        let title = tail_chars(s.task.lines().next().unwrap_or(""), 80);
-        let fence = if body.contains("```") { "````" } else { "```" };
-        report.push_str(&format!("[WYNIK SUBAGENTA #{}] zadanie: {title}\n{fence}text\n{body}\n{fence}\n", k + 1));
-    }
-    report
-}
-
-fn run(
-    req: DsRequest,
-    tx: &Sender<Engine>,
-    cancel: &AtomicBool,
-    skip: &AtomicBool,
-    approval: &AtomicU8,
-    since: &mut usize,
-) -> i32 {
-    let b = bridge();
-
-    let mut outgoing = if req.send_prompt {
-        match build_prompt(&req.agent, &req.cwd.to_string_lossy(), req.sub) {
+    let mut outgoing = if req.plain {
+        req.text.clone()
+    } else if req.send_prompt {
+        match build_prompt(&req.agent, &req.cwd.to_string_lossy(), req.sub, &req.deleg, site.key) {
             Ok(p) => {
                 *since = 0;
                 let head = if req.new_chat {
@@ -1198,15 +1004,13 @@ fn run(
             }
             Err(e) => {
                 let _ = tx.send(Engine::Error(e));
-                return 1;
+                return (1, String::new());
             }
         }
     } else {
         format!("{}\n\n{}", req.text, reminder(&req.agent))
     };
 
-    let chan = req.chan();
-    let site = site(chan_site(&chan)).unwrap_or(&SITES[0]);
     // Rozszerzenie musi byc polaczone; jesli nie - otworz strone w Firefoksie.
     if !b.connected() {
         let _ = tx.send(Engine::Status(format!("czekam na rozszerzenie (otwieram {})...", site.home)));
@@ -1214,14 +1018,14 @@ fn run(
         let start = Instant::now();
         while !b.connected() {
             if cancel.load(Ordering::SeqCst) {
-                return 0;
+                return (0, String::new());
             }
             if start.elapsed() > Duration::from_secs(60) {
                 let _ = tx.send(Engine::Error(format!(
                     "Rozszerzenie OctoCode Web Agent nie odpowiada. Zainstaluj je (extension/build.sh) i otworz {} w Firefoksie.",
                     site.home
                 )));
-                return 1;
+                return (1, String::new());
             }
             thread::sleep(Duration::from_millis(300));
         }
@@ -1237,6 +1041,7 @@ fn run(
     let mut last_url = String::new();
     let mut files = req.files.clone();
     let mut thinking = req.thinking;
+    let mut last_text = String::new();
     for step in 0usize.. {
         let _ = tx.send(Engine::StepStart);
         let id = b.submit(&chan, outgoing.clone(), new_chat, goto.take(), std::mem::take(&mut files), thinking.take());
@@ -1248,7 +1053,7 @@ fn run(
         loop {
             if cancel.load(Ordering::SeqCst) {
                 b.cancel(id);
-                return 0;
+                return (0, last_text);
             }
             match b.wait_reply(id, seen) {
                 Some(r) => {
@@ -1257,7 +1062,7 @@ fn run(
                     if let Some(e) = r.error {
                         b.cancel(id);
                         let _ = tx.send(Engine::Error(e));
-                        return 1;
+                        return (1, last_text);
                     }
                     if let Some(u) = &r.url {
                         if *u != last_url && valid_chat_url_of(site.key, u) {
@@ -1266,9 +1071,10 @@ fn run(
                         }
                     }
                     let prefix = if step > 0 { "\n\n" } else { "" };
+                    let lead = if !px.is_empty() && step == 0 { "\n\n" } else { prefix };
                     let _ = tx.send(Engine::Text {
-                        id: format!("ds{step:03}"),
-                        text: format!("{prefix}{}", r.text),
+                        id: format!("{px}ds{step:03}"),
+                        text: format!("{lead}{}", r.text),
                     });
                     if r.done {
                         final_text = r.text;
@@ -1282,45 +1088,46 @@ fn run(
                             "Brak odpowiedzi z rozszerzenia (240 s). Sprawdz karte {}.",
                             site.name
                         )));
-                        return 1;
+                        return (1, last_text);
                     }
                 }
             }
         }
 
         *since += outgoing.chars().count() + final_text.chars().count();
+        last_text = final_text.clone();
 
         let cmds = bash_blocks(&final_text);
-        let subs = if req.sub || req.dry { Vec::new() } else { subagent_blocks(&final_text) };
-        if (cmds.is_empty() && subs.is_empty()) || req.dry {
-            return 0;
+        let dels = if req.sub || req.dry { Vec::new() } else { orchestra::delegations(&final_text) };
+        if (cmds.is_empty() && dels.is_empty()) || req.dry {
+            return (0, last_text);
         }
+        let own = EngineSpec::Web(site.key.to_string());
+        let deleg = Deleg {
+            max_agents: req.max_agents,
+            approve: req.approve,
+            agent: req.agent.clone(),
+            prefix: px.clone(),
+            ..req.deleg.clone()
+        };
         // PLAN: tylko pokaz komendy, niczego nie wykonuj.
         if req.agent == "plan" {
             for (i, c) in cmds.iter().enumerate() {
                 let _ = tx.send(Engine::Tool {
-                    id: format!("ds{step}-{i}"),
+                    id: format!("{px}ds{step}-{i}"),
                     name: "bash".into(),
                     status: "pending".into(),
                     input: json!({ "command": c }),
                     output: "plan: komenda nie zostala wykonana".into(),
                 });
             }
-            for (i, t) in subs.iter().enumerate() {
-                let _ = tx.send(Engine::Tool {
-                    id: format!("sub{step}-{i}"),
-                    name: "subagent".into(),
-                    status: "pending".into(),
-                    input: json!({ "task": t }),
-                    output: "plan: subagent nie zostal uruchomiony".into(),
-                });
-            }
-            return 0;
+            orchestra::show_planned(&dels, step, &deleg, &own, tx);
+            return (0, last_text);
         }
 
         let mut report = String::new();
         for (i, c) in cmds.iter().enumerate() {
-            let tid = format!("ds{step}-{i}");
+            let tid = format!("{px}ds{step}-{i}");
             let input = json!({ "command": c });
             if req.approve {
                 let _ = tx.send(Engine::Status("czekam na zatwierdzenie komendy".into()));
@@ -1332,7 +1139,7 @@ fn run(
                     output: "czeka na zatwierdzenie".into(),
                 });
                 match await_approval_locked(approval, cancel) {
-                    None => return 0,
+                    None => return (0, last_text),
                     Some(true) => {}
                     Some(false) => {
                         let _ = tx.send(Engine::Tool {
@@ -1379,7 +1186,7 @@ fn run(
                 output: out.clone(),
             });
             if cancel.load(Ordering::SeqCst) {
-                return 0;
+                return (0, last_text);
             }
             let label = if cmds.len() > 1 { format!(" #{}", i + 1) } else { String::new() };
             let shown = if out.is_empty() { "(brak wyjscia)" } else { out.as_str() };
@@ -1388,22 +1195,23 @@ fn run(
                 cwd.display()
             ));
         }
-        if !subs.is_empty() && !cancel.load(Ordering::SeqCst) {
-            report.push_str(&run_subagents(&subs, step, &req, &cwd, tx, cancel, skip, approval));
+        if !dels.is_empty() && !cancel.load(Ordering::SeqCst) {
+            // delegacje dziela anulowanie, pomijanie komend i zatwierdzanie z glowna petla
+            report.push_str(&orchestra::run_delegations(&dels, step, &deleg, &own, &cwd, tx, h));
             if cancel.load(Ordering::SeqCst) {
-                return 0;
+                return (0, last_text);
             }
         }
         outgoing = report;
         // Dluga seria krokow: przypomnij prompt agenta, zanim strona utnie poczatek rozmowy.
         if *since > REPRIME_CHARS {
-            if let Ok(p) = build_prompt(&req.agent, &cwd.to_string_lossy(), req.sub) {
+            if let Ok(p) = build_prompt(&req.agent, &cwd.to_string_lossy(), req.sub, &req.deleg, site.key) {
                 outgoing = format!("{REPRIME_HEAD}{p}\n\n{outgoing}");
                 *since = 0;
             }
         }
     }
-    0 // petla krokow nie ma limitu - konczy ja brak komend, Stop albo blad
+    (0, last_text) // petla krokow nie ma limitu - konczy ja brak komend, Stop albo blad
 }
 
 #[cfg(test)]
@@ -1910,7 +1718,8 @@ mod tests {
     #[test]
     fn subagent_blocks_parse_and_chan_validation() {
         let t = "x\n```subagent\nzrob A\nwiecej\n```\n```bash\nls\n```\n```subagent\nB\n```";
-        assert_eq!(subagent_blocks(t), vec!["zrob A\nwiecej", "B"]);
+        let tasks: Vec<String> = orchestra::delegations(t).into_iter().map(|d| d.task).collect();
+        assert_eq!(tasks, vec!["zrob A\nwiecej", "B"]);
         assert_eq!(bash_blocks(t), vec!["ls"]);
         assert!(valid_name("main") && valid_name("sub1") && valid_name("sub50") && !valid_name("sub51") && !valid_name("sub0") && !valid_name("sub05") && !valid_name("sub") && !valid_name("../x") && !valid_name(""));
         assert!(valid_name("c1") && valid_name("c50") && !valid_name("c0") && !valid_name("c51") && !valid_name("c") && !valid_name("cx"));
@@ -1938,8 +1747,10 @@ mod tests {
         b.free("deepseek:sub1", true);
         assert!(b.lock().release.contains("deepseek:sub1"));
         assert_eq!(b.acquire("deepseek", "sub"), "deepseek:sub1");
-        assert!(!protocol("/tmp", true).contains("```subagent"));
-        assert!(protocol("/tmp", false).contains("```subagent"));
+        let d = Deleg::default();
+        assert!(!protocol("/tmp", true, &d, "deepseek").contains("```subagent"));
+        assert!(protocol("/tmp", false, &d, "deepseek").contains("```subagent"));
+        assert!(protocol("/tmp", false, &d, "deepseek").contains("```ask"));
     }
 
     #[test]
@@ -2018,5 +1829,142 @@ mod tests {
         b.lock().first_contact = Some(Instant::now() - Duration::from_secs(31));
         let (_, spawn, _) = b.poll("deepseek:main");
         assert_eq!(spawn, vec!["zai:main".to_string()]);
+    }
+
+    /// Udaje rozszerzenie z kartami wielu stron: watek na kanal (poll to long-poll), nowe kanaly
+    /// z `spawn`; odpowiada tekstem z `reply(kanal, tresc zadania)`. Konczy po `jobs` zadaniach.
+    fn fake_sites(first: &str, reply: fn(&str, &str) -> String, jobs: usize) -> thread::JoinHandle<Vec<(String, String)>> {
+        use std::sync::Arc;
+        type Got = Arc<Mutex<Vec<(String, String)>>>;
+        type Chans = Arc<Mutex<Vec<String>>>;
+        fn tab(ch: String, reply: fn(&str, &str) -> String, got: Got, chans: Chans, stop: Arc<AtomicBool>) {
+            thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    let (_, body) = post("/poll", Some("moz-extension://t"), &json!({"chan": ch}).to_string());
+                    let v: Value = serde_json::from_str(&body).unwrap();
+                    // tylko strony tego testu (inne kanaly naleza do innych testow)
+                    let first_site = chan_site(&chans.lock().unwrap()[0]).to_string();
+                    let ours = |c: &str| [first_site.as_str(), "qwen", "zai"].contains(&chan_site(c));
+                    for c in v["spawn"].as_array().into_iter().flatten().filter_map(|c| c.as_str()).filter(|c| ours(c)) {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let mut cs = chans.lock().unwrap();
+                        if !cs.iter().any(|x| x == c) {
+                            cs.push(c.to_string());
+                            tab(c.to_string(), reply, got.clone(), chans.clone(), stop.clone());
+                        }
+                    }
+                    if v["job"].is_null() {
+                        continue;
+                    }
+                    assert_eq!(v["job"]["site"].as_str(), Some(chan_site(&ch)));
+                    let text = v["job"]["text"].as_str().unwrap().to_string();
+                    let b = json!({"id": v["job"]["id"], "text": reply(&ch, &text), "done": true}).to_string();
+                    got.lock().unwrap().push((ch.clone(), text));
+                    post("/reply", Some("moz-extension://t"), &b);
+                }
+            });
+        }
+        let got: Got = Default::default();
+        let chans: Chans = Arc::new(Mutex::new(vec![first.to_string()]));
+        let stop = Arc::new(AtomicBool::new(false));
+        tab(first.to_string(), reply, got.clone(), chans.clone(), stop.clone());
+        thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(25);
+            while got.lock().unwrap().len() < jobs && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(40));
+            }
+            stop.store(true, Ordering::SeqCst);
+            // "zamknij karte" konczy wiszace long-polle, zeby watki nie przejely zadan innych testow
+            for c in chans.lock().unwrap().iter() {
+                bridge().free(c, true);
+            }
+            let g = got.lock().unwrap().clone();
+            g
+        })
+    }
+
+    #[test]
+    fn orchestra_sends_subagents_to_different_sites() {
+        use crate::engine::TaskInfo;
+        use crate::orchestra::{spawn_turn, Deleg, Exec, Mode, Turn};
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        bridge();
+        thread::sleep(Duration::from_millis(300));
+        // kanaly tylko tego testu (watki atrapy moga jeszcze chwile odpytywac most)
+        let ext = fake_sites(
+            "kimi:c7",
+            |ch, text| match chan_site(ch) {
+                "kimi" if text.contains("[WYNIK SUBAGENTA") => "Gotowe: zebralem oba wyniki.".into(),
+                "kimi" => "Zlecam:\n```subagent qwen\nzbadaj A\n```\n```subagent zai\nzbadaj B\n```".into(),
+                "qwen" => "wynik A z qwen".into(),
+                "zai" => "wynik B z zai".into(),
+                s => format!("nieoczekiwana strona {s}"),
+            },
+            4,
+        );
+        let deleg = Deleg {
+            engines: vec!["kimi".into(), "qwen".into(), "zai".into()],
+            max_agents: 3,
+            agent: "build".into(),
+            ..Default::default()
+        };
+        let req = DsRequest {
+            text: "zbadaj A i B".into(),
+            agent: "build".into(),
+            cwd: PathBuf::from("/tmp"),
+            chan: "kimi:c7".into(),
+            ..Default::default()
+        };
+        let (tx, rx) = channel();
+        let _h = spawn_turn(
+            Turn {
+                exec: Exec::Web(req),
+                mode: Mode::Solo,
+                planner: None,
+                reviewer: None,
+                rounds: 1,
+                task: "zbadaj A i B".into(),
+                deleg,
+                root: TaskInfo::new("t1", None, "kimi", "tura 1"),
+            },
+            tx,
+        );
+        let mut evs = Vec::new();
+        loop {
+            let e = match rx.recv_timeout(Duration::from_secs(25)) {
+                Ok(e) => e,
+                Err(_) => panic!("timeout; zdarzenia: {:?}", evs.iter().map(|e| format!("{e:?}").chars().take(160).collect::<String>()).collect::<Vec<_>>()),
+            };
+            let done = matches!(e, Engine::Done(_));
+            evs.push(e);
+            if done {
+                break;
+            }
+        }
+        let got = ext.join().unwrap();
+        let sites: Vec<&str> = got.iter().map(|(c, _)| chan_site(c)).collect();
+        assert_eq!(sites.iter().filter(|s| **s == "kimi").count(), 2, "{got:?}");
+        assert!(sites.contains(&"qwen") && sites.contains(&"zai"), "{got:?}");
+        // raport do orkiestratora niesie wyniki obu stron
+        let report = &got.last().unwrap().1;
+        assert!(report.contains("wynik A z qwen") && report.contains("wynik B z zai"), "{report}");
+        // drzewo: tura i dwaj subagenci (pod tura, z prefiksem tury), wszystko zakonczone
+        let mut last: std::collections::HashMap<String, TaskInfo> = Default::default();
+        for e in &evs {
+            if let Engine::Task(t) = e {
+                last.insert(t.id.clone(), t.clone());
+            }
+        }
+        let subs: Vec<&TaskInfo> = last.values().filter(|t| t.parent.as_deref() == Some("t1")).collect();
+        assert_eq!(subs.len(), 2, "{last:?}");
+        assert!(subs.iter().all(|t| t.id.starts_with("t1-sub") && t.status == "completed"), "{subs:?}");
+        let mut engines: Vec<&str> = subs.iter().map(|t| t.engine.as_str()).collect();
+        engines.sort();
+        assert_eq!(engines, vec!["qwen", "zai"]);
+        assert_eq!(last["t1"].status, "completed");
+        assert!(matches!(evs.last(), Some(Engine::Done(0))));
+        assert!(evs.iter().any(|e| matches!(e, Engine::Text { text, .. } if text.contains("Gotowe"))));
     }
 }

@@ -74,6 +74,8 @@ impl OctoApp {
 
                 // otwarte rozmowy (praca w tle)
                 self.open_list(ui);
+                // drzewo zadan aktywnej rozmowy (planer, recenzent, subagenci)
+                self.task_tree(ui);
 
                 // wyszukiwarka sesji
                 ui.add_space(12.0);
@@ -208,6 +210,41 @@ impl OctoApp {
             self.close_conv(i);
         } else if let Some(i) = pick {
             self.activate(i);
+        }
+    }
+
+    /// Drzewo zadan aktywnej rozmowy: tury z planerem, wykonawca, recenzentem i subagentami.
+    /// Klik w wezel rozwija jego chip w czacie i przewija do niego.
+    pub(crate) fn task_tree(&mut self, ui: &mut egui::Ui) {
+        let c = self.cur();
+        let rows = tree_rows(&c.tasks, 6);
+        if rows.is_empty() {
+            return;
+        }
+        let now = engine::now_secs();
+        let working = rows.iter().filter(|(_, i)| c.tasks[*i].active()).count();
+        let head = if working > 0 { format!("ZADANIA · {working} pracuje") } else { "ZADANIA".to_string() };
+        ui.add_space(10.0);
+        let mut focus = None;
+        egui::CollapsingHeader::new(RichText::new(head).size(10.5).strong().color(theme::TEXT_MUTED))
+            .id_salt(("task_tree", c.uid))
+            .default_open(true)
+            .show_unindented(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt(("task_tree_scroll", c.uid)).max_height(190.0).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    for &(depth, i) in &rows {
+                        let t = &c.tasks[i];
+                        if task_row(ui, t, depth, now).clicked() {
+                            focus = Some(t.id.clone());
+                        }
+                    }
+                });
+            });
+        if working > 0 {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        if let Some(id) = focus {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(ui_chat::FOCUS_TOOL), id));
         }
     }
 
@@ -434,4 +471,75 @@ fn conv_mark(ui: &egui::Ui, c: &Conv) -> Option<Color32> {
     } else {
         None
     }
+}
+
+/// Wiersz drzewa zadan: kropka statusu (pulsuje, gdy pracuje), tytul i czas.
+fn task_row(ui: &mut egui::Ui, t: &TaskInfo, depth: usize, now: i64) -> egui::Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 22.0), egui::Sense::click());
+    let painter = ui.painter();
+    if resp.hovered() {
+        painter.rect_filled(rect, Rounding::same(6.0), theme::BG_PANEL);
+    }
+    let x0 = rect.left() + 6.0 + depth as f32 * 12.0;
+    // linia od rodzica
+    if depth > 0 {
+        let lx = x0 - 8.0;
+        painter.line_segment(
+            [egui::pos2(lx, rect.top()), egui::pos2(lx, rect.center().y)],
+            Stroke::new(1.0_f32, theme::BORDER),
+        );
+        painter.line_segment(
+            [egui::pos2(lx, rect.center().y), egui::pos2(x0 - 2.0, rect.center().y)],
+            Stroke::new(1.0_f32, theme::BORDER),
+        );
+    }
+    let dot = egui::pos2(x0 + 3.5, rect.center().y);
+    let red = Color32::from_rgb(0xFF, 0x8A, 0x8A);
+    match t.status.as_str() {
+        "running" => {
+            let k = 0.55 + 0.45 * ((ui.input(|i| i.time) * 4.0).sin() as f32);
+            painter.circle_filled(dot, 3.5, theme::ACCENT_HOVER.linear_multiply(k));
+        }
+        "pending" => {
+            painter.circle_stroke(dot, 3.0, Stroke::new(1.2_f32, theme::TEXT_MUTED));
+        }
+        "completed" => {
+            painter.circle_filled(dot, 3.5, theme::OK);
+        }
+        "error" => {
+            painter.circle_filled(dot, 3.5, red);
+        }
+        _ => {
+            painter.circle_filled(dot, 3.0, theme::TEXT_MUTED.linear_multiply(0.6));
+        }
+    }
+    let time = fmt_clock(t.secs(now));
+    let tg = painter.layout_no_wrap(time.clone(), egui::FontId::proportional(10.5), theme::TEXT_MUTED);
+    let time_x = rect.right() - 4.0 - tg.size().x;
+    painter.galley(egui::pos2(time_x, rect.center().y - tg.size().y / 2.0), tg, theme::TEXT_MUTED);
+    let tx = x0 + 12.0;
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        t.title.clone(),
+        egui::FontId::proportional(12.0),
+        if depth == 0 { theme::TEXT } else { theme::TEXT.linear_multiply(0.82) },
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width: (time_x - tx - 6.0).max(10.0),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let g = painter.layout_job(job);
+    painter.galley(egui::pos2(tx, rect.center().y - g.size().y / 2.0), g, theme::TEXT);
+    let status = match t.status.as_str() {
+        "running" => "pracuje",
+        "pending" => "czeka w kolejce",
+        "completed" => "gotowe",
+        "error" => "blad",
+        "cancelled" => "przerwane",
+        s => s,
+    };
+    resp.on_hover_text(format!("{}\nsilnik: {}\n{status} · {time}\nkliknij: pokaz w czacie", t.title, t.engine))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
