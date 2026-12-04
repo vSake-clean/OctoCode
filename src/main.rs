@@ -4,6 +4,7 @@
 
 mod conv;
 mod chats;
+mod custom;
 mod engine;
 mod fallback;
 mod markdown;
@@ -36,7 +37,7 @@ use ui_widgets::*;
 use util::*;
 
 /// Komendy z "/": (nazwa, argumenty, opis, czy przyjmuje argumenty).
-const SLASH: [(&str, &str, &str, bool); 22] = [
+const SLASH: [(&str, &str, &str, bool); 26] = [
     ("/loop", "[30s|5m|1h] <prompt>", "powtarzaj prompt cyklicznie (bez interwalu agent sam wybiera)", true),
     ("/loop stop", "", "zatrzymaj petle", false),
     ("/new", "", "nowy czat (Ctrl+N)", false),
@@ -55,6 +56,10 @@ const SLASH: [(&str, &str, &str, bool); 22] = [
     ("/search", "<tekst>", "pokaz tylko wiadomosci z tekstem (puste = wyczysc)", true),
     ("/clear", "", "wyczysc widok (rozmowa zostaje)", false),
     ("/tryb", "[solo|plan|orkiestra]", "tryb pracy: solo, planer -> wykonawca (-> recenzent), orkiestrator z subagentami", true),
+    ("/instrukcje", "", "aktywne pliki instrukcji (OCTO.md globalny i projektu) i sejf", false),
+    ("/init", "", "agent pisze OCTO.md z instrukcjami dla tego projektu", false),
+    ("/sejf", "[on|off|sciezka]", "sejf Obsidian: agenci szukaja w nim wiedzy, tworza i edytuja notatki", true),
+    ("/komendy", "", "wlasne komendy z plikow .md (katalogi i lista)", false),
     ("/fallback", "[on|off]", "automatyczna zmiana modelu/silnika po bledach (lancuch zapasowy w ustawieniach)", true),
     ("/swarm", "<cel>", "rój subagentow: agent rozbija cel na zadania i zleca je rownolegle (na dowolnych silnikach)", true),
     ("/agents", "[1-50]", "ile subagentow moze dzialac naraz (kazdy = karta w przegladarce)", true),
@@ -170,6 +175,16 @@ struct Persisted {
     fb_retries: usize,
     #[serde(default = "default_streak")]
     fb_streak: usize,
+    /// sejf Obsidian: wlaczony (None = gdy katalog istnieje) i sciezka ("" = ~/Projekty/Obsidian)
+    #[serde(default)]
+    vault_on: Option<bool>,
+    #[serde(default)]
+    vault_path: String,
+}
+
+/// Domyslny sejf Obsidian.
+fn default_vault() -> String {
+    format!("{}/Projekty/Obsidian", std::env::var("HOME").unwrap_or_default())
 }
 
 fn default_retries() -> usize {
@@ -222,6 +237,15 @@ struct OctoApp {
     fallback: Vec<String>,
     fb_retries: usize,
     fb_streak: usize,
+    /// sejf Obsidian dla agentow
+    vault_on: bool,
+    vault_path: String,
+    /// lista komend "/" (wbudowane + wlasne z plikow) i kiedy ja wczytano
+    slash_items: Vec<SlashItem>,
+    custom_cmds: Vec<custom::Command>,
+    cmds_at: Instant,
+    /// edytor globalnego OCTO.md w ustawieniach (None = niewczytany)
+    octo_edit: Option<String>,
     /// zapisane rozmowy OctoCode (wszystkie katalogi; panel boczny filtruje po cwd)
     stored: Vec<chats::Head>,
     /// historia promptow + stan przegladania strzalkami
@@ -306,6 +330,15 @@ impl OctoApp {
             fallback: p.fallback,
             fb_retries: p.fb_retries.min(5),
             fb_streak: p.fb_streak.clamp(2, 20),
+            vault_on: p.vault_on.unwrap_or_else(|| {
+                let v = if p.vault_path.is_empty() { default_vault() } else { p.vault_path.clone() };
+                std::path::Path::new(&v).is_dir()
+            }),
+            vault_path: if p.vault_path.is_empty() { default_vault() } else { p.vault_path },
+            slash_items: slash_items(&[]),
+            custom_cmds: Vec::new(),
+            cmds_at: Instant::now(),
+            octo_edit: None,
             stored: Vec::new(),
             history: p.history,
             hist_idx: None,
@@ -345,6 +378,7 @@ impl OctoApp {
         let cwd = app.cwd.clone();
         app.add_recent(&cwd);
         app.reload_chats();
+        app.reload_commands();
         // Opcjonalnie otworz konkretna rozmowe na starcie (OCTO_OPEN=ses_... / oc_... / ds_...).
         if let Ok(id) = std::env::var("OCTO_OPEN") {
             app.open_session(&id);
@@ -377,7 +411,16 @@ impl OctoApp {
                 retries: self.fb_retries,
                 fail_streak: self.fb_streak,
             },
+            vault: self.vault_on.then(|| self.vault_path.clone()),
         }
+    }
+
+    /// Wlasne komendy z ~/.config/octocode/commands, <cwd>/.octocode/commands i ~/.config/opencode/commands.
+    fn reload_commands(&mut self) {
+        let names: Vec<&str> = SLASH.iter().map(|s| s.0).collect();
+        self.custom_cmds = custom::load_commands(std::path::Path::new(&self.cwd), &names);
+        self.slash_items = slash_items(&self.custom_cmds);
+        self.cmds_at = Instant::now();
     }
 
     /// Komunikat w pasku statusu aktywnej rozmowy.
@@ -409,6 +452,8 @@ impl OctoApp {
             fallback: self.fallback.clone(),
             fb_retries: self.fb_retries,
             fb_streak: self.fb_streak,
+            vault_on: Some(self.vault_on),
+            vault_path: self.vault_path.clone(),
         };
         save_state(&p);
     }
@@ -668,6 +713,30 @@ impl OctoApp {
         self.cursor_to_end(ctx);
     }
 
+    /// Wlasna komenda: tresc pliku z argumentami; frontmatter moze ustawic agenta, tryb i silnik.
+    fn run_custom(&mut self, c: custom::Command, arg: &str) {
+        if let Some(e) = c.engine.as_deref().map(str::to_lowercase) {
+            if (e == "opencode" || web::is_web(&e)) && self.cur().engine != e {
+                self.switch_engine(&e);
+            }
+        }
+        if let Some(a) = c.agent.as_deref().filter(|a| AGENTS.contains(a)) {
+            self.cur_mut().agent = a.to_string();
+        }
+        if let Some(m) = c.mode.as_deref().and_then(Mode::parse) {
+            self.cur_mut().mode = m;
+        }
+        self.remember_settings();
+        let text = custom::expand(&c.body, arg);
+        if text.trim().is_empty() {
+            self.say(format!("/{}: pusta komenda ({})", c.name, custom::tilde(&c.source)));
+            return;
+        }
+        let display = if arg.is_empty() { format!("/{}", c.name) } else { format!("/{} {arg}", c.name) };
+        let opts = self.opts();
+        self.cur_mut().submit(text, display, &opts);
+    }
+
     /// Wykonuje komende "/..." lokalnie. Zwraca false, gdy to zwykla wiadomosc
     /// (np. sciezka "/home/x" idzie do modelu).
     fn run_slash(&mut self, ctx: &egui::Context, text: &str) -> bool {
@@ -788,6 +857,62 @@ impl OctoApp {
                 }
                 None => self.say("uzycie: /tryb solo|plan|orkiestra"),
             },
+            "/instrukcje" => {
+                let cwd = std::path::PathBuf::from(&self.cur().cwd);
+                let web = web::is_web(&self.cur().engine);
+                let files: Vec<String> = custom::instruction_files(&cwd, web)
+                    .iter()
+                    .map(|p| {
+                        let n = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+                        format!("{} ({})", custom::tilde(p), fmt_tokens(n))
+                    })
+                    .collect();
+                let files = if files.is_empty() {
+                    format!("brak (globalne: {}, projekt: OCTO.md)", custom::tilde(&custom::global_instructions()))
+                } else {
+                    files.join(", ")
+                };
+                let vault = if self.vault_on { format!("sejf: {}", self.vault_path) } else { "sejf: wylaczony".into() };
+                self.say(format!("instrukcje: {files} · {vault}"));
+            }
+            "/init" => {
+                self.cur_mut().submit(custom::init_prompt(), "[init] napisz OCTO.md dla projektu".into(), &opts);
+            }
+            "/sejf" => {
+                match arg {
+                    "on" => self.vault_on = true,
+                    "off" => self.vault_on = false,
+                    "" => {}
+                    p => {
+                        let p = match (p.strip_prefix("~/"), std::env::var("HOME")) {
+                            (Some(rest), Ok(h)) => format!("{h}/{rest}"),
+                            _ => p.to_string(),
+                        };
+                        if !std::path::Path::new(&p).is_dir() {
+                            self.say(format!("nie ma katalogu {p}"));
+                            return true;
+                        }
+                        self.vault_path = p;
+                        self.vault_on = true;
+                    }
+                }
+                self.persist();
+                let obs = std::path::Path::new(&self.vault_path).join(".obsidian").is_dir();
+                let msg = match (self.vault_on, obs) {
+                    (false, _) => "sejf Obsidian: wylaczony".to_string(),
+                    (true, true) => format!("sejf Obsidian: {} - agenci dostaja instrukcje (nowe rozmowy / nowe czaty)", self.vault_path),
+                    (true, false) => format!("sejf: {} (uwaga: brak .obsidian/ - to na pewno sejf?)", self.vault_path),
+                };
+                self.say(msg);
+            }
+            "/komendy" => {
+                self.reload_commands();
+                let dirs: Vec<String> =
+                    custom::command_dirs(std::path::Path::new(&self.cwd)).iter().map(|d| custom::tilde(d)).collect();
+                let names: Vec<String> = self.custom_cmds.iter().map(|c| format!("/{}", c.name)).collect();
+                let list = if names.is_empty() { "brak".to_string() } else { names.join(" ") };
+                self.say(format!("wlasne komendy: {list} · pliki .md w: {}", dirs.join(", ")));
+            }
             "/fallback" => {
                 match arg {
                     "on" => self.fallback_on = true,
@@ -846,7 +971,14 @@ impl OctoApp {
             }
             "/compact" => self.cur_mut().start_compact(&opts),
             _ => {
-                self.say(format!("nieznana komenda {word} - wpisz / aby zobaczyc liste"));
+                if self.cmds_at.elapsed() > std::time::Duration::from_secs(3) {
+                    self.reload_commands();
+                }
+                let name = word[1..].to_lowercase();
+                match self.custom_cmds.iter().find(|c| c.name == name).cloned() {
+                    Some(c) => self.run_custom(c, arg),
+                    None => self.say(format!("nieznana komenda {word} - wpisz / aby zobaczyc liste")),
+                }
             }
         }
         ctx.request_repaint();
@@ -896,19 +1028,20 @@ impl OctoApp {
         if self.slash_dismiss.as_deref() == Some(self.input.as_str()) {
             return Vec::new();
         }
-        slash_filter(&self.input)
+        slash_filter(&self.input, &self.slash_items)
     }
 
     /// Zatwierdza komende z listy: z argumentami - uzupelnia pole, bez - wykonuje.
     fn accept_slash(&mut self, ctx: &egui::Context, idx: usize) {
-        let (name, _, _, takes_args) = SLASH[idx];
+        let Some(it) = self.slash_items.get(idx) else { return };
+        let (name, takes_args) = (it.name.clone(), it.takes_args);
         let id = egui::Id::new("main_input");
         if takes_args {
             self.input = format!("{name} ");
             self.slash_dismiss = None;
             self.cursor_to_end(ctx);
         } else {
-            self.input = name.to_string();
+            self.input = name;
             self.send(ctx);
         }
         ctx.memory_mut(|m| m.request_focus(id));
@@ -1125,13 +1258,21 @@ mod loop_tests {
 
     #[test]
     fn slash_list_filters() {
-        assert_eq!(slash_filter("/").len(), SLASH.len());
-        assert_eq!(slash_filter("/lo"), vec![0, 1]);
-        assert_eq!(slash_filter("/loop s"), vec![1]);
-        assert_eq!(slash_filter("/NEW"), vec![2]);
-        assert!(slash_filter("/loop 5m robota").is_empty());
-        assert!(slash_filter("zwykly tekst").is_empty());
-        assert!(slash_filter("/a\nb").is_empty());
+        let items = slash_items(&[]);
+        let f = |s: &str| slash_filter(s, &items);
+        assert_eq!(f("/").len(), SLASH.len());
+        assert_eq!(f("/lo"), vec![0, 1]);
+        assert_eq!(f("/loop s"), vec![1]);
+        assert_eq!(f("/NEW"), vec![2]);
+        assert!(f("/loop 5m robota").is_empty());
+        assert!(f("zwykly tekst").is_empty());
+        assert!(f("/a\nb").is_empty());
+        // wlasne komendy dochodza na koncu listy
+        let own = custom::parse_command("notatka", "Zapisz: $ARGUMENTS", std::path::PathBuf::from("/x/notatka.md"));
+        let items = slash_items(&[own]);
+        let hit = slash_filter("/not", &items);
+        assert_eq!(hit, vec![SLASH.len()]);
+        assert!(items[hit[0]].takes_args && items[hit[0]].name == "/notatka");
     }
 
     #[test]
@@ -1194,5 +1335,7 @@ mod loop_tests {
         assert!(!is_slash_word("/home/vsake"));
         assert!(!is_slash_word("/"));
         assert!(!is_slash_word("loop"));
+        assert!(is_slash_word("/moja-komenda_2"));
+        assert!(!is_slash_word("/2fa"));
     }
 }

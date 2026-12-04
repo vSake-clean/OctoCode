@@ -477,6 +477,10 @@ impl OctoApp {
         self.queue_chips(ui, ctx);
 
         // Podpowiedzi komend po wpisaniu "/"
+        // wlasne komendy z plikow: odswiezane, gdy lista jest w uzyciu
+        if self.input.starts_with('/') && self.cmds_at.elapsed() > std::time::Duration::from_secs(3) {
+            self.reload_commands();
+        }
         let items = if self.input_focused || self.slash_hover {
             self.slash_matches()
         } else {
@@ -519,8 +523,8 @@ impl OctoApp {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     for (k, &idx) in items.iter().enumerate() {
-                        let (name, args, desc, _) = SLASH[idx];
-                        let r = slash_row(ui, name, args, desc, k == self.slash_sel);
+                        let it = &self.slash_items[idx];
+                        let r = slash_row(ui, &it.name, &it.args, &it.desc, k == self.slash_sel);
                         if r.hovered() && ui.input(|i| i.pointer.delta() != Vec2::ZERO) {
                             self.slash_sel = k;
                         }
@@ -607,6 +611,8 @@ impl OctoApp {
                         ui.add(
                             egui::TextEdit::multiline(&mut self.input)
                                 .id(egui::Id::new("main_input"))
+                                // Tab obsluguje aplikacja (agent / wybor komendy) - fokus nie ucieka do chipow
+                                .lock_focus(true)
                                 .desired_rows(2)
                                 .hint_text(RichText::new(hint).color(theme::TEXT_MUTED))
                                 .frame(false)

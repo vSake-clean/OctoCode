@@ -98,21 +98,48 @@ pub(crate) fn history_push(h: &mut Vec<String>, text: &str) {
 
 /// Pierwsze slowo wiadomosci jest komenda ("/loop"), a nie sciezka ("/home/x").
 pub(crate) fn is_slash_word(word: &str) -> bool {
-    word.len() > 1 && word.starts_with('/') && word[1..].chars().all(|c| c.is_ascii_alphabetic())
+    let mut it = word.chars();
+    it.next() == Some('/')
+        && it.next().map_or(false, |c| c.is_ascii_alphabetic())
+        && word[1..].chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Pozycja listy komend "/": wbudowana albo wlasna (z pliku Markdown).
+#[derive(Clone, Debug)]
+pub(crate) struct SlashItem {
+    pub(crate) name: String,
+    pub(crate) args: String,
+    pub(crate) desc: String,
+    pub(crate) takes_args: bool,
+}
+
+/// Komendy wbudowane i wlasne (wbudowane pierwsze).
+pub(crate) fn slash_items(custom: &[custom::Command]) -> Vec<SlashItem> {
+    let builtin = SLASH.iter().map(|(name, args, desc, takes)| SlashItem {
+        name: name.to_string(),
+        args: args.to_string(),
+        desc: desc.to_string(),
+        takes_args: *takes,
+    });
+    let own = custom.iter().map(|c| {
+        let takes = c.body.contains("$ARGUMENTS") || (1..=9).any(|i| c.body.contains(&format!("${i}")));
+        SlashItem {
+            name: format!("/{}", c.name),
+            args: if takes { "[argumenty]".into() } else { String::new() },
+            desc: format!("{} · {}", c.desc, custom::tilde(c.source.parent().unwrap_or(&c.source))),
+            takes_args: takes,
+        }
+    });
+    builtin.chain(own).collect()
 }
 
 /// Komendy, ktorych nazwa zaczyna sie od wpisanego tekstu ("/" = wszystkie).
-pub(crate) fn slash_filter(input: &str) -> Vec<usize> {
+pub(crate) fn slash_filter(input: &str, items: &[SlashItem]) -> Vec<usize> {
     if !input.starts_with('/') || input.contains('\n') {
         return Vec::new();
     }
     let q = input.to_lowercase();
-    SLASH
-        .iter()
-        .enumerate()
-        .filter(|(_, (name, ..))| name.starts_with(&q))
-        .map(|(i, _)| i)
-        .collect()
+    items.iter().enumerate().filter(|(_, it)| it.name.starts_with(&q)).map(|(i, _)| i).collect()
 }
 
 

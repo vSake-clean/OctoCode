@@ -640,7 +640,8 @@ fn build_prompt(agent: &str, cwd: &str, sub: bool, d: &Deleg, own: &str) -> Resu
             )
         }
     };
-    Ok(format!("{}\n\n{}", protocol(cwd, sub, d, own), mode))
+    let extra = if d.extra.web.is_empty() { String::new() } else { format!("\n\n{}", d.extra.web) };
+    Ok(format!("{}\n\n{}{extra}", protocol(cwd, sub, d, own), mode))
 }
 
 // ============================== PARSOWANIE / WYKONANIE ==============================
@@ -1236,6 +1237,18 @@ mod tests {
         assert_eq!(bash_blocks(t), vec!["echo a\n```\necho b"]);
         // niezamkniety blok jest ignorowany
         assert!(bash_blocks("```bash\necho x").is_empty());
+    }
+
+    #[test]
+    fn user_instructions_go_into_the_agent_prompt() {
+        let d = Deleg {
+            extra: crate::orchestra::Extra { web: "[INSTRUKCJE UZYTKOWNIKA]\nmow po polsku".into(), oc: String::new() },
+            ..Default::default()
+        };
+        let p = build_prompt("build", "/tmp", false, &d, "qwen").unwrap();
+        assert!(p.ends_with("[INSTRUKCJE UZYTKOWNIKA]\nmow po polsku"), "{}", &p[p.len().saturating_sub(200)..]);
+        let p = build_prompt("build", "/tmp", true, &Deleg::default(), "qwen").unwrap();
+        assert!(!p.contains("INSTRUKCJE UZYTKOWNIKA"));
     }
 
     #[test]
