@@ -140,6 +140,21 @@ pub(crate) fn fmt_dur(d: Duration) -> String {
     }
 }
 
+/// Liczba tokenow w skrocie: 950 -> "950", 18140 -> "18.1k", 200000 -> "200k", 1048576 -> "1M".
+pub(crate) fn fmt_tokens(n: u64) -> String {
+    let short = |v: f64, unit: &str| {
+        let t = if v >= 100.0 || (v - v.round()).abs() < 0.05 { format!("{v:.0}") } else { format!("{v:.1}") };
+        format!("{t}{unit}")
+    };
+    if n >= 1_000_000 {
+        short(n as f64 / 1_000_000.0, "M")
+    } else if n >= 1000 {
+        short(n as f64 / 1000.0, "k")
+    } else {
+        n.to_string()
+    }
+}
+
 pub(crate) fn fmt_clock(s: u64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
@@ -212,5 +227,20 @@ pub(crate) fn save_state(p: &Persisted) {
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(s) = serde_json::to_string_pretty(p) {
         let _ = std::fs::write(dir.join("state.json"), s);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_counts_are_short() {
+        assert_eq!(fmt_tokens(950), "950");
+        assert_eq!(fmt_tokens(18_140), "18.1k");
+        assert_eq!(fmt_tokens(39_000), "39k");
+        assert_eq!(fmt_tokens(262_144), "262k");
+        assert_eq!(fmt_tokens(1_048_576), "1M");
+        assert_eq!(fmt_tokens(2_500_000), "2.5M");
     }
 }

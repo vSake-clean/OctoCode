@@ -29,8 +29,8 @@ pub enum Engine {
     Reasoning(String),
     /// Finalny tekst odpowiedzi asystenta (czesc o danym id).
     Text { id: String, text: String },
-    /// Koniec kroku - statystyki.
-    StepFinish { tokens_in: u64, tokens_out: u64, cost: f64 },
+    /// Koniec kroku - statystyki (context = ile tokenow zajmuje teraz rozmowa).
+    StepFinish { tokens_in: u64, tokens_out: u64, cost: f64, context: u64 },
     /// Linia z stderr (diagnostyka / blad opencode).
     Stderr(String),
     /// Proces zakonczyl sie (kod wyjscia).
@@ -63,6 +63,10 @@ pub struct RunRequest {
     pub model: Option<String>,
     pub agent: Option<String>,
     pub cwd: PathBuf,
+    /// `--thinking`: bloki rozumowania trafiaja do strumienia
+    pub thinking: bool,
+    /// obrazy/PDF dla modeli, ktore je przyjmuja (`-f`)
+    pub files: Vec<PathBuf>,
 }
 
 /// Uchwyt do dzialajacego `opencode run` - pozwala go przerwac.
@@ -166,7 +170,14 @@ pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) -> RunHandle {
         if let Some(ref s) = req.session {
             cmd.arg("-s").arg(s);
         }
-        cmd.arg(&req.text);
+        if req.thinking {
+            cmd.arg("--thinking");
+        }
+        for f in &req.files {
+            cmd.arg("-f").arg(f);
+        }
+        // "--" chroni tresc zaczynajaca sie od "-" przed potraktowaniem jej jak flagi
+        cmd.arg("--").arg(&req.text);
         cmd.current_dir(&req.cwd);
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
@@ -258,21 +269,10 @@ pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) -> RunHandle {
                         }
                     }
                     ("step_finish", _) | (_, "step-finish") => {
-                        let tokens = part.get("tokens");
-                        let ti = tokens
-                            .and_then(|t| t.get("input"))
-                            .and_then(|x| x.as_u64())
-                            .unwrap_or(0);
-                        let to = tokens
-                            .and_then(|t| t.get("output"))
-                            .and_then(|x| x.as_u64())
-                            .unwrap_or(0);
-                        let cost = part.get("cost").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                        let _ = tx.send(Engine::StepFinish {
-                            tokens_in: ti,
-                            tokens_out: to,
-                            cost,
-                        });
+                        let _ = tx.send(step_finish(&part));
+                    }
+                    ("error", _) => {
+                        let _ = tx.send(Engine::Error(error_message(&v)));
                     }
                     _ => {
                         // Wykryj wszystko, co wyglada na narzedzie.
@@ -310,6 +310,40 @@ pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) -> RunHandle {
         let _ = tx.send(Engine::Done(code));
     });
     handle
+}
+
+/// Statystyki kroku z czesci `step-finish`.
+fn step_finish(part: &serde_json::Value) -> Engine {
+    let tok = |path: &[&str]| {
+        let mut v = part.get("tokens");
+        for k in path {
+            v = v.and_then(|x| x.get(k));
+        }
+        v.and_then(|x| x.as_u64()).unwrap_or(0)
+    };
+    let (ti, to) = (tok(&["input"]), tok(&["output"]));
+    // zajetosc kontekstu liczona jak w opencode: wszystko, co model widzial i wypisal w tym kroku
+    let context = ti + to + tok(&["reasoning"]) + tok(&["cache", "read"]) + tok(&["cache", "write"]);
+    let cost = part.get("cost").and_then(|x| x.as_f64()).unwrap_or(0.0);
+    Engine::StepFinish { tokens_in: ti, tokens_out: to, cost, context }
+}
+
+/// Tresc zdarzenia `{"type":"error"}` (np. niedostepny model lub wariant).
+fn error_message(v: &serde_json::Value) -> String {
+    let e = v.get("error");
+    e.and_then(|e| e.get("message"))
+        .or_else(|| e.and_then(|e| e.get("data")).and_then(|d| d.get("message")))
+        .and_then(|m| m.as_str())
+        .map(String::from)
+        .or_else(|| e.and_then(|e| e.as_str()).map(String::from))
+        .unwrap_or_else(|| "blad opencode".to_string())
+}
+
+/// Wariant odrzucony przez opencode: "Variant unavailable for <model>: <wariant>".
+pub fn rejected_variant(err: &str) -> Option<(String, String)> {
+    let rest = &err[err.find("Variant unavailable for ")? + "Variant unavailable for ".len()..];
+    let (model, variant) = rest.rsplit_once(": ")?;
+    Some((model.trim().to_string(), variant.trim().to_string()))
 }
 
 /// Usuwa znaczniki modelu w rodzaju wiodacego "[N]" z tekstu odpowiedzi.
@@ -361,8 +395,8 @@ pub struct HistMsg {
 pub enum Meta {
     Models(Vec<String>),
     Sessions(Vec<SessionInfo>),
-    /// Mapa "provider/model" -> lista dostepnych effortow (pusta = model nie ma efortu).
-    Efforts(HashMap<String, Vec<String>>),
+    /// Mapa "provider/model" -> pokretla modelu (efort, myslenie, budzet, kontekst).
+    Caps(HashMap<String, ModelCaps>),
     /// Historia sesji dla rozmowy o danym uid.
     History(u64, Vec<HistMsg>),
     HistoryError(u64, String),
@@ -391,49 +425,133 @@ pub fn delete_session(id: String, cwd: PathBuf, tx: Sender<Meta>) {
     });
 }
 
-/// Czyta lokalny katalog modeli opencode (~/.cache/opencode/models.json) i buduje
-/// mape model -> dostepne efforty (z pola reasoning_options typu "effort").
-fn load_effort_map() -> Option<HashMap<String, Vec<String>>> {
-    let home = std::env::var("HOME").ok()?;
-    let p = PathBuf::from(home).join(".cache/opencode/models.json");
-    let s = std::fs::read_to_string(p).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&s).ok()?;
-    let obj = v.as_object()?;
-    let mut map = HashMap::new();
-    for (prov, pv) in obj {
-        let models = match pv.get("models").and_then(|m| m.as_object()) {
-            Some(m) => m,
-            None => continue,
-        };
-        for (mid, mv) in models {
-            let key = format!("{prov}/{mid}");
-            let mut efforts = Vec::new();
-            if let Some(opts) = mv.get("reasoning_options").and_then(|o| o.as_array()) {
-                for o in opts {
-                    if o.get("type").and_then(|t| t.as_str()) == Some("effort") {
-                        if let Some(vals) = o.get("values").and_then(|x| x.as_array()) {
-                            for val in vals {
-                                if let Some(vs) = val.as_str() {
-                                    efforts.push(vs.to_string());
-                                }
-                            }
-                        }
-                    }
+/// Pokretla modelu z katalogu opencode (`reasoning_options`, `limit`, `modalities`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModelCaps {
+    /// wartosci efortu (warianty `#low`, `#high`...); puste = model nie ma efortu
+    pub efforts: Vec<String>,
+    /// myslenie wl./wyl. (warianty `thinking` i `none`)
+    pub toggle: bool,
+    /// budzet tokenow myslenia (min, max) - opencode wystawia z niego warianty `high` i `max`
+    pub budget: Option<(u64, u64)>,
+    /// rodzaje wejscia (text, image, pdf, audio, video)
+    pub input: Vec<String>,
+    /// okno kontekstu i limit odpowiedzi w tokenach (0 = nieznane)
+    pub context: u64,
+    pub output: u64,
+}
+
+impl ModelCaps {
+    fn from_json(mv: &serde_json::Value) -> Self {
+        let mut c = ModelCaps::default();
+        let num = |v: Option<&serde_json::Value>| v.and_then(|x| x.as_u64());
+        for o in mv.get("reasoning_options").and_then(|o| o.as_array()).into_iter().flatten() {
+            match o.get("type").and_then(|t| t.as_str()) {
+                Some("effort") => {
+                    let vals = o.get("values").and_then(|x| x.as_array());
+                    c.efforts = vals
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.as_str())
+                        .filter(|v| *v != "default")
+                        .map(String::from)
+                        .collect();
                 }
+                Some("toggle") => c.toggle = true,
+                Some("budget_tokens") => {
+                    c.budget = Some((num(o.get("min")).unwrap_or(0), num(o.get("max")).unwrap_or(0)));
+                }
+                _ => {}
             }
-            map.insert(key, efforts);
+        }
+        let limit = mv.get("limit");
+        c.context = num(limit.and_then(|l| l.get("context"))).unwrap_or(0);
+        c.output = num(limit.and_then(|l| l.get("output"))).unwrap_or(0);
+        c.input = mv
+            .get("modalities")
+            .and_then(|m| m.get("input"))
+            .and_then(|x| x.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect();
+        c
+    }
+
+    /// Poziomy myslenia (efort albo budzet), jak buduje je opencode: efort ma
+    /// pierwszenstwo, budzet daje dwa warianty `high` (polowa) i `max`.
+    pub fn levels(&self) -> Vec<String> {
+        if !self.efforts.is_empty() {
+            self.efforts.clone()
+        } else if self.budget.is_some() {
+            vec!["high".into(), "max".into()]
+        } else {
+            Vec::new()
         }
     }
-    Some(map)
+
+    /// Wszystkie warianty `#...` przyjmowane przez opencode dla tego modelu.
+    pub fn variants(&self) -> Vec<String> {
+        let levels = self.levels();
+        let mut v: Vec<String> = Vec::new();
+        if self.toggle {
+            v.push("none".into());
+            if levels.is_empty() {
+                v.push("thinking".into());
+            }
+        }
+        for l in levels {
+            if !v.contains(&l) {
+                v.push(l);
+            }
+        }
+        v
+    }
+
+    /// Ile tokenow myslenia daje wariant budzetu (jak liczy opencode), do podpisu w UI.
+    pub fn budget_tokens(&self, variant: &str) -> Option<u64> {
+        let (min, max) = self.budget?;
+        if !self.efforts.is_empty() || self.output == 0 {
+            return None;
+        }
+        let top = if max > 0 { max.min(self.output - 1) } else { self.output - 1 };
+        match variant {
+            "max" => Some(top),
+            "high" => Some(min.max((top + 1) / 2).min(top)),
+            _ => None,
+        }
+    }
+
+    pub fn accepts(&self, kind: &str) -> bool {
+        self.input.iter().any(|i| i == kind)
+    }
+}
+
+/// Buduje mape "provider/model" -> pokretla z zawartosci models.json.
+pub fn parse_caps(v: &serde_json::Value) -> HashMap<String, ModelCaps> {
+    let mut map = HashMap::new();
+    for (prov, pv) in v.as_object().into_iter().flatten() {
+        for (mid, mv) in pv.get("models").and_then(|m| m.as_object()).into_iter().flatten() {
+            map.insert(format!("{prov}/{mid}"), ModelCaps::from_json(mv));
+        }
+    }
+    map
+}
+
+/// Czyta lokalny katalog modeli opencode (~/.cache/opencode/models.json).
+fn load_caps() -> Option<HashMap<String, ModelCaps>> {
+    let home = std::env::var("HOME").ok()?;
+    let s = std::fs::read_to_string(PathBuf::from(home).join(".cache/opencode/models.json")).ok()?;
+    Some(parse_caps(&serde_json::from_str(&s).ok()?))
 }
 
 /// Pobiera liste modeli (`opencode models`) i liste sesji (`opencode session list`).
 pub fn fetch_meta(cwd: PathBuf, tx: Sender<Meta>) {
-    // Efforty: lokalny plik - w osobnym watku (parsowanie duzego JSON).
-    let tx_eff = tx.clone();
+    // Pokretla modeli: lokalny plik - w osobnym watku (parsowanie duzego JSON).
+    let tx_caps = tx.clone();
     thread::spawn(move || {
-        if let Some(map) = load_effort_map() {
-            let _ = tx_eff.send(Meta::Efforts(map));
+        if let Some(map) = load_caps() {
+            let _ = tx_caps.send(Meta::Caps(map));
         }
     });
     // Sesje (to glowna zawartosc sidebara) - najpierw, w osobnym watku.
@@ -594,4 +712,76 @@ fn parse_history(s: &str) -> Option<Vec<HistMsg>> {
         });
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> HashMap<String, ModelCaps> {
+        let j = serde_json::json!({
+            "opencode": {"models": {
+                "eff": {"reasoning_options": [{"type": "effort", "values": ["low", "high", "max", "default"]}],
+                        "limit": {"context": 200000, "output": 32000},
+                        "modalities": {"input": ["text", "image"], "output": ["text"]}},
+                "tog": {"reasoning_options": [{"type": "toggle"}], "limit": {"context": 204800, "output": 131072}},
+                "tog-eff": {"reasoning_options": [{"type": "toggle"}, {"type": "effort", "values": ["low", "medium", "high"]}]},
+                "tog-bud": {"reasoning_options": [{"type": "toggle"}, {"type": "budget_tokens", "max": 81920}],
+                            "limit": {"context": 262144, "output": 65536}},
+                "plain": {"reasoning_options": [], "limit": {"context": 200000, "output": 32000}}
+            }},
+            "inny": {"name": "bez modeli"}
+        });
+        parse_caps(&j)
+    }
+
+    #[test]
+    fn caps_from_models_json() {
+        let m = sample();
+        assert_eq!(m.len(), 5);
+        let eff = &m["opencode/eff"];
+        assert_eq!(eff.efforts, vec!["low", "high", "max"], "\"default\" to nie wariant");
+        assert!(!eff.toggle && eff.budget.is_none());
+        assert_eq!((eff.context, eff.output), (200000, 32000));
+        assert!(eff.accepts("image") && !eff.accepts("pdf"));
+        assert_eq!(m["opencode/tog-bud"].budget, Some((0, 81920)));
+        assert_eq!(m["opencode/plain"], ModelCaps { context: 200000, output: 32000, ..Default::default() });
+    }
+
+    #[test]
+    fn variants_follow_opencode_naming() {
+        let m = sample();
+        assert_eq!(m["opencode/eff"].variants(), vec!["low", "high", "max"]);
+        assert_eq!(m["opencode/tog"].variants(), vec!["none", "thinking"]);
+        assert_eq!(m["opencode/tog-eff"].variants(), vec!["none", "low", "medium", "high"]);
+        assert_eq!(m["opencode/tog-bud"].variants(), vec!["none", "high", "max"]);
+        assert!(m["opencode/plain"].variants().is_empty());
+        // budzet jak w opencode: max = min(max, output-1), high = polowa
+        let b = &m["opencode/tog-bud"];
+        assert_eq!(b.budget_tokens("max"), Some(65535));
+        assert_eq!(b.budget_tokens("high"), Some(32768));
+        assert_eq!(m["opencode/eff"].budget_tokens("high"), None);
+    }
+
+    #[test]
+    fn variant_rejection_and_error_events() {
+        assert_eq!(
+            rejected_variant("Variant unavailable for opencode/big-pickle: bogus"),
+            Some(("opencode/big-pickle".into(), "bogus".into()))
+        );
+        assert_eq!(rejected_variant("Model unavailable: x"), None);
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"type":"error","error":{"type":"provider.no-route","message":"Variant unavailable for a/b: high"}}"#,
+        )
+        .unwrap();
+        assert_eq!(error_message(&v), "Variant unavailable for a/b: high");
+        let part = serde_json::json!({"cost": 0.5, "tokens": {"input": 100, "output": 5, "reasoning": 7, "cache": {"read": 50, "write": 3}}});
+        match step_finish(&part) {
+            Engine::StepFinish { tokens_in, tokens_out, cost, context } => {
+                assert_eq!((tokens_in, tokens_out, context), (100, 5, 165));
+                assert_eq!(cost, 0.5);
+            }
+            e => panic!("{e:?}"),
+        }
+    }
 }

@@ -156,6 +156,24 @@ pub(crate) fn chip_text(s: &str) -> RichText {
     RichText::new(s).size(12.5).color(theme::TEXT)
 }
 
+/// W zawijanym rzedzie chipow: nowa linia, gdy chip o szerokosci `w` sie nie zmiesci
+/// (ComboBox i przyciski same nie zawijaja sie w egui).
+pub(crate) fn chip_room(ui: &mut egui::Ui, w: f32) {
+    // available_width() w zawijanym ukladzie to szerokosc calego wiersza - liczy sie reszta biezacego
+    if ui.available_size_before_wrap().x < w {
+        ui.end_row();
+    }
+}
+
+/// Szerokosc chipa z podpisem: tekst + marginesy (+ strzalka ComboBoxa).
+pub(crate) fn chip_width(ui: &egui::Ui, label: &str, combo: bool) -> f32 {
+    let text = ui.fonts(|f| {
+        f.layout_no_wrap(label.to_string(), egui::FontId::proportional(12.5), theme::TEXT).size().x
+    });
+    let pad = ui.spacing().button_padding.x * 2.0 + ui.spacing().item_spacing.x;
+    text + pad + if combo { ui.spacing().icon_width + ui.spacing().icon_spacing + 4.0 } else { 0.0 }
+}
+
 
 /// Wiersz podpowiedzi komendy: nazwa (akcent), argumenty i opis (przygaszone).
 pub(crate) fn slash_row(ui: &mut egui::Ui, name: &str, args: &str, desc: &str, selected: bool) -> egui::Response {
