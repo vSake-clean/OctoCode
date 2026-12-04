@@ -246,6 +246,8 @@ struct OctoApp {
     cmds_at: Instant,
     /// edytor globalnego OCTO.md w ustawieniach (None = niewczytany)
     octo_edit: Option<String>,
+    /// panel boczny widoczny (Ctrl+B zwija z animacja)
+    sidebar_open: bool,
     /// zapisane rozmowy OctoCode (wszystkie katalogi; panel boczny filtruje po cwd)
     stored: Vec<chats::Head>,
     /// historia promptow + stan przegladania strzalkami
@@ -339,6 +341,7 @@ impl OctoApp {
             custom_cmds: Vec::new(),
             cmds_at: Instant::now(),
             octo_edit: None,
+            sidebar_open: true,
             stored: Vec::new(),
             history: p.history,
             hist_idx: None,
@@ -1202,7 +1205,11 @@ impl eframe::App for OctoApp {
             self.activate((self.active + n - 1) % n);
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
+            self.sidebar_open = true;
             self.focus_search = true;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::B)) {
+            self.sidebar_open = !self.sidebar_open;
         }
         let modal = self.renaming.is_some() || self.confirm_delete.is_some() || self.slash_open;
         if !modal {
@@ -1219,6 +1226,7 @@ impl eframe::App for OctoApp {
         }
 
         self.sidebar(ctx);
+        self.top_bar(ctx);
         self.input_bar(ctx);
         if self.show_settings {
             self.settings_window(ctx);

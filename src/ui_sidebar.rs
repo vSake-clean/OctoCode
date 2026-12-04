@@ -12,7 +12,7 @@ impl OctoApp {
                     .fill(theme::BG_SIDEBAR)
                     .inner_margin(egui::Margin::symmetric(12.0, 14.0)),
             )
-            .show(ctx, |ui| {
+            .show_animated(ctx, self.sidebar_open, |ui| {
                 // Stopka sidebara: katalog roboczy (ostatnie projekty) + ustawienia
                 egui::TopBottomPanel::bottom("sidebar_footer")
                     .show_separator_line(false)
