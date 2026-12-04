@@ -8,7 +8,6 @@ pub const BG_PANEL: Color32 = Color32::from_rgb(0x1E, 0x1E, 0x22); // panele
 pub const BG_SIDEBAR: Color32 = Color32::from_rgb(0x14, 0x14, 0x16);
 pub const BG_INPUT: Color32 = Color32::from_rgb(0x26, 0x26, 0x2C);
 pub const BUBBLE_USER: Color32 = Color32::from_rgb(0x2E, 0x2E, 0x36);
-pub const BUBBLE_ASSIST: Color32 = Color32::from_rgb(0x20, 0x20, 0x24);
 pub const ACCENT: Color32 = Color32::from_rgb(0x8E, 0x4C, 0xFF); // akcent (kolor maskotki)
 pub const ACCENT_DIM: Color32 = Color32::from_rgb(0x6E, 0x39, 0xCC);
 pub const TEXT: Color32 = Color32::from_rgb(0xE6, 0xE6, 0xE8);

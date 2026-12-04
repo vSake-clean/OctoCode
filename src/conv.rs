@@ -1161,10 +1161,10 @@ impl Conv {
 
     /// Zapisuje rozmowe na dysk (id tworzone przy pierwszej wiadomosci). Zwraca true po zapisie.
     pub(crate) fn save(&mut self) -> bool {
+        // testy rozmow nie pisza na dysk (zmienna OCTOCODE_CHATS_DIR jest wspolna dla calego procesu)
         #[cfg(test)]
-        if self.engine == "test" {
-            return false;
-        }
+        return false;
+        #[allow(unreachable_code)]
         let Some(first) = self.messages.iter().find(|m| m.role == Role::User) else { return false };
         if self.chat_id.is_none() {
             self.chat_id = Some(chats::new_id());
