@@ -245,6 +245,7 @@ pub(crate) fn tool_summary(tc: &ToolChip) -> String {
         "webfetch" => get("url"),
         "task" => get("description"),
         "subagent" => get("task").lines().next().unwrap_or("").to_string(),
+        "fallback" => format!("-> {}", get("engine")),
         "list" | "ls" => get("path"),
         _ => String::new(),
     };
