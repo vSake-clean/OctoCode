@@ -11,6 +11,7 @@ impl OctoApp {
         let c = self.cur();
         let (mut engine, mut model, mut effort, mut agent) =
             (c.engine.clone(), c.model.clone(), c.effort.clone(), c.agent.clone());
+        let mut show_thinking = c.show_thinking;
         let (busy, run, loop_label) = (c.busy, c.run.clone(), c.loop_state.as_ref().map(|l| match l.next_at {
             Some(t) => format!("loop #{} · za {}", l.runs, fmt_clock(t.saturating_duration_since(Instant::now()).as_secs())),
             None => format!("loop #{} · pracuje", l.runs),
@@ -43,6 +44,7 @@ impl OctoApp {
             } else {
                 "silnik: opencode".to_string()
             };
+            chip_room(ui, chip_width(ui, &eng_label, true));
             egui::ComboBox::from_id_salt("cb_engine")
                 .selected_text(chip_text(&eng_label))
                 .width(0.0)
@@ -55,6 +57,7 @@ impl OctoApp {
             // Model (tylko opencode)
             let model_label = if model.is_empty() { "domyslny model".to_string() } else { short_model(&model) };
             if !is_ds {
+                chip_room(ui, 190.0 + chip_width(ui, "", true));
                 egui::ComboBox::from_id_salt("cb_model")
                     .selected_text(chip_text(&model_label))
                     .width(190.0)
@@ -75,8 +78,10 @@ impl OctoApp {
             }
 
             // Agent (zawsze wybrany, brak opcji "domyslny")
+            let agent_label = format!("agent: {agent}");
+            chip_room(ui, chip_width(ui, &agent_label, true));
             egui::ComboBox::from_id_salt("cb_agent")
-                .selected_text(chip_text(&format!("agent: {agent}")))
+                .selected_text(chip_text(&agent_label))
                 .width(0.0)
                 .show_ui(ui, |ui| {
                     for a in AGENTS {
@@ -88,8 +93,10 @@ impl OctoApp {
 
             // Petla /loop: wskaznik z odliczaniem, klik zatrzymuje
             if let Some(label) = &loop_label {
+                let label = format!("{label}  x");
+                chip_room(ui, chip_width(ui, &label, false));
                 if ui
-                    .button(chip_text(&format!("{label}  x")))
+                    .button(chip_text(&label))
                     .on_hover_text("kliknij, aby zatrzymac petle (/loop stop)")
                     .clicked()
                 {
@@ -99,6 +106,7 @@ impl OctoApp {
             // Zatwierdzanie komend (tylko DeepSeek, agenty wykonujace)
             if is_ds && agent != "plan" {
                 let label = if self.approve { "zatwierdzanie: wl" } else { "zatwierdzanie: wyl" };
+                chip_room(ui, chip_width(ui, label, false));
                 if ui
                     .button(chip_text(label))
                     .on_hover_text("/approve - czy komendy czekaja na Twoje zatwierdzenie")
@@ -109,6 +117,7 @@ impl OctoApp {
                 }
             }
             if waiting_approval {
+                chip_room(ui, chip_width(ui, "uruchom", false) + chip_width(ui, "odrzuc", false));
                 let decision = if ui.button(chip_text("uruchom")).clicked() {
                     Some(1)
                 } else if ui.button(chip_text("odrzuc")).clicked() {
@@ -122,6 +131,7 @@ impl OctoApp {
             }
             // Komenda bez konca? Pomin ja (zabija tylko biezaca komende, agent dostaje wynik).
             if busy && is_ds {
+                chip_room(ui, chip_width(ui, "pomin komende", false));
                 if ui
                     .button(chip_text("pomin komende"))
                     .on_hover_text("zabija biezaca komende i wysyla czesciowy wynik do DeepSeeka")
@@ -133,30 +143,87 @@ impl OctoApp {
                 }
             }
 
-            // Effort - zalezny od modelu. Niektore modele nie maja efortu.
-            let model_efforts = self.efforts.get(&model).cloned().unwrap_or_default();
-            let has_effort = !is_ds && !model.is_empty() && !model_efforts.is_empty();
-            // jesli aktualny effort nie pasuje do modelu - wyczysc
-            if !effort.is_empty() && !model_efforts.contains(&effort) && !self.efforts.is_empty() {
-                effort.clear();
-                changed = true;
-            }
-            if has_effort {
-                let effort_label =
-                    if effort.is_empty() { "effort: domyslny".to_string() } else { format!("effort: {effort}") };
-                egui::ComboBox::from_id_salt("cb_effort")
-                    .selected_text(chip_text(&effort_label))
-                    .width(0.0)
-                    .show_ui(ui, |ui| {
-                        if ui.selectable_value(&mut effort, String::new(), "domyslny").clicked() {
-                            changed = true;
-                        }
-                        for e in &model_efforts {
-                            if ui.selectable_value(&mut effort, e.clone(), e).clicked() {
+            // Pokretla modelu: tylko te, ktore model ma wg katalogu opencode (nic nie udajemy)
+            let caps = if is_ds || model.is_empty() { None } else { self.caps.get(&model).cloned() };
+            if let Some(c) = &caps {
+                if !effort.is_empty() && !c.variants().contains(&effort) {
+                    effort.clear();
+                    changed = true;
+                }
+                let levels = c.levels();
+                // myslenie wl./wyl. (warianty "thinking" / "none")
+                if c.toggle {
+                    let off = effort == "none";
+                    let label = match (levels.is_empty(), effort.as_str()) {
+                        (true, "thinking") => "myslenie: wl.",
+                        (true, "") => "myslenie: domyslne",
+                        (false, _) if !off => "myslenie: wl.",
+                        _ => "myslenie: wyl.",
+                    };
+                    chip_room(ui, chip_width(ui, label, true));
+                    egui::ComboBox::from_id_salt("cb_think")
+                        .selected_text(chip_text(label))
+                        .width(0.0)
+                        .show_ui(ui, |ui| {
+                            if levels.is_empty() {
+                                for (v, name) in [("", "domyslne"), ("thinking", "wl."), ("none", "wyl.")] {
+                                    if ui.selectable_value(&mut effort, v.to_string(), name).clicked() {
+                                        changed = true;
+                                    }
+                                }
+                            } else {
+                                if ui.selectable_label(!off, "wl.").clicked() && off {
+                                    effort.clear();
+                                    changed = true;
+                                }
+                                if ui.selectable_label(off, "wyl.").clicked() && !off {
+                                    effort = "none".into();
+                                    changed = true;
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text("czy model mysli przed odpowiedzia");
+                }
+                // efort albo budzet tokenow myslenia (ukryty, gdy myslenie wylaczone)
+                if !levels.is_empty() && !(c.toggle && effort == "none") {
+                    let budget = c.efforts.is_empty();
+                    let name = |v: &str| match c.budget_tokens(v) {
+                        Some(t) => format!("{v} ({} tok)", fmt_tokens(t)),
+                        None => v.to_string(),
+                    };
+                    let head = if budget { "budzet" } else { "effort" };
+                    let label =
+                        if effort.is_empty() { format!("{head}: domyslny") } else { format!("{head}: {}", name(&effort)) };
+                    chip_room(ui, chip_width(ui, &label, true));
+                    egui::ComboBox::from_id_salt("cb_effort")
+                        .selected_text(chip_text(&label))
+                        .width(0.0)
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_value(&mut effort, String::new(), "domyslny").clicked() {
                                 changed = true;
                             }
-                        }
-                    });
+                            for l in &levels {
+                                if ui.selectable_value(&mut effort, l.clone(), name(l)).clicked() {
+                                    changed = true;
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(if budget { "ile tokenow model moze przeznaczyc na myslenie" } else { "jak mocno model mysli" });
+                }
+            }
+            // --thinking: czy bloki rozumowania trafiaja do czatu
+            if !is_ds {
+                chip_room(ui, chip_width(ui, "pokaz myslenie", false));
+                if ui
+                    .selectable_label(show_thinking, chip_text("pokaz myslenie"))
+                    .on_hover_text("bloki rozumowania modelu w czacie (opencode --thinking)")
+                    .clicked()
+                {
+                    show_thinking = !show_thinking;
+                    changed = true;
+                }
             }
         });
         if engine != prev_engine {
@@ -166,6 +233,7 @@ impl OctoApp {
             let c = self.cur_mut();
             c.model = model;
             c.effort = effort;
+            c.show_thinking = show_thinking;
             c.agent = agent;
             self.remember_settings();
         }
@@ -506,27 +574,29 @@ impl OctoApp {
                 }
 
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    self.controls_row(ui);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let can_queue = !self.input.trim().is_empty();
-                        if self.cur().busy && !can_queue {
-                            if stop_button(ui, !self.cur().stopped)
-                                .on_hover_text("Przerwij (Esc)")
-                                .clicked()
-                            {
-                                self.cur_mut().stop();
-                            }
-                        } else {
-                            let can_send = !self.input.trim().is_empty();
-                            if send_button(ui, can_send)
-                                .on_hover_text("Wyslij (Enter)")
-                                .clicked()
-                                && can_send
-                            {
-                                self.send(ctx);
-                            }
+                // przycisk wyslij/stop przypiety z prawej, chipy zawijaja sie w pozostalym miejscu
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    let can_queue = !self.input.trim().is_empty();
+                    if self.cur().busy && !can_queue {
+                        if stop_button(ui, !self.cur().stopped)
+                            .on_hover_text("Przerwij (Esc)")
+                            .clicked()
+                        {
+                            self.cur_mut().stop();
                         }
+                    } else {
+                        let can_send = !self.input.trim().is_empty();
+                        if send_button(ui, can_send)
+                            .on_hover_text("Wyslij (Enter)")
+                            .clicked()
+                            && can_send
+                        {
+                            self.send(ctx);
+                        }
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center).with_main_wrap(true), |ui| {
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        self.controls_row(ui);
                     });
                 });
             });
@@ -541,6 +611,12 @@ impl OctoApp {
                     .size(11.5)
                     .color(theme::TEXT_MUTED),
             );
+            // suma tokenow/kosztu rozmowy i zajetosc okna kontekstu modelu
+            let limit = self.caps.get(&self.cur().model).map_or(0, |c| c.context);
+            if let Some(u) = self.cur().usage_line(limit) {
+                ui.label(RichText::new(format!("·  {u}")).size(11.5).color(theme::TEXT_MUTED.linear_multiply(0.85)))
+                    .on_hover_text("suma tokenow (wejscie + wyjscie) i koszt tej rozmowy; kontekst = ile okna modelu zajmuje teraz rozmowa");
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let hint = if self.cur().busy {
                     "Esc przerywa  ·  Enter dodaje do kolejki"

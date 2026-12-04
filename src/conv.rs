@@ -29,7 +29,8 @@ pub(crate) struct Attachment {
 #[derive(Clone)]
 pub(crate) enum AttKind {
     Text(String),
-    Upload { mime: String, b64: String },
+    /// obraz/PDF: do wgrania w czat web albo `-f path` dla opencode (gdy model je przyjmuje)
+    Upload { mime: String, b64: String, path: PathBuf },
 }
 
 pub(crate) const MAX_TEXT_ATT: usize = 200_000;
@@ -54,7 +55,7 @@ pub(crate) fn load_attachment(path: &std::path::Path) -> Result<Attachment, Stri
     }
     Ok(Attachment {
         size: bytes.len(),
-        kind: AttKind::Upload { mime: mime_for(&name).to_string(), b64: base64(&bytes) },
+        kind: AttKind::Upload { mime: mime_for(&name).to_string(), b64: base64(&bytes), path: path.to_path_buf() },
         name,
     })
 }
@@ -162,6 +163,8 @@ pub(crate) struct Queued {
 pub(crate) struct RunOpts {
     pub(crate) approve: bool,
     pub(crate) max_agents: usize,
+    /// pokretla modeli opencode (z models.json)
+    pub(crate) caps: Arc<HashMap<String, ModelCaps>>,
 }
 
 /// Skutki zdarzen rozmowy, ktore obsluguje aplikacja (maskotka, panel boczny).
@@ -171,6 +174,8 @@ pub(crate) enum Effect {
     ChatsChanged,
     /// odpowiedz sie skonczyla (do oznaczenia rozmowy w tle jako nowej)
     Finished,
+    /// opencode odrzucil wariant modelu (model, wariant) - chip ma zniknac
+    VariantRejected(String, String),
 }
 
 /// Jedna rozmowa: wiadomosci, silnik, praca w tle, kolejka. Kilka moze dzialac naraz.
@@ -181,7 +186,10 @@ pub(crate) struct Conv {
     /// silnik odpowiedzi: "opencode" albo "deepseek"
     pub(crate) engine: String,
     pub(crate) model: String,
+    /// wariant modelu opencode (`model#wariant`): efort, poziom budzetu albo `thinking`/`none`
     pub(crate) effort: String,
+    /// `--thinking`: pokazuj bloki rozumowania
+    pub(crate) show_thinking: bool,
     pub(crate) agent: String,
     pub(crate) messages: Vec<Message>,
     pub(crate) busy: bool,
@@ -225,6 +233,16 @@ pub(crate) struct Conv {
     pub(crate) err_banner: Option<String>,
     pub(crate) start: Instant,
     pub(crate) last_tokens: (u64, u64),
+    /// suma tokenow (wejscie, wyjscie) i kosztu tej rozmowy oraz zajetosc kontekstu po ostatnim kroku
+    pub(crate) tokens_total: (u64, u64),
+    pub(crate) cost_total: f64,
+    pub(crate) ctx_used: u64,
+    /// ostatnio wyslana wiadomosc (do ponowienia bez odrzuconego wariantu)
+    pub(crate) last_prompt: Option<Queued>,
+    /// sesja powstala w biezacym przebiegu (przy ponowieniu zaczynamy od nowa)
+    pub(crate) fresh_session: bool,
+    /// wariant odrzucony przez opencode w biezacym przebiegu
+    pub(crate) rejected: Option<(String, String)>,
     pub(crate) loading_history: bool,
     /// skonczyla odpowiedz w tle i nie byla jeszcze ogladana
     pub(crate) unseen: bool,
@@ -238,6 +256,7 @@ impl Conv {
             engine: engine.to_string(),
             model: model.to_string(),
             effort: effort.to_string(),
+            show_thinking: true,
             agent: agent.to_string(),
             messages: Vec::new(),
             busy: false,
@@ -267,6 +286,12 @@ impl Conv {
             err_banner: None,
             start: Instant::now(),
             last_tokens: (0, 0),
+            tokens_total: (0, 0),
+            cost_total: 0.0,
+            ctx_used: 0,
+            last_prompt: None,
+            fresh_session: false,
+            rejected: None,
             loading_history: false,
             unseen: false,
         }
@@ -334,6 +359,9 @@ impl Conv {
         self.queue_paused = false;
         self.status = "nowy czat".into();
         self.last_tokens = (0, 0);
+        self.tokens_total = (0, 0);
+        self.cost_total = 0.0;
+        self.ctx_used = 0;
         self.err_banner = None;
         self.loading_history = false;
     }
@@ -393,9 +421,13 @@ impl Conv {
         if text.is_empty() || self.busy {
             return;
         }
+        self.last_prompt = Some(Queued { text: text.clone(), display: display.clone(), attachments: self.attachments.clone() });
+        let caps = opts.caps.get(&self.model).cloned();
         // zalaczniki: tekst do promptu, obrazy/PDF do wgrania w czat DeepSeek
+        // albo przekazania opencode (`-f`), gdy model przyjmuje taki rodzaj wejscia
         let (mut text, mut display) = (text, display);
         let mut files: Vec<serde_json::Value> = Vec::new();
+        let mut paths: Vec<PathBuf> = Vec::new();
         for a in std::mem::take(&mut self.attachments) {
             display.push_str(&format!("\n[zalacznik: {}]", a.name));
             match a.kind {
@@ -403,12 +435,20 @@ impl Conv {
                     let f = if c.contains("```") { "````" } else { "```" };
                     text.push_str(&format!("\n\n[PLIK: {}]\n{f}\n{c}\n{f}", a.name));
                 }
-                AttKind::Upload { mime, b64 } => {
+                AttKind::Upload { mime, b64, path } => {
+                    let kind = if mime == "application/pdf" { "pdf" } else { "image" };
                     if self.engine == "deepseek" {
                         text.push_str(&format!("\n\n[ZALACZNIK: {} - wgrany do czatu]", a.name));
                         files.push(serde_json::json!({"name": a.name, "mime": mime, "b64": b64}));
+                    } else if mime.starts_with("image/") || kind == "pdf" {
+                        match &caps {
+                            Some(c) if c.accepts(kind) => paths.push(path),
+                            Some(_) => self.status = format!("{}: ten model nie przyjmuje plikow typu {kind}", a.name),
+                            // nieznany model (np. domyslny) - niech opencode sam zdecyduje
+                            None => paths.push(path),
+                        }
                     } else {
-                        self.status = format!("{}: obrazy i PDF tylko na silniku DeepSeek", a.name);
+                        self.status = format!("{}: ten rodzaj pliku dziala tylko na silniku DeepSeek", a.name);
                     }
                 }
             }
@@ -470,12 +510,22 @@ impl Conv {
             self.run = Some(deepseek::spawn_run(req, tx));
             return;
         }
+        // wariant, ktorego model nie ma (np. po zmianie modelu w kolejce), nie idzie do opencode
+        if let Some(c) = &caps {
+            if !self.effort.is_empty() && !c.variants().contains(&self.effort) {
+                self.effort.clear();
+            }
+        }
+        self.fresh_session = self.session_id.is_none();
+        self.rejected = None;
         let req = RunRequest {
             text,
             session: self.session_id.clone(),
             model: self.effective_model(),
             agent: if self.agent.trim().is_empty() { None } else { Some(self.agent.clone()) },
             cwd: PathBuf::from(&self.cwd),
+            thinking: self.show_thinking,
+            files: paths,
         };
         self.save();
         self.run = Some(spawn_run(req, tx));
@@ -695,8 +745,14 @@ impl Conv {
                         m.rebuild();
                     }
                 }
-                Engine::StepFinish { tokens_in, tokens_out, .. } => {
+                Engine::StepFinish { tokens_in, tokens_out, cost, context } => {
                     self.last_tokens = (tokens_in, tokens_out);
+                    self.tokens_total.0 += tokens_in;
+                    self.tokens_total.1 += tokens_out;
+                    self.cost_total += cost;
+                    if context > 0 {
+                        self.ctx_used = context;
+                    }
                 }
                 Engine::Stderr(line) => {
                     // pokaz tylko realne bledy
@@ -705,6 +761,9 @@ impl Conv {
                     }
                 }
                 Engine::Error(e) => {
+                    if let Some(r) = engine::rejected_variant(&e) {
+                        self.rejected = Some(r);
+                    }
                     self.err_banner = Some(e);
                     fx.push(Effect::Mood(theme::Mood::Sad));
                 }
@@ -750,6 +809,7 @@ impl Conv {
             self.busy = false;
             self.rx = None;
             self.run = None;
+            self.retry_without_variant(&mut fx);
             fx.push(Effect::Finished);
             if self.compacting {
                 self.compacting = false;
@@ -789,6 +849,47 @@ impl Conv {
             }
         }
         fx
+    }
+
+    /// opencode odrzucil wariant (`model#wariant`): zapomnij go i wyslij te sama wiadomosc
+    /// jeszcze raz bez wariantu (trafia na poczatek kolejki).
+    fn retry_without_variant(&mut self, fx: &mut Vec<Effect>) {
+        let Some((model, variant)) = self.rejected.take() else { return };
+        fx.push(Effect::VariantRejected(model, variant.clone()));
+        if self.stopped || self.effort != variant {
+            return;
+        }
+        self.effort.clear();
+        let Some(q) = self.last_prompt.take() else { return };
+        // nieudana proba (pytanie + komunikat bledu) znika z rozmowy
+        if self.messages.len() >= 2 && self.messages[self.messages.len() - 2].role == Role::User {
+            self.messages.truncate(self.messages.len() - 2);
+        }
+        if self.fresh_session {
+            self.session_id = None;
+        }
+        self.err_banner = None;
+        self.queue.push_front(q);
+        self.queue_paused = false;
+        self.status = format!("wariant \"{variant}\" niedostepny - ponawiam bez niego");
+        fx.push(Effect::Mood(theme::Mood::Working));
+    }
+
+    /// Suma tokenow i kosztu rozmowy oraz zajetosc kontekstu (do paska statusu).
+    pub(crate) fn usage_line(&self, context_limit: u64) -> Option<String> {
+        let (i, o) = self.tokens_total;
+        if i + o == 0 {
+            return None;
+        }
+        let mut s = format!("{} tok", fmt_tokens(i + o));
+        if self.cost_total > 0.0 {
+            s.push_str(&format!(" · ${:.4}", self.cost_total));
+        }
+        if self.ctx_used > 0 && context_limit > 0 {
+            let pct = (self.ctx_used as f64 / context_limit as f64 * 100.0).round() as u64;
+            s.push_str(&format!(" · kontekst {pct}% z {}", fmt_tokens(context_limit)));
+        }
+        Some(s)
     }
 
     /// Zapisuje rozmowe na dysk (id tworzone przy pierwszej wiadomosci). Zwraca true po zapisie.
@@ -925,7 +1026,7 @@ mod tests {
     use super::*;
 
     fn opts() -> RunOpts {
-        RunOpts { approve: false, max_agents: 3 }
+        RunOpts { approve: false, max_agents: 3, caps: Default::default() }
     }
 
     /// Konczy biezaca odpowiedz atrapy silnika zdarzeniem Done.
@@ -1007,5 +1108,39 @@ mod tests {
         finish(&mut c);
         c.pump(&opts());
         assert!(users(&c).last().unwrap().starts_with("[loop #1] sprawdz"));
+    }
+
+    #[test]
+    fn rejected_variant_is_dropped_and_message_resent() {
+        let mut c = Conv::new(1, "/tmp", "test", "opencode/m", "high", "build");
+        c.submit("pytanie".into(), "pytanie".into(), &opts());
+        let (tx, rx) = channel();
+        c.rx = Some(rx);
+        tx.send(Engine::Error("Variant unavailable for opencode/m: high".into())).unwrap();
+        tx.send(Engine::Done(1)).unwrap();
+        let fx = c.drain();
+        assert!(fx.iter().any(|e| matches!(e, Effect::VariantRejected(m, v) if m == "opencode/m" && v == "high")));
+        assert!(c.effort.is_empty(), "wariant zapomniany");
+        assert!(c.messages.is_empty(), "nieudana proba znika z rozmowy");
+        assert!(c.err_banner.is_none());
+        c.pump(&opts());
+        assert!(c.busy);
+        assert_eq!(users(&c), vec!["pytanie"], "ta sama wiadomosc poszla jeszcze raz");
+    }
+
+    #[test]
+    fn usage_sums_steps_and_shows_context() {
+        let mut c = Conv::new(1, "/tmp", "test", "", "", "build");
+        assert_eq!(c.usage_line(200_000), None);
+        c.submit("a".into(), "a".into(), &opts());
+        let (tx, rx) = channel();
+        c.rx = Some(rx);
+        tx.send(Engine::StepFinish { tokens_in: 18000, tokens_out: 100, cost: 0.0, context: 18100 }).unwrap();
+        tx.send(Engine::StepFinish { tokens_in: 20000, tokens_out: 900, cost: 0.0, context: 20900 }).unwrap();
+        tx.send(Engine::Done(0)).unwrap();
+        c.drain();
+        assert_eq!(c.usage_line(200_000).unwrap(), "39k tok · kontekst 10% z 200k");
+        c.cost_total = 0.0123;
+        assert_eq!(c.usage_line(0).unwrap(), "39k tok · $0.0123");
     }
 }

@@ -18,13 +18,14 @@ mod util;
 use eframe::egui;
 use egui::{Align, Color32, Layout, RichText, Rounding, Stroke, Vec2};
 use engine::{
-    delete_session, fetch_history, fetch_meta, spawn_run, Engine, Meta, RunHandle, RunRequest,
+    delete_session, fetch_history, fetch_meta, spawn_run, Engine, Meta, ModelCaps, RunHandle, RunRequest,
     SessionInfo,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use conv::*;
@@ -132,6 +133,13 @@ struct Persisted {
     /// ile subagentow dziala naraz (0 = domyslnie)
     #[serde(default)]
     max_agents: usize,
+    /// `--thinking`: pokazuj rozumowanie modeli opencode (domyslnie tak)
+    #[serde(default = "yes")]
+    show_thinking: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 struct OctoApp {
@@ -142,11 +150,13 @@ struct OctoApp {
     input: String,
     sessions: Vec<SessionInfo>,
     models: Vec<String>,
-    efforts: HashMap<String, Vec<String>>,
+    /// pokretla modeli opencode (efort, myslenie, budzet, kontekst)
+    caps: Arc<HashMap<String, ModelCaps>>,
     /// domyslne ustawienia nowych rozmow (ostatnio wybrane)
     model: String,
     agent: String,
     effort: String,
+    show_thinking: bool,
     engine: String,
     /// zapisane rozmowy OctoCode (wszystkie katalogi; panel boczny filtruje po cwd)
     stored: Vec<chats::Head>,
@@ -204,7 +214,8 @@ impl OctoApp {
         fetch_meta(PathBuf::from(&cwd), meta_tx.clone());
         let agent = if AGENTS.contains(&p.agent.as_str()) { p.agent } else { AGENTS[0].to_string() };
         let engine = if p.engine == "deepseek" { p.engine } else { "opencode".into() };
-        let first = Conv::new(1, &cwd, &engine, &p.model, &p.effort, &agent);
+        let mut first = Conv::new(1, &cwd, &engine, &p.model, &p.effort, &agent);
+        first.show_thinking = p.show_thinking;
         let mut app = OctoApp {
             convs: vec![first],
             active: 0,
@@ -212,10 +223,11 @@ impl OctoApp {
             input: String::new(),
             sessions: Vec::new(),
             models: Vec::new(),
-            efforts: HashMap::new(),
+            caps: Arc::new(HashMap::new()),
             model: p.model,
             agent,
             effort: p.effort,
+            show_thinking: p.show_thinking,
             engine,
             stored: Vec::new(),
             history: p.history,
@@ -272,7 +284,7 @@ impl OctoApp {
     }
 
     fn opts(&self) -> RunOpts {
-        RunOpts { approve: self.approve, max_agents: self.max_agents }
+        RunOpts { approve: self.approve, max_agents: self.max_agents, caps: self.caps.clone() }
     }
 
     /// Komunikat w pasku statusu aktywnej rozmowy.
@@ -292,6 +304,7 @@ impl OctoApp {
             history: self.history.clone(),
             approve: self.approve,
             max_agents: self.max_agents,
+            show_thinking: self.show_thinking,
         };
         save_state(&p);
     }
@@ -302,6 +315,7 @@ impl OctoApp {
         self.engine = c.engine.clone();
         self.model = c.model.clone();
         self.effort = c.effort.clone();
+        self.show_thinking = c.show_thinking;
         self.agent = c.agent.clone();
         self.persist();
     }
@@ -344,7 +358,8 @@ impl OctoApp {
 
     /// Nowa rozmowa w ustawieniach domyslnych; zwraca jej indeks.
     fn push_conv(&mut self) -> usize {
-        let c = Conv::new(self.next_uid, &self.cwd, &self.engine, &self.model, &self.effort, &self.agent);
+        let mut c = Conv::new(self.next_uid, &self.cwd, &self.engine, &self.model, &self.effort, &self.agent);
+        c.show_thinking = self.show_thinking;
         self.next_uid += 1;
         self.convs.push(c);
         self.convs.len() - 1
@@ -382,7 +397,7 @@ impl OctoApp {
         self.activate(i);
         let (engine, model, effort, agent) =
             (self.engine.clone(), self.model.clone(), self.effort.clone(), self.agent.clone());
-        let cwd = self.cwd.clone();
+        let (cwd, thinking) = (self.cwd.clone(), self.show_thinking);
         let c = self.cur_mut();
         c.reset();
         c.cwd = cwd;
@@ -391,6 +406,7 @@ impl OctoApp {
         }
         c.model = model;
         c.effort = effort;
+        c.show_thinking = thinking;
         c.agent = agent;
     }
 
@@ -748,7 +764,7 @@ impl OctoApp {
             match m {
                 Meta::Models(list) => self.models = list,
                 Meta::Sessions(list) => self.sessions = list,
-                Meta::Efforts(map) => self.efforts = map,
+                Meta::Caps(map) => self.caps = Arc::new(map),
                 Meta::History(uid, msgs) => {
                     if let Some(c) = self.convs.iter_mut().find(|c| c.uid == uid) {
                         c.load_history(msgs);
@@ -774,6 +790,22 @@ impl OctoApp {
         }
     }
 
+    /// opencode nie zna wariantu modelu: znika z pokretel (i z domyslnych ustawien).
+    fn forget_variant(&mut self, model: &str, variant: &str) {
+        if let Some(c) = Arc::make_mut(&mut self.caps).get_mut(model) {
+            c.efforts.retain(|e| e != variant);
+            match variant {
+                "thinking" | "none" => c.toggle = false,
+                "high" | "max" if c.efforts.is_empty() => c.budget = None,
+                _ => {}
+            }
+        }
+        if self.model == model && self.effort == variant {
+            self.effort.clear();
+            self.persist();
+        }
+    }
+
     /// Zdarzenia wszystkich rozmow (tez tych w tle), kolejka i petle.
     fn drain(&mut self, ctx: &egui::Context) {
         let opts = self.opts();
@@ -790,6 +822,7 @@ impl OctoApp {
                     Effect::ChatsChanged => chats_changed = true,
                     Effect::Finished if i != self.active => self.convs[i].unseen = true,
                     Effect::Finished => {}
+                    Effect::VariantRejected(model, variant) => self.forget_variant(&model, &variant),
                 }
             }
             let was_busy = self.convs[i].busy;
