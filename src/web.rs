@@ -1,9 +1,9 @@
-//! Silnik DeepSeek (bez API i bez tokena).
+//! Silniki web: czaty AI w przegladarce (DeepSeek, Qwen, Z.ai, ChatGPT, Kimi), bez API i tokenow.
 //!
 //! OctoCode wystawia lokalny most HTTP (127.0.0.1:8767). Rozszerzenie Firefoksa
-//! pyta go o wiadomosci (/poll), wpisuje je w czat chat.deepseek.com i odsyla
-//! odpowiedzi (/reply). Komendy z blokow ```bash wykonuje OctoCode (poza agentem
-//! `plan` - tam komendy sa tylko pokazywane). Wynik wraca do DeepSeeka jako [WYNIK].
+//! (OctoCode Web Agent, katalog extension/) pyta go o wiadomosci (/poll), wpisuje je w czat
+//! strony i odsyla odpowiedzi (/reply). Komendy z blokow ```bash wykonuje OctoCode (poza agentem
+//! `plan` - tam komendy sa tylko pokazywane). Wynik wraca do czatu jako [WYNIK].
 //!
 //! Zabezpieczenie zamiast tokena: most przyjmuje wylacznie POST-y z naglowkiem
 //! Origin rozszerzenia (moz-extension://...). Zadna strona www nie moze go podrobic.
@@ -23,11 +23,83 @@ use std::time::{Duration, Instant};
 
 /// W testach inny port - prawdziwe rozszerzenie Firefoksa odpytuje 8767 i podbieralo by zadania.
 const PORT: u16 = if cfg!(test) { 18767 } else { 8767 };
-/// Po tylu znakach ruchu w czacie DeepSeek (wiadomosci + odpowiedzi) wysylamy prompt agenta
-/// jeszcze raz - DeepSeek obcina poczatek dlugiej rozmowy i model zapomina instrukcje.
+
+/// Port mostu: OCTOCODE_PORT pozwala uruchomic druga instancje (np. do testow UI) bez zabierania
+/// portu, ktory odpytuje rozszerzenie.
+fn port() -> u16 {
+    std::env::var("OCTOCODE_PORT").ok().and_then(|p| p.parse().ok()).filter(|_| !cfg!(test)).unwrap_or(PORT)
+}
+/// Po tylu znakach ruchu w czacie (wiadomosci + odpowiedzi) wysylamy prompt agenta jeszcze raz -
+/// strony obcinaja poczatek dlugiej rozmowy i model zapomina instrukcje.
 pub const REPRIME_CHARS: usize = 40_000;
 const CMD_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_OUT: usize = 8000;
+
+// ============================== STRONY ==============================
+
+/// Strona czatu obslugiwana przez rozszerzenie (adapter w extension/content/sites/<key>.js).
+pub struct Site {
+    /// klucz silnika i strony w kanalach ("qwen" -> kanaly "qwen:main", "qwen:c1"...)
+    pub key: &'static str,
+    pub name: &'static str,
+    /// krotki znacznik w panelu bocznym
+    pub tag: &'static str,
+    /// adres nowego czatu
+    pub home: &'static str,
+    /// poczatki adresow zapisanych czatow (tylko na takie rozszerzenie moze wrocic)
+    chat_prefixes: &'static [&'static str],
+}
+
+pub const SITES: [Site; 5] = [
+    Site {
+        key: "deepseek",
+        name: "DeepSeek",
+        tag: "ds",
+        home: "https://chat.deepseek.com/",
+        chat_prefixes: &["https://chat.deepseek.com/a/chat/s/"],
+    },
+    Site { key: "qwen", name: "Qwen", tag: "qwen", home: "https://chat.qwen.ai/", chat_prefixes: &["https://chat.qwen.ai/c/"] },
+    Site { key: "zai", name: "Z.ai", tag: "z.ai", home: "https://chat.z.ai/", chat_prefixes: &["https://chat.z.ai/c/"] },
+    Site {
+        key: "chatgpt",
+        name: "ChatGPT",
+        tag: "gpt",
+        home: "https://chatgpt.com/",
+        chat_prefixes: &["https://chatgpt.com/c/", "https://chatgpt.com/g/"],
+    },
+    Site {
+        key: "kimi",
+        name: "Kimi",
+        tag: "kimi",
+        home: "https://www.kimi.com/",
+        chat_prefixes: &[
+            "https://www.kimi.com/chat/",
+            "https://kimi.com/chat/",
+            "https://www.kimi.ai/chat/",
+            "https://kimi.ai/chat/",
+        ],
+    },
+];
+
+/// Strona o danym kluczu (= nazwie silnika).
+pub fn site(key: &str) -> Option<&'static Site> {
+    SITES.iter().find(|s| s.key == key)
+}
+
+/// Czy silnik to czat w przegladarce.
+pub fn is_web(engine: &str) -> bool {
+    site(engine).is_some()
+}
+
+/// Strona kanalu "<site>:<nazwa>".
+pub fn chan_site(chan: &str) -> &str {
+    chan.split_once(':').map_or("deepseek", |(s, _)| s)
+}
+
+/// Nazwa kanalu bez strony ("main", "c1", "sub2").
+fn chan_name(chan: &str) -> &str {
+    chan.split_once(':').map_or(chan, |(_, n)| n)
+}
 
 // ============================== MOST (HTTP) ==============================
 
@@ -36,10 +108,12 @@ struct Job {
     id: u64,
     text: String,
     new_chat: bool,
-    /// adres czatu DeepSeek, na ktory rozszerzenie ma przejsc przed wyslaniem (kontynuacja rozmowy)
+    /// adres czatu strony, na ktory rozszerzenie ma przejsc przed wyslaniem (kontynuacja rozmowy)
     goto: Option<String>,
     /// zalaczniki do wgrania do czatu: [{name, mime, b64}]
     files: Vec<Value>,
+    /// myslenie na stronie (DeepThink itp.): None = jak ustawione na stronie
+    thinking: Option<bool>,
 }
 
 #[derive(Clone, Default)]
@@ -47,14 +121,14 @@ struct Reply {
     text: String,
     done: bool,
     error: Option<String>,
-    /// adres strony DeepSeek, z ktorej przyszla odpowiedz
+    /// adres strony, z ktorej przyszla odpowiedz
     url: Option<String>,
     rev: u64,
 }
 
-/// Kanaly: "main" (pierwsza rozmowa), "c1".."c50" (kolejne rozmowy prowadzone naraz) i
-/// "sub1".."sub50" (karty subagentow). Kazda karta DeepSeek odpytuje most jako jeden kanal
-/// i dostaje tylko jego zadania.
+/// Kanaly "<site>:<nazwa>": nazwa "main" (pierwsza rozmowa na stronie), "c1".."c50" (kolejne
+/// rozmowy prowadzone naraz) i "sub1".."sub50" (karty subagentow). Kazda karta odpytuje most
+/// jako jeden kanal i dostaje tylko jego zadania.
 #[derive(Default)]
 struct State {
     next_id: u64,
@@ -68,10 +142,12 @@ struct State {
     spawned: HashMap<String, Instant>,
     /// karty subagentow do zamkniecia (zamknie je rozszerzenie przy najblizszym /poll)
     release: HashSet<String>,
-    /// pacing zadan subagentow (DeepSeek odpowiada "Messages too frequent"): odstep miedzy
-    /// kolejnymi wyslanymi zadaniami; rozszerzenie zglasza limit (/ratelimit), odstep rosnie
-    gap_ms: u64,
-    last_dispatch: Option<Instant>,
+    /// pacing zadan subagentow osobno dla kazdej strony (np. DeepSeek "Messages too frequent"):
+    /// odstep miedzy kolejnymi zadaniami; rozszerzenie zglasza limit (/ratelimit), odstep rosnie
+    gap_ms: HashMap<String, u64>,
+    last_dispatch: HashMap<String, Instant>,
+    /// pierwszy kontakt z rozszerzeniem (karty "main" otwieramy dopiero, gdy wiadomo, ze ich nie ma)
+    first_contact: Option<Instant>,
     /// kanaly przydzielone rozmowom i subagentom (zeby dwie prace nie dzielily jednej karty)
     in_use: HashSet<String>,
 }
@@ -100,7 +176,7 @@ pub fn bridge() -> Arc<Bridge> {
 const BASE_GAP_MS: u64 = if cfg!(test) { 20 } else { 2500 };
 const MAX_GAP_MS: u64 = 30_000;
 
-/// Numer kanalu "c<N>" / "sub<N>" (1..=MAX_AGENTS, bez zer wiodacych).
+/// Numer nazwy kanalu "c<N>" / "sub<N>" (1..=MAX_AGENTS, bez zer wiodacych).
 fn chan_num(c: &str, prefix: &str) -> Option<usize> {
     let n = c.strip_prefix(prefix)?;
     if n.is_empty() || n.len() > 2 || n.starts_with('0') || !n.chars().all(|ch| ch.is_ascii_digit()) {
@@ -109,9 +185,24 @@ fn chan_num(c: &str, prefix: &str) -> Option<usize> {
     n.parse::<usize>().ok().filter(|n| (1..=MAX_AGENTS).contains(n))
 }
 
-/// Dozwolone nazwy kanalow (cokolwiek innego = "main").
+/// Dozwolone nazwy kanalow (bez strony).
+fn valid_name(n: &str) -> bool {
+    n == "main" || chan_num(n, "c").is_some() || chan_num(n, "sub").is_some()
+}
+
+/// Pelny kanal "<site>:<nazwa>" ze znana strona i poprawna nazwa.
 fn valid_chan(c: &str) -> bool {
-    c == "main" || chan_num(c, "c").is_some() || chan_num(c, "sub").is_some()
+    c.split_once(':').map_or(false, |(s, n)| site(s).is_some() && valid_name(n))
+}
+
+/// Kanal z zapytania rozszerzenia. Stare rozszerzenie (v0.10) wysyla same nazwy - to DeepSeek;
+/// cokolwiek niepoprawnego to "deepseek:main".
+fn norm_chan(c: Option<&str>) -> String {
+    match c {
+        Some(c) if valid_chan(c) => c.to_string(),
+        Some(n) if valid_name(n) => format!("deepseek:{n}"),
+        _ => "deepseek:main".to_string(),
+    }
 }
 
 impl Bridge {
@@ -119,17 +210,27 @@ impl Bridge {
         self.st.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Rozszerzenie zyje (heartbeat z karty DeepSeek).
+    /// Rozszerzenie zyje (heartbeat z karty).
     fn touch(&self, chan: &str) {
-        self.lock().last_poll.insert(chan.to_string(), Instant::now());
+        let mut g = self.lock();
+        g.last_poll.insert(chan.to_string(), Instant::now());
+        g.first_contact.get_or_insert_with(Instant::now);
     }
 
-    /// Czy rozszerzenie odpytywalo most / wyslalo ping w ostatnich 30 s.
+    /// Czy rozszerzenie odpytywalo most / wyslalo ping w ostatnich 30 s (z dowolnej strony).
     pub fn connected(&self) -> bool {
         self.lock()
             .last_poll
             .values()
             .any(|t| t.elapsed() < Duration::from_secs(30))
+    }
+
+    /// Czy jest zywa karta danej strony.
+    pub fn site_connected(&self, site: &str) -> bool {
+        self.lock()
+            .last_poll
+            .iter()
+            .any(|(c, t)| chan_site(c) == site && t.elapsed() < Duration::from_secs(30))
     }
 
     fn submit(
@@ -139,6 +240,7 @@ impl Bridge {
         new_chat: bool,
         goto: Option<String>,
         files: Vec<Value>,
+        thinking: Option<bool>,
     ) -> u64 {
         let mut g = self.lock();
         g.next_id += 1;
@@ -151,7 +253,7 @@ impl Bridge {
             g.spawned.remove(chan);
         }
         g.release.remove(chan);
-        g.pending.insert(chan.to_string(), Job { id, text, new_chat, goto, files });
+        g.pending.insert(chan.to_string(), Job { id, text, new_chat, goto, files, thinking });
         g.inflight.remove(chan);
         self.cv.notify_all();
         id
@@ -187,27 +289,31 @@ impl Bridge {
         }
     }
 
-    /// Long-poll karty (kanalu): czeka do 20 s na zadanie. Zwraca tez kanaly subagentow,
-    /// ktore maja zadanie, ale nie maja jeszcze otwartej karty (rozszerzenie ja otworzy).
-    /// Rozszerzenie dostalo od DeepSeeka "Messages too frequent": zwolnij tempo subagentow.
-    fn rate_limited(&self) {
+    /// Strona zglosila limit wiadomosci ("Messages too frequent" itp.): zwolnij tempo subagentow na niej.
+    fn rate_limited(&self, chan: &str) {
         let mut g = self.lock();
-        let cur = if g.gap_ms == 0 { BASE_GAP_MS } else { g.gap_ms };
-        g.gap_ms = (cur * 2).min(MAX_GAP_MS);
-        g.last_dispatch = Some(Instant::now());
+        let site = chan_site(chan).to_string();
+        let cur = g.gap_ms.get(&site).copied().unwrap_or(BASE_GAP_MS);
+        g.gap_ms.insert(site.clone(), (cur * 2).min(MAX_GAP_MS));
+        g.last_dispatch.insert(site, Instant::now());
         self.cv.notify_all();
     }
 
-    /// Przydziela wolny kanal: rozmowie ("c") najpierw "main", potem "c1".."c50";
+    fn gap(&self, g: &State, site: &str) -> u64 {
+        g.gap_ms.get(site).copied().unwrap_or(BASE_GAP_MS)
+    }
+
+    /// Przydziela wolny kanal na stronie `site`: rozmowie ("c") najpierw "main", potem "c1".."c50";
     /// subagentowi ("sub") "sub1".."sub50". Gdy wszystko zajete - ostatni numer (wspoldzielony).
-    pub fn acquire(&self, kind: &str) -> String {
+    pub fn acquire(&self, site: &str, kind: &str) -> String {
         let mut g = self.lock();
+        let site = if self::site(site).is_some() { site } else { "deepseek" };
         let prefix = if kind == "sub" { "sub" } else { "c" };
         let mut names: Vec<String> = Vec::new();
         if prefix == "c" {
-            names.push("main".into());
+            names.push(format!("{site}:main"));
         }
-        names.extend((1..=MAX_AGENTS).map(|n| format!("{prefix}{n}")));
+        names.extend((1..=MAX_AGENTS).map(|n| format!("{site}:{prefix}{n}")));
         let name = names
             .iter()
             .find(|n| !g.in_use.contains(*n))
@@ -221,29 +327,34 @@ impl Bridge {
     pub fn free(&self, chan: &str, close: bool) {
         let mut g = self.lock();
         g.in_use.remove(chan);
-        if close && chan != "main" {
+        if close && chan_name(chan) != "main" {
             g.release.insert(chan.to_string());
         }
         self.cv.notify_all();
     }
 
+    /// Long-poll karty (kanalu): czeka do 20 s na zadanie. Zwraca tez kanaly, ktore maja zadanie,
+    /// ale nie maja zywej karty (rozszerzenie otworzy ja pod adresem strony z nazwy kanalu).
     fn poll(&self, chan: &str) -> (Option<Job>, Vec<String>, bool) {
         let deadline = Instant::now() + Duration::from_secs(20);
+        let site = chan_site(chan).to_string();
+        let is_sub = chan_name(chan).starts_with("sub");
         let mut g = self.lock();
+        g.first_contact.get_or_insert_with(Instant::now);
         loop {
             g.last_poll.insert(chan.to_string(), Instant::now());
             if g.pending.contains_key(chan) {
-                let gap = Duration::from_millis(if g.gap_ms == 0 { BASE_GAP_MS } else { g.gap_ms });
-                let wait = if chan.starts_with("sub") {
-                    g.last_dispatch.map_or(Duration::ZERO, |t| gap.saturating_sub(t.elapsed()))
+                let gap = Duration::from_millis(self.gap(&g, &site));
+                let wait = if is_sub {
+                    g.last_dispatch.get(&site).map_or(Duration::ZERO, |t| gap.saturating_sub(t.elapsed()))
                 } else {
                     Duration::ZERO
                 };
                 if wait.is_zero() {
                     let j = g.pending.remove(chan).unwrap();
                     g.inflight.insert(chan.to_string(), j.clone());
-                    if chan.starts_with("sub") {
-                        g.last_dispatch = Some(Instant::now());
+                    if is_sub {
+                        g.last_dispatch.insert(site.clone(), Instant::now());
                     }
                     return (Some(j), Vec::new(), false);
                 }
@@ -260,12 +371,17 @@ impl Bridge {
                 g.spawned.remove(chan);
                 return (None, Vec::new(), true);
             }
+            // karta "main" strony moze byc otwarta przez uzytkownika i zaraz sie odezwac - prosimy
+            // o nia dopiero, gdy rozszerzenie dziala od 30 s, a ta strona milczy
+            let settled = g.first_contact.map_or(false, |t| t.elapsed() > Duration::from_secs(30));
             let stale: Vec<String> = g
                 .pending
                 .keys()
                 .filter(|c| {
                     c.as_str() != chan
-                        && c.as_str() != "main"
+                        && (chan_name(c) != "main" || (settled && !g.last_poll.iter().any(|(k, t)| {
+                            chan_site(k) == chan_site(c) && chan_name(k) == "main" && t.elapsed() < Duration::from_secs(30)
+                        })))
                         && g.last_poll.get(*c).map_or(true, |t| t.elapsed() > Duration::from_secs(30))
                         && g.spawned.get(*c).map_or(true, |t| t.elapsed() > Duration::from_secs(120))
                 })
@@ -306,6 +422,7 @@ impl Bridge {
     /// Zapisuje (czesciowa) odpowiedz. Zwraca true, gdy zadanie anulowano.
     fn post_reply(
         &self,
+        chan: &str,
         id: u64,
         text: String,
         done: bool,
@@ -316,8 +433,10 @@ impl Bridge {
         if g.cancelled.contains(&id) {
             return true;
         }
-        if done && error.is_none() && g.gap_ms > BASE_GAP_MS {
-            g.gap_ms = (g.gap_ms * 9 / 10).max(BASE_GAP_MS);
+        let site = chan_site(chan).to_string();
+        let gap = self.gap(&g, &site);
+        if done && error.is_none() && gap > BASE_GAP_MS {
+            g.gap_ms.insert(site, (gap * 9 / 10).max(BASE_GAP_MS));
         }
         let rev = g.replies.get(&id).map_or(0, |r| r.rev) + 1;
         g.replies.insert(id, Reply { text, done, error, url, rev });
@@ -327,10 +446,11 @@ impl Bridge {
 }
 
 fn serve(b: Arc<Bridge>) {
-    let l = match TcpListener::bind(("127.0.0.1", PORT)) {
+    let port = port();
+    let l = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("[deepseek] nie moge otworzyc 127.0.0.1:{PORT}: {e}");
+            eprintln!("[web] nie moge otworzyc 127.0.0.1:{port}: {e}");
             return;
         }
     };
@@ -400,7 +520,7 @@ fn handle(b: Arc<Bridge>, stream: TcpStream) {
     let ok_origin =
         origin.starts_with("moz-extension://") || origin.starts_with("chrome-extension://");
     if !ok_origin {
-        eprintln!("[deepseek] odrzucono zadanie, origin={origin:?}");
+        eprintln!("[web] odrzucono zadanie, origin={origin:?}");
         respond(&mut w, 403, r#"{"error":"forbidden"}"#, "");
         return;
     }
@@ -419,18 +539,14 @@ fn handle(b: Arc<Bridge>, stream: TcpStream) {
     let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let id = v.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
     // kanal wstawia rozszerzenie (po karcie, z ktorej przyszlo zapytanie)
-    let chan = v
-        .get("chan")
-        .and_then(|x| x.as_str())
-        .filter(|c| valid_chan(c))
-        .unwrap_or("main")
-        .to_string();
+    let chan = norm_chan(v.get("chan").and_then(|x| x.as_str()));
     let out = match path.as_str() {
         "/poll" => {
             let (job, spawn, close) = b.poll(&chan);
             match job {
                 Some(j) => json!({"job": {"id": j.id, "text": j.text, "new_chat": j.new_chat,
-                                           "goto": j.goto, "files": j.files}, "spawn": spawn}),
+                                           "goto": j.goto, "files": j.files, "site": chan_site(&chan),
+                                           "thinking": j.thinking}, "spawn": spawn}),
                 None => json!({"job": null, "spawn": spawn, "close": close}),
             }
         }
@@ -439,7 +555,7 @@ fn handle(b: Arc<Bridge>, stream: TcpStream) {
             json!({"ok": true})
         }
         "/ratelimit" => {
-            b.rate_limited();
+            b.rate_limited(&chan);
             json!({"ok": true})
         }
         "/requeue" => {
@@ -451,7 +567,7 @@ fn handle(b: Arc<Bridge>, stream: TcpStream) {
             let done = v.get("done").and_then(|x| x.as_bool()).unwrap_or(false);
             let err = v.get("error").and_then(|x| x.as_str()).map(|s| s.to_string());
             let url = v.get("url").and_then(|x| x.as_str()).map(|s| s.to_string());
-            json!({"cancel": b.post_reply(id, text, done, err, url)})
+            json!({"cancel": b.post_reply(&chan, id, text, done, err, url)})
         }
         _ => {
             respond(&mut w, 404, r#"{"error":"not found"}"#, &origin);
@@ -500,7 +616,7 @@ fn strip_frontmatter(s: &str) -> &str {
 }
 
 /// Buduje prompt agenta. Prompt nyx jest czytany z pliku dopiero tu, w czasie dzialania,
-/// i trafia wylacznie do czatu DeepSeek - nigdy do interfejsu ani logow.
+/// i trafia wylacznie do czatu na stronie - nigdy do interfejsu ani logow.
 fn build_prompt(agent: &str, cwd: &str, sub: bool) -> Result<String, String> {
     let mode = match agent {
         "plan" => PLAN_MODE.to_string(),
@@ -702,7 +818,7 @@ pub struct DsRequest {
     pub text: String,
     pub agent: String,
     pub cwd: PathBuf,
-    /// pierwsza wiadomosc rozmowy: rozszerzenie otwiera nowy czat DeepSeek
+    /// pierwsza wiadomosc rozmowy: rozszerzenie otwiera nowy czat na stronie
     pub new_chat: bool,
     /// dolacz prompt agenta (pierwsza wiadomosc, zmiana agenta albo ponowne przypomnienie)
     pub send_prompt: bool,
@@ -710,14 +826,16 @@ pub struct DsRequest {
     pub reprime: bool,
     /// ruch w czacie od ostatniego pelnego promptu (znaki)
     pub since_prime: usize,
-    /// adres zapisanego czatu DeepSeek, do ktorego rozszerzenie ma wrocic (tylko pierwszy krok)
+    /// adres zapisanego czatu, do ktorego rozszerzenie ma wrocic (tylko pierwszy krok)
     pub chat_url: Option<String>,
     /// build/nyx: kazda komenda czeka na zatwierdzenie uzytkownika
     pub approve: bool,
     /// tylko odpowiedz tekstowa (np. /compact): komendy z odpowiedzi nigdy nie sa uruchamiane
     pub dry: bool,
-    /// kanal karty DeepSeek: pusty = "main", "sub1".."sub3" = subagent
+    /// kanal karty "<site>:<nazwa>" (niepoprawny = "deepseek:main"); strona kanalu to silnik
     pub chan: String,
+    /// myslenie na stronie (DeepThink itp.) dla pierwszego kroku: None = bez zmian
+    pub thinking: Option<bool>,
     /// to subagent: nie moze zlecac kolejnych subagentow
     pub sub: bool,
     /// zalaczniki do wgrania do czatu (tylko pierwszy krok): [{name, mime, b64}]
@@ -727,8 +845,8 @@ pub struct DsRequest {
 }
 
 impl DsRequest {
-    fn chan_name(&self) -> &str {
-        if valid_chan(&self.chan) { &self.chan } else { "main" }
+    fn chan(&self) -> String {
+        norm_chan(Some(&self.chan))
     }
 }
 
@@ -764,9 +882,17 @@ fn await_approval(approval: &AtomicU8, cancel: &AtomicBool) -> Option<bool> {
     }
 }
 
-/// Tylko adresy czatow DeepSeek - nic poza tym rozszerzenie nie dostanie do otwarcia.
-pub fn valid_chat_url(u: &str) -> bool {
-    u.starts_with("https://chat.deepseek.com/a/chat/s/")
+/// Adres zapisanego czatu na danej stronie - nic poza tym rozszerzenie nie dostanie do otwarcia.
+pub fn valid_chat_url_of(site_key: &str, u: &str) -> bool {
+    let Some(s) = site(site_key) else { return false };
+    let rest = match s.chat_prefixes.iter().find_map(|p| u.strip_prefix(p)) {
+        Some(r) => r,
+        None => return false,
+    };
+    // strony "nowego czatu" (np. qwen /c/new-chat) to nie zapisane rozmowy
+    !rest.is_empty()
+        && !rest.starts_with("new-")
+        && !rest.starts_with("guest")
         && u.len() < 200
         && u.chars().all(|c| c.is_ascii_alphanumeric() || "/:.-_?=&%".contains(c))
 }
@@ -785,23 +911,24 @@ pub fn spawn_run(req: DsRequest, tx: Sender<Engine>) -> RunHandle {
     handle
 }
 
-static LAST_OPEN: Mutex<Option<Instant>> = Mutex::new(None);
+static LAST_OPEN: Mutex<Option<HashMap<&'static str, Instant>>> = Mutex::new(None);
 
-fn open_browser() {
+fn open_browser(home: &'static str) {
     if cfg!(test) {
         return; // testy nie moga otwierac prawdziwej przegladarki
     }
-    // nie otwieraj kolejnej karty, jesli niedawno juz otwierano (np. Firefox sie jeszcze laduje)
+    // nie otwieraj kolejnej karty tej strony, jesli niedawno juz otwierano (np. Firefox sie jeszcze laduje)
     {
         let mut l = LAST_OPEN.lock().unwrap_or_else(|e| e.into_inner());
-        if l.map_or(false, |t| t.elapsed() < Duration::from_secs(120)) {
+        let m = l.get_or_insert_with(HashMap::new);
+        if m.get(home).map_or(false, |t| t.elapsed() < Duration::from_secs(120)) {
             return;
         }
-        *l = Some(Instant::now());
+        m.insert(home, Instant::now());
     }
     for bin in ["firefox-esr", "firefox"] {
         if let Ok(mut child) = Command::new(bin)
-            .arg("https://chat.deepseek.com/")
+            .arg(home)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -823,7 +950,7 @@ fn reminder(agent: &str) -> String {
     format!("[Przypomnienie: obowiazuja instrukcje agenta '{agent}' i protokol narzedzi (polecenia w ```bash, wyniki w [WYNIK]) podane na poczatku rozmowy.]")
 }
 
-/// Maksymalna liczba subagentow dzialajacych naraz (kazdy to osobna karta DeepSeek) i w jednym zleceniu.
+/// Maksymalna liczba subagentow dzialajacych naraz (kazdy to osobna karta) i w jednym zleceniu.
 pub const MAX_AGENTS: usize = 50;
 /// Ile kart subagentow zostaje otwartych miedzy zleceniami (reszta jest zamykana).
 const KEEP_TABS: usize = 3;
@@ -850,10 +977,10 @@ struct SubState {
     last_emit: Instant,
 }
 
-/// Laczny limit tekstu wynikow wracajacych do glownego agenta (rozmowa DeepSeek nie jest z gumy).
+/// Laczny limit tekstu wynikow wracajacych do glownego agenta (czat na stronie nie jest z gumy).
 const REPORT_BUDGET: usize = 40_000;
 
-/// Uruchamia subagentow w puli `max_agents` roboczych kart DeepSeek (reszta zadan czeka w kolejce).
+/// Uruchamia subagentow w puli `max_agents` roboczych kart tej samej strony (reszta zadan czeka w kolejce).
 /// Postep widac w czacie jako chipy "subagent"; zwraca tekst [WYNIK SUBAGENTA] dla glownego agenta.
 #[allow(clippy::too_many_arguments)]
 fn run_subagents(
@@ -912,7 +1039,8 @@ fn run_subagents(
 
     // kanaly kart subagentow z puli mostu (inne rozmowy moga miec wlasnych subagentow naraz)
     let b = bridge();
-    let chans: Vec<String> = (0..workers).map(|_| b.acquire("sub")).collect();
+    let parent = req.chan();
+    let chans: Vec<String> = (0..workers).map(|_| b.acquire(chan_site(&parent), "sub")).collect();
     let (etx, erx) = channel::<(usize, Engine)>();
     let next = std::sync::atomic::AtomicUsize::new(0);
     thread::scope(|sc| {
@@ -1024,7 +1152,7 @@ fn run_subagents(
     }
     // zwolnij kanaly; karty ponad KEEP_TABS zamknij (sub1..sub3 zostaja do ponownego uzycia)
     for c in &chans {
-        b.free(c, chan_num(c, "sub").map_or(true, |n| n > KEEP_TABS));
+        b.free(c, chan_num(chan_name(c), "sub").map_or(true, |n| n > KEEP_TABS));
     }
 
     let per = (REPORT_BUDGET / n.max(1)).clamp(600, 6000);
@@ -1077,35 +1205,41 @@ fn run(
         format!("{}\n\n{}", req.text, reminder(&req.agent))
     };
 
-    // Rozszerzenie musi byc polaczone; jesli nie - otworz DeepSeek w Firefoksie.
+    let chan = req.chan();
+    let site = site(chan_site(&chan)).unwrap_or(&SITES[0]);
+    // Rozszerzenie musi byc polaczone; jesli nie - otworz strone w Firefoksie.
     if !b.connected() {
-        let _ = tx.send(Engine::Status(
-            "czekam na rozszerzenie (otwieram chat.deepseek.com)...".into(),
-        ));
-        open_browser();
+        let _ = tx.send(Engine::Status(format!("czekam na rozszerzenie (otwieram {})...", site.home)));
+        open_browser(site.home);
         let start = Instant::now();
         while !b.connected() {
             if cancel.load(Ordering::SeqCst) {
                 return 0;
             }
             if start.elapsed() > Duration::from_secs(60) {
-                let _ = tx.send(Engine::Error(
-                    "Rozszerzenie DeepSeek nie odpowiada. Zainstaluj je i otworz chat.deepseek.com w Firefoksie.".into(),
-                ));
+                let _ = tx.send(Engine::Error(format!(
+                    "Rozszerzenie OctoCode Web Agent nie odpowiada. Zainstaluj je (extension/build.sh) i otworz {} w Firefoksie.",
+                    site.home
+                )));
                 return 1;
             }
             thread::sleep(Duration::from_millis(300));
         }
     }
+    if !b.site_connected(site.key) {
+        // rozszerzenie dziala na innej stronie - otworzy karte tej strony samo (spawn z /poll)
+        let _ = tx.send(Engine::Status(format!("czekam na karte {}...", site.name)));
+    }
 
     let mut cwd = req.cwd.clone();
     let mut new_chat = req.new_chat;
-    let mut goto = req.chat_url.clone().filter(|u| valid_chat_url(u));
+    let mut goto = req.chat_url.clone().filter(|u| valid_chat_url_of(site.key, u));
     let mut last_url = String::new();
     let mut files = req.files.clone();
+    let mut thinking = req.thinking;
     for step in 0usize.. {
         let _ = tx.send(Engine::StepStart);
-        let id = b.submit(req.chan_name(), outgoing.clone(), new_chat, goto.take(), std::mem::take(&mut files));
+        let id = b.submit(&chan, outgoing.clone(), new_chat, goto.take(), std::mem::take(&mut files), thinking.take());
         new_chat = false;
 
         let mut seen = 0u64;
@@ -1126,7 +1260,7 @@ fn run(
                         return 1;
                     }
                     if let Some(u) = &r.url {
-                        if *u != last_url && valid_chat_url(u) {
+                        if *u != last_url && valid_chat_url_of(site.key, u) {
                             last_url = u.clone();
                             let _ = tx.send(Engine::DsChatUrl(u.clone()));
                         }
@@ -1144,9 +1278,10 @@ fn run(
                 None => {
                     if last_act.elapsed() > Duration::from_secs(240) {
                         b.cancel(id);
-                        let _ = tx.send(Engine::Error(
-                            "Brak odpowiedzi z rozszerzenia (240 s). Sprawdz karte DeepSeek.".into(),
-                        ));
+                        let _ = tx.send(Engine::Error(format!(
+                            "Brak odpowiedzi z rozszerzenia (240 s). Sprawdz karte {}.",
+                            site.name
+                        )));
                         return 1;
                     }
                 }
@@ -1260,7 +1395,7 @@ fn run(
             }
         }
         outgoing = report;
-        // Dluga seria krokow: przypomnij prompt agenta, zanim DeepSeek utnie poczatek rozmowy.
+        // Dluga seria krokow: przypomnij prompt agenta, zanim strona utnie poczatek rozmowy.
         if *since > REPRIME_CHARS {
             if let Ok(p) = build_prompt(&req.agent, &cwd.to_string_lossy(), req.sub) {
                 outgoing = format!("{REPRIME_HEAD}{p}\n\n{outgoing}");
@@ -1477,11 +1612,22 @@ mod tests {
 
     #[test]
     fn chat_url_is_validated_and_reported() {
-        assert!(valid_chat_url("https://chat.deepseek.com/a/chat/s/0a1b-2c3d"));
-        assert!(!valid_chat_url("https://evil.example/a/chat/s/x"));
-        assert!(!valid_chat_url("https://chat.deepseek.com/"));
-        assert!(!valid_chat_url("https://chat.deepseek.com/a/chat/s/x y"));
-        assert!(!valid_chat_url("https://chat.deepseek.com/a/chat/s/x\"onload=1"));
+        assert!(valid_chat_url_of("deepseek", "https://chat.deepseek.com/a/chat/s/0a1b-2c3d"));
+        assert!(!valid_chat_url_of("deepseek", "https://evil.example/a/chat/s/x"));
+        assert!(!valid_chat_url_of("deepseek", "https://chat.deepseek.com/"));
+        assert!(!valid_chat_url_of("deepseek", "https://chat.deepseek.com/a/chat/s/x y"));
+        assert!(!valid_chat_url_of("deepseek", "https://chat.deepseek.com/a/chat/s/x\"onload=1"));
+        // pozostale strony: tylko zapisane czaty, kazdy adres tylko dla swojej strony
+        assert!(valid_chat_url_of("qwen", "https://chat.qwen.ai/c/3f2a-11"));
+        assert!(!valid_chat_url_of("qwen", "https://chat.qwen.ai/c/new-chat"));
+        assert!(!valid_chat_url_of("deepseek", "https://chat.qwen.ai/c/3f2a-11"));
+        assert!(valid_chat_url_of("zai", "https://chat.z.ai/c/abc-1"));
+        assert!(valid_chat_url_of("chatgpt", "https://chatgpt.com/c/6750-ab"));
+        assert!(valid_chat_url_of("chatgpt", "https://chatgpt.com/g/g-x/c/6750-ab"));
+        assert!(valid_chat_url_of("kimi", "https://www.kimi.com/chat/d1e2"));
+        assert!(valid_chat_url_of("kimi", "https://kimi.ai/chat/d1e2"));
+        assert!(!valid_chat_url_of("kimi", "https://www.kimi.com/"));
+        assert!(!valid_chat_url_of("nieznana", "https://chat.z.ai/c/abc"));
     }
 
     #[test]
@@ -1727,7 +1873,7 @@ mod tests {
         }
         // porzadki testu: zamknij tez karty, ktore zostaja miedzy zleceniami
         for c in 1..=KEEP_TABS {
-            bridge().free(&format!("sub{c}"), true);
+            bridge().free(&format!("deepseek:sub{c}"), true);
         }
         let got = ext.join().unwrap();
         let report = got.iter().find(|g| g.contains("[WYNIK SUBAGENTA #1]")).expect("brak raportu");
@@ -1739,24 +1885,26 @@ mod tests {
         // karty ponad KEEP_TABS (sub4, sub5) dostaly polecenie zamkniecia
         let mut closed = closed.lock().unwrap().clone();
         closed.sort();
-        assert!(closed.contains(&"sub4".to_string()) && closed.contains(&"sub5".to_string()), "{closed:?}");
+        assert!(closed.contains(&"deepseek:sub4".to_string()) && closed.contains(&"deepseek:sub5".to_string()), "{closed:?}");
     }
 
     #[test]
     fn rate_limit_report_slows_dispatch_and_recovers() {
         let b = Bridge::default();
-        b.rate_limited();
-        assert_eq!(b.lock().gap_ms, BASE_GAP_MS * 2);
-        b.rate_limited();
-        assert_eq!(b.lock().gap_ms, BASE_GAP_MS * 4);
+        let gap = |b: &Bridge, s: &str| b.lock().gap_ms.get(s).copied().unwrap_or(BASE_GAP_MS);
+        b.rate_limited("deepseek:sub1");
+        assert_eq!(gap(&b, "deepseek"), BASE_GAP_MS * 2);
+        b.rate_limited("deepseek:sub2");
+        assert_eq!(gap(&b, "deepseek"), BASE_GAP_MS * 4);
+        assert_eq!(gap(&b, "qwen"), BASE_GAP_MS, "limit jednej strony nie zwalnia innych");
         for _ in 0..40 {
-            b.post_reply(1, "x".into(), true, None, None);
+            b.post_reply("deepseek:sub1", 1, "x".into(), true, None, None);
         }
-        assert_eq!(b.lock().gap_ms, BASE_GAP_MS, "tempo wraca po udanych odpowiedziach");
+        assert_eq!(gap(&b, "deepseek"), BASE_GAP_MS, "tempo wraca po udanych odpowiedziach");
         for _ in 0..20 {
-            b.rate_limited();
+            b.rate_limited("deepseek:sub1");
         }
-        assert!(b.lock().gap_ms <= MAX_GAP_MS);
+        assert!(gap(&b, "deepseek") <= MAX_GAP_MS);
     }
 
     #[test]
@@ -1764,17 +1912,32 @@ mod tests {
         let t = "x\n```subagent\nzrob A\nwiecej\n```\n```bash\nls\n```\n```subagent\nB\n```";
         assert_eq!(subagent_blocks(t), vec!["zrob A\nwiecej", "B"]);
         assert_eq!(bash_blocks(t), vec!["ls"]);
-        assert!(valid_chan("main") && valid_chan("sub1") && valid_chan("sub50") && !valid_chan("sub51") && !valid_chan("sub0") && !valid_chan("sub05") && !valid_chan("sub") && !valid_chan("../x") && !valid_chan(""));
-        assert!(valid_chan("c1") && valid_chan("c50") && !valid_chan("c0") && !valid_chan("c51") && !valid_chan("c") && !valid_chan("cx"));
+        assert!(valid_name("main") && valid_name("sub1") && valid_name("sub50") && !valid_name("sub51") && !valid_name("sub0") && !valid_name("sub05") && !valid_name("sub") && !valid_name("../x") && !valid_name(""));
+        assert!(valid_name("c1") && valid_name("c50") && !valid_name("c0") && !valid_name("c51") && !valid_name("c") && !valid_name("cx"));
+        // pelne kanaly: znana strona + poprawna nazwa
+        for site in SITES.iter().map(|s| s.key) {
+            assert!(valid_chan(&format!("{site}:main")) && valid_chan(&format!("{site}:c7")) && valid_chan(&format!("{site}:sub50")));
+        }
+        assert!(!valid_chan("evil:main") && !valid_chan("qwen:c0") && !valid_chan("qwen:c51") && !valid_chan("main") && !valid_chan("qwen:") && !valid_chan(":main"));
+        // stare rozszerzenie (same nazwy) = DeepSeek; smieci = deepseek:main
+        assert_eq!(norm_chan(Some("sub3")), "deepseek:sub3");
+        assert_eq!(norm_chan(Some("kimi:c2")), "kimi:c2");
+        assert_eq!(norm_chan(Some("evil:sub1")), "deepseek:main");
+        assert_eq!(norm_chan(None), "deepseek:main");
         // przydzial kanalow: rozmowy najpierw main, potem c1; subagenci sub1, sub2; zwolniony wraca do puli
         let b = Bridge::default();
-        assert_eq!((b.acquire("c"), b.acquire("c"), b.acquire("sub"), b.acquire("sub")), ("main".into(), "c1".into(), "sub1".into(), "sub2".into()));
-        b.free("main", true);
-        assert!(!b.lock().release.contains("main"), "karty main nigdy nie zamykamy");
-        assert_eq!(b.acquire("c"), "main");
-        b.free("sub1", true);
-        assert!(b.lock().release.contains("sub1"));
-        assert_eq!(b.acquire("sub"), "sub1");
+        assert_eq!(
+            (b.acquire("deepseek", "c"), b.acquire("deepseek", "c"), b.acquire("deepseek", "sub"), b.acquire("deepseek", "sub")),
+            ("deepseek:main".into(), "deepseek:c1".into(), "deepseek:sub1".into(), "deepseek:sub2".into())
+        );
+        // kazda strona ma wlasne kanaly
+        assert_eq!((b.acquire("qwen", "c"), b.acquire("qwen", "sub")), ("qwen:main".into(), "qwen:sub1".into()));
+        b.free("deepseek:main", true);
+        assert!(!b.lock().release.contains("deepseek:main"), "karty main nigdy nie zamykamy");
+        assert_eq!(b.acquire("deepseek", "c"), "deepseek:main");
+        b.free("deepseek:sub1", true);
+        assert!(b.lock().release.contains("deepseek:sub1"));
+        assert_eq!(b.acquire("deepseek", "sub"), "deepseek:sub1");
         assert!(!protocol("/tmp", true).contains("```subagent"));
         assert!(protocol("/tmp", false).contains("```subagent"));
     }
@@ -1802,14 +1965,15 @@ mod tests {
         assert_eq!(post("/poll", None, "{}").0, 403);
         assert_eq!(post("/poll", Some("https://evil.example"), "{}").0, 403);
 
-        let id = b.submit("main", "czesc".into(), true, Some("https://chat.deepseek.com/a/chat/s/x".into()), vec![]);
+        let id = b.submit("deepseek:main", "czesc".into(), true, Some("https://chat.deepseek.com/a/chat/s/x".into()), vec![], Some(true));
         let (c, body) = post("/poll", Some("moz-extension://abc"), "{}");
         assert_eq!(c, 200);
         let v: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["job"]["text"], "czesc");
         assert_eq!(v["job"]["new_chat"], true);
         assert_eq!(v["job"]["goto"], "https://chat.deepseek.com/a/chat/s/x");
-        assert!(b.connected());
+        assert_eq!((v["job"]["site"].as_str(), v["job"]["thinking"].as_bool()), (Some("deepseek"), Some(true)));
+        assert!(b.connected() && b.site_connected("deepseek"));
 
         let r = format!(r#"{{"id":{id},"text":"```bash\nls\n```","done":true}}"#);
         let (c, body) = post("/reply", Some("moz-extension://abc"), &r);
@@ -1821,5 +1985,38 @@ mod tests {
         b.cancel(id);
         let (_, body) = post("/reply", Some("moz-extension://abc"), &r);
         assert_eq!(body, r#"{"cancel":true}"#);
+    }
+
+    #[test]
+    fn jobs_go_only_to_tabs_of_their_site() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let b = bridge();
+        thread::sleep(Duration::from_millis(300));
+        let id = b.submit("qwen:c1", "pytanie".into(), true, None, vec![], None);
+        // karta DeepSeek nie dostaje zadania Qwen, za to prosi rozszerzenie o karte "qwen:c1"
+        let (_, body) = post("/poll", Some("moz-extension://t"), r#"{"chan":"deepseek:main"}"#);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert!(v["job"].is_null(), "{body}");
+        assert_eq!(v["spawn"], json!(["qwen:c1"]));
+        let (_, body) = post("/poll", Some("moz-extension://t"), r#"{"chan":"qwen:c1"}"#);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!((v["job"]["text"].as_str(), v["job"]["site"].as_str()), (Some("pytanie"), Some("qwen")));
+        assert!(v["job"]["thinking"].is_null());
+        assert!(b.site_connected("qwen"));
+        b.cancel(id);
+    }
+
+    #[test]
+    fn main_tab_of_a_site_is_requested_only_when_it_stays_silent() {
+        let b = Bridge::default();
+        b.submit("zai:main", "a".into(), true, None, vec![], None);
+        b.submit("zai:sub1", "b".into(), true, None, vec![], None);
+        // rozszerzenie dopiero sie odezwalo: karta "main" moze byc otwarta i zaraz zapytac
+        let (_, spawn, _) = b.poll("deepseek:main");
+        assert_eq!(spawn, vec!["zai:sub1".to_string()]);
+        // po 30 s ciszy strony prosimy tez o jej karte "main"
+        b.lock().first_contact = Some(Instant::now() - Duration::from_secs(31));
+        let (_, spawn, _) = b.poll("deepseek:main");
+        assert_eq!(spawn, vec!["zai:main".to_string()]);
     }
 }

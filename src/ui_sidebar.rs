@@ -190,7 +190,7 @@ impl OctoApp {
         let (mut pick, mut close) = (None, None);
         for (i, c) in self.convs.iter().enumerate() {
             let title = c.title(&self.aliases);
-            let tag = if c.engine == "deepseek" { "ds · " } else { "" };
+            let tag = web::site(&c.engine).map_or(String::new(), |s| format!("{} · ", s.tag));
             let mark = conv_mark(ui, c);
             let (resp, x) = list_row_ext(ui, &format!("{tag}{title}"), i == self.active, 30.0, mark, true);
             let tip = if c.busy {
@@ -227,7 +227,7 @@ impl OctoApp {
             }
             let alias = self.aliases.get(&h.id).or_else(|| h.session.as_ref().and_then(|s| self.aliases.get(s)));
             let title = alias.cloned().unwrap_or_else(|| h.title.clone());
-            let tag = if h.engine == "deepseek" { "ds · " } else { "" };
+            let tag = web::site(&h.engine).map_or(String::new(), |s| format!("{} · ", s.tag));
             let info = SessionInfo { id: h.id.clone(), title: title.clone(), date: chats::date_string(h.updated, off) };
             out.push((info, format!("{tag}{title}")));
         }
@@ -370,7 +370,7 @@ impl OctoApp {
                     RichText::new(if session.is_some() {
                         "Sesja zostanie trwale usunieta z opencode."
                     } else {
-                        "Rozmowa zostanie usunieta z OctoCode (czat na chat.deepseek.com zostaje)."
+                        "Rozmowa zostanie usunieta z OctoCode (czat na stronie zostaje)."
                     })
                     .size(12.0)
                     .color(theme::TEXT_MUTED),

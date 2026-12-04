@@ -18,7 +18,7 @@ pub(crate) struct ToolChip {
 }
 
 /// Zalacznik do nastepnej wiadomosci: tekst wchodzi do promptu, reszta (obrazy, PDF...) jest
-/// wgrywana do czatu DeepSeek przez rozszerzenie.
+/// wgrywana do czatu na stronie przez rozszerzenie (albo przekazywana opencode przez `-f`).
 #[derive(Clone)]
 pub(crate) struct Attachment {
     pub(crate) name: String,
@@ -183,8 +183,10 @@ pub(crate) struct Conv {
     /// lokalny identyfikator (do historii z opencode i listy otwartych rozmow)
     pub(crate) uid: u64,
     pub(crate) cwd: String,
-    /// silnik odpowiedzi: "opencode" albo "deepseek"
+    /// silnik odpowiedzi: "opencode" albo klucz strony web ("deepseek", "qwen", "zai", "chatgpt", "kimi")
     pub(crate) engine: String,
+    /// silniki web: myslenie na stronie (DeepThink itp.); None = jak ustawione na stronie
+    pub(crate) web_thinking: Option<bool>,
     pub(crate) model: String,
     /// wariant modelu opencode (`model#wariant`): efort, poziom budzetu albo `thinking`/`none`
     pub(crate) effort: String,
@@ -201,16 +203,16 @@ pub(crate) struct Conv {
     /// zapis w magazynie OctoCode (oc_... / ds_...) i data utworzenia
     pub(crate) chat_id: Option<String>,
     pub(crate) created: i64,
-    /// czy w obecnej rozmowie DeepSeek poszla juz pierwsza wiadomosc
+    /// czy w obecnym czacie na stronie poszla juz pierwsza wiadomosc
     pub(crate) ds_started: bool,
-    /// agent, ktorego prompt DeepSeek ma juz w biezacym czacie
+    /// agent, ktorego prompt strona ma juz w biezacym czacie
     pub(crate) ds_primed: Option<String>,
-    /// ruch w czacie DeepSeek od ostatniego pelnego promptu agenta (znaki)
+    /// ruch w czacie na stronie od ostatniego pelnego promptu agenta (znaki)
     pub(crate) ds_since_prime: usize,
     /// adres czatu na stronie i czy przy najblizszej wiadomosci na niego wrocic
     pub(crate) ds_chat_url: Option<String>,
     pub(crate) ds_goto: bool,
-    /// kanal karty DeepSeek tej rozmowy (przydzielany przy pierwszej wiadomosci)
+    /// kanal karty tej rozmowy "<site>:<nazwa>" (przydzielany przy pierwszej wiadomosci)
     pub(crate) chan: Option<String>,
     pub(crate) loop_state: Option<LoopState>,
     /// zalaczniki czekajace na wyslanie z nastepna wiadomoscia
@@ -220,7 +222,7 @@ pub(crate) struct Conv {
     pub(crate) chat_filter: Option<String>,
     /// trwa /compact: po odpowiedzi podsumowanie przechodzi do nowego czatu
     pub(crate) compacting: bool,
-    /// podsumowanie do dolaczenia do pierwszej wiadomosci w nowym czacie DeepSeek
+    /// podsumowanie do dolaczenia do pierwszej wiadomosci w nowym czacie na stronie
     pub(crate) carry: Option<String>,
     pub(crate) queue: VecDeque<Queued>,
     /// kolejka wstrzymana (po Stop), az uzytkownik ja wznowi
@@ -254,6 +256,7 @@ impl Conv {
             uid,
             cwd: cwd.to_string(),
             engine: engine.to_string(),
+            web_thinking: None,
             model: model.to_string(),
             effort: effort.to_string(),
             show_thinking: true,
@@ -423,7 +426,7 @@ impl Conv {
         }
         self.last_prompt = Some(Queued { text: text.clone(), display: display.clone(), attachments: self.attachments.clone() });
         let caps = opts.caps.get(&self.model).cloned();
-        // zalaczniki: tekst do promptu, obrazy/PDF do wgrania w czat DeepSeek
+        // zalaczniki: tekst do promptu, obrazy/PDF do wgrania w czat na stronie
         // albo przekazania opencode (`-f`), gdy model przyjmuje taki rodzaj wejscia
         let (mut text, mut display) = (text, display);
         let mut files: Vec<serde_json::Value> = Vec::new();
@@ -437,7 +440,7 @@ impl Conv {
                 }
                 AttKind::Upload { mime, b64, path } => {
                     let kind = if mime == "application/pdf" { "pdf" } else { "image" };
-                    if self.engine == "deepseek" {
+                    if web::is_web(&self.engine) {
                         text.push_str(&format!("\n\n[ZALACZNIK: {} - wgrany do czatu]", a.name));
                         files.push(serde_json::json!({"name": a.name, "mime": mime, "b64": b64}));
                     } else if mime.starts_with("image/") || kind == "pdf" {
@@ -448,7 +451,7 @@ impl Conv {
                             None => paths.push(path),
                         }
                     } else {
-                        self.status = format!("{}: ten rodzaj pliku dziala tylko na silniku DeepSeek", a.name);
+                        self.status = format!("{}: ten rodzaj pliku dziala tylko na silnikach web", a.name);
                     }
                 }
             }
@@ -468,12 +471,18 @@ impl Conv {
             drop(tx);
             return; // testy kolejki: bez prawdziwego silnika (zdarzenia wstrzykuje test)
         }
-        if self.engine == "deepseek" {
-            // kazda rozmowa DeepSeek ma wlasna karte (kanal), wiec kilka moze pracowac naraz
-            let chan = self.chan.get_or_insert_with(|| deepseek::bridge().acquire("c")).clone();
-            // Prompt agenta (w tym nyx) idzie tylko do czatu DeepSeek - w UI widac sam tekst uzytkownika.
+        if web::is_web(&self.engine) {
+            // kanal z innej strony (silnik zmieniony w pustej rozmowie) - oddaj go
+            if self.chan.as_deref().map_or(false, |c| web::chan_site(c) != self.engine) {
+                if let Some(c) = self.chan.take() {
+                    web::bridge().free(&c, true);
+                }
+            }
+            // kazda rozmowa ma wlasna karte (kanal) na swojej stronie, wiec kilka moze pracowac naraz
+            let chan = self.chan.get_or_insert_with(|| web::bridge().acquire(&self.engine, "c")).clone();
+            // Prompt agenta (w tym nyx) idzie tylko do czatu na stronie - w UI widac sam tekst uzytkownika.
             // Pelny prompt agenta: nowy czat, zmiana agenta albo przypomnienie, gdy rozmowa urosla
-            // (DeepSeek obcina poczatek dlugiego czatu i model zapomina instrukcje).
+            // (strony obcinaja poczatek dlugiego czatu i model zapomina instrukcje).
             // po /compact pierwsza wiadomosc w nowym czacie niesie podsumowanie
             let text = match (self.ds_started, self.carry.take()) {
                 (false, Some(c)) => format!(
@@ -485,8 +494,8 @@ impl Conv {
                 }
             };
             let agent_changed = self.ds_primed.as_deref() != Some(self.agent.as_str());
-            let reprime = !agent_changed && self.ds_since_prime > deepseek::REPRIME_CHARS;
-            let req = deepseek::DsRequest {
+            let reprime = !agent_changed && self.ds_since_prime > web::REPRIME_CHARS;
+            let req = web::DsRequest {
                 text,
                 agent: self.agent.clone(),
                 cwd: PathBuf::from(&self.cwd),
@@ -501,13 +510,14 @@ impl Conv {
                 files,
                 max_agents: opts.max_agents,
                 chan,
+                thinking: self.web_thinking,
                 ..Default::default()
             };
             self.ds_goto = false;
             self.ds_started = true;
             self.ds_primed = Some(self.agent.clone());
             self.save();
-            self.run = Some(deepseek::spawn_run(req, tx));
+            self.run = Some(web::spawn_run(req, tx));
             return;
         }
         // wariant, ktorego model nie ma (np. po zmianie modelu w kolejce), nie idzie do opencode
@@ -531,7 +541,7 @@ impl Conv {
         self.run = Some(spawn_run(req, tx));
     }
 
-    /// Przerywa biezaca odpowiedz (zabija proces opencode / anuluje zadanie DeepSeek).
+    /// Przerywa biezaca odpowiedz (zabija proces opencode / anuluje zadanie na stronie).
     pub(crate) fn stop(&mut self) {
         if !self.busy {
             return;
@@ -543,13 +553,13 @@ impl Conv {
         self.status = "przerywam...".into();
     }
 
-    /// Zamykana rozmowa: przerwij prace i oddaj karte DeepSeek.
+    /// Zamykana rozmowa: przerwij prace i oddaj karte na stronie.
     pub(crate) fn close(&mut self) {
         self.loop_state = None;
         self.queue.clear();
         self.stop();
         if let Some(c) = self.chan.take() {
-            deepseek::bridge().free(&c, true);
+            web::bridge().free(&c, true);
         }
     }
 
@@ -653,11 +663,11 @@ impl Conv {
         l.next_at = Some(Instant::now() + delay);
     }
 
-    /// /compact: prosi DeepSeeka o podsumowanie (bez wykonywania komend); po odpowiedzi
-    /// kolejna wiadomosc zaczyna nowy czat DeepSeek z tym podsumowaniem.
+    /// /compact: prosi strone o podsumowanie (bez wykonywania komend); po odpowiedzi
+    /// kolejna wiadomosc zaczyna nowy czat na stronie z tym podsumowaniem.
     pub(crate) fn start_compact(&mut self, opts: &RunOpts) {
-        if self.engine != "deepseek" {
-            self.status = "/compact dziala na silniku DeepSeek (opencode kompaktuje sam)".into();
+        if !web::is_web(&self.engine) {
+            self.status = "/compact dziala na silnikach web (opencode kompaktuje sam)".into();
             return;
         }
         if self.busy {
@@ -774,7 +784,7 @@ impl Conv {
                     if stopped {
                         self.status = format!("przerwano po {secs:.1}s");
                         fx.push(Effect::Mood(theme::Mood::Idle));
-                    } else if code == 0 && self.engine == "deepseek" {
+                    } else if code == 0 && web::is_web(&self.engine) {
                         self.status = format!("gotowe · {secs:.1}s");
                     } else if code == 0 {
                         self.status =
@@ -840,7 +850,7 @@ impl Conv {
                     self.queue_paused = true;
                 }
             }
-            if self.engine != "deepseek" {
+            if !web::is_web(&self.engine) {
                 fx.push(Effect::RefreshSessions); // odswiez liste sesji w sidebarze
             }
             self.after_run_loop();
@@ -949,7 +959,7 @@ impl Conv {
         }
     }
 
-    /// Wczytuje zapisana rozmowe. DeepSeek: kolejna wiadomosc wroci na jej czat na stronie.
+    /// Wczytuje zapisana rozmowe. Silniki web: kolejna wiadomosc wroci na jej czat na stronie.
     pub(crate) fn load_saved(&mut self, c: chats::SavedChat) {
         self.messages = c
             .messages
@@ -969,7 +979,7 @@ impl Conv {
                 msg
             })
             .collect();
-        self.engine = if c.engine == "opencode" { "opencode".into() } else { "deepseek".into() };
+        self.engine = if c.engine == "opencode" || web::is_web(&c.engine) { c.engine } else { "deepseek".into() };
         if AGENTS.contains(&c.agent.as_str()) {
             self.agent = c.agent;
         }
@@ -988,12 +998,12 @@ impl Conv {
         self.chat_id = Some(c.id);
         self.created = c.created;
         self.ds_goto = c.chat_url.is_some();
-        // bez adresu czatu zaczynamy nowy czat DeepSeek (poprzednia tresc jest tylko w OctoCode)
+        // bez adresu czatu zaczynamy nowy czat na stronie (poprzednia tresc jest tylko w OctoCode)
         self.ds_started = c.chat_url.is_some();
         self.ds_chat_url = c.chat_url;
-        // DeepSeek mogl obciac poczatek rozmowy - przy nastepnej wiadomosci przypomnij prompt agenta
+        // strona mogla obciac poczatek rozmowy - przy nastepnej wiadomosci przypomnij prompt agenta
         self.ds_primed = Some(self.agent.clone());
-        self.ds_since_prime = deepseek::REPRIME_CHARS + 1;
+        self.ds_since_prime = web::REPRIME_CHARS + 1;
         self.status = "rozmowa wczytana".into();
     }
 
