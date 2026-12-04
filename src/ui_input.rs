@@ -13,6 +13,7 @@ impl OctoApp {
             (c.engine.clone(), c.model.clone(), c.effort.clone(), c.agent.clone());
         let mut show_thinking = c.show_thinking;
         let mut web_thinking = c.web_thinking;
+        let mut mode = c.mode;
         let (busy, run, loop_label) = (c.busy, c.run.clone(), c.loop_state.as_ref().map(|l| match l.next_at {
             Some(t) => format!("loop #{} · za {}", l.runs, fmt_clock(t.saturating_duration_since(Instant::now()).as_secs())),
             None => format!("loop #{} · pracuje", l.runs),
@@ -107,6 +108,23 @@ impl OctoApp {
                         }
                     }
                 });
+
+            // Tryb pracy: solo, planer -> wykonawca (-> recenzent), orkiestrator z subagentami
+            let mode_label = format!("tryb: {}", mode.label());
+            chip_room(ui, chip_width(ui, &mode_label, true));
+            egui::ComboBox::from_id_salt("cb_mode")
+                .selected_text(chip_text(&mode_label))
+                .width(0.0)
+                .show_ui(ui, |ui| {
+                    ui.set_min_width(190.0);
+                    for m in Mode::ALL {
+                        if ui.selectable_value(&mut mode, m, m.label()).on_hover_text(m.hint()).clicked() {
+                            changed = true;
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("/tryb - jak rozmowa dzieli prace miedzy silniki (ustawienia: planer, recenzent, subagenci)");
 
             // Petla /loop: wskaznik z odliczaniem, klik zatrzymuje
             if let Some(label) = &loop_label {
@@ -273,6 +291,7 @@ impl OctoApp {
             c.effort = effort;
             c.show_thinking = show_thinking;
             c.web_thinking = web_thinking;
+            c.mode = mode;
             c.agent = agent;
             self.remember_settings();
         }

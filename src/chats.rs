@@ -49,11 +49,17 @@ pub struct SavedChat {
     /// sesja opencode (kontynuacja przez `-s`)
     #[serde(default)]
     pub session: Option<String>,
-    /// adres czatu na chat.deepseek.com - dzieki niemu mozna kontynuowac rozmowe
+    /// adres czatu na stronie - dzieki niemu mozna kontynuowac rozmowe
     #[serde(default)]
     pub chat_url: Option<String>,
     #[serde(default)]
     pub messages: Vec<SavedMsg>,
+    /// tryb pracy (solo / plan / orkiestra)
+    #[serde(default)]
+    pub mode: crate::orchestra::Mode,
+    /// drzewo zadan (tury, planer, wykonawca, recenzent, subagenci)
+    #[serde(default)]
+    pub tasks: Vec<crate::engine::TaskInfo>,
 }
 
 /// Naglowek rozmowy do listy w panelu bocznym (bez wiadomosci).
@@ -246,6 +252,8 @@ mod tests {
                     ..Default::default()
                 },
             ],
+            mode: Default::default(),
+            tasks: Vec::new(),
         };
         save(&mk("ds_1", 100)).unwrap();
         save(&mk("ds_2", 200)).unwrap();

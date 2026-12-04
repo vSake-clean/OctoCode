@@ -160,11 +160,20 @@ pub(crate) struct Queued {
 }
 
 /// Ustawienia globalne potrzebne przy wysylaniu.
+#[derive(Default)]
 pub(crate) struct RunOpts {
     pub(crate) approve: bool,
     pub(crate) max_agents: usize,
     /// pokretla modeli opencode (z models.json)
     pub(crate) caps: Arc<HashMap<String, ModelCaps>>,
+    /// domyslny silnik subagentow (None = ten sam co rozmowa)
+    pub(crate) sub_engine: Option<EngineSpec>,
+    /// tryb planer -> wykonawca: planer (None = silnik rozmowy) i recenzent (None = bez recenzji)
+    pub(crate) planner: Option<EngineSpec>,
+    pub(crate) reviewer: Option<EngineSpec>,
+    pub(crate) rounds: usize,
+    /// silniki, ktore agent moze wybierac przy delegacji
+    pub(crate) engines: Vec<String>,
 }
 
 /// Skutki zdarzen rozmowy, ktore obsluguje aplikacja (maskotka, panel boczny).
@@ -192,6 +201,11 @@ pub(crate) struct Conv {
     pub(crate) effort: String,
     /// `--thinking`: pokazuj bloki rozumowania
     pub(crate) show_thinking: bool,
+    /// tryb pracy: solo, planer -> wykonawca (-> recenzent), orkiestrator
+    pub(crate) mode: Mode,
+    /// drzewo zadan rozmowy (tury i ich podzadania)
+    pub(crate) tasks: Vec<TaskInfo>,
+    pub(crate) turn_no: usize,
     pub(crate) agent: String,
     pub(crate) messages: Vec<Message>,
     pub(crate) busy: bool,
@@ -260,6 +274,9 @@ impl Conv {
             model: model.to_string(),
             effort: effort.to_string(),
             show_thinking: true,
+            mode: Mode::Solo,
+            tasks: Vec::new(),
+            turn_no: 0,
             agent: agent.to_string(),
             messages: Vec::new(),
             busy: false,
@@ -365,6 +382,8 @@ impl Conv {
         self.tokens_total = (0, 0);
         self.cost_total = 0.0;
         self.ctx_used = 0;
+        self.tasks.clear();
+        self.turn_no = 0;
         self.err_banner = None;
         self.loading_history = false;
     }
@@ -457,6 +476,7 @@ impl Conv {
             }
         }
         self.err_banner = None;
+        let first_line = truncate(display.lines().next().unwrap_or("").trim(), 60);
         self.messages.push(Message::user(display));
         self.messages.push(Message::empty_assistant());
         self.busy = true;
@@ -471,7 +491,21 @@ impl Conv {
             drop(tx);
             return; // testy kolejki: bez prawdziwego silnika (zdarzenia wstrzykuje test)
         }
-        if web::is_web(&self.engine) {
+        // tura w drzewie zadan i ustawienia delegacji (subagenci, druga opinia)
+        let mode = if self.compacting { Mode::Solo } else { self.mode };
+        self.turn_no += 1;
+        let deleg = Deleg {
+            default: opts.sub_engine.clone(),
+            engines: opts.engines.clone(),
+            max_agents: opts.max_agents,
+            approve: opts.approve && self.agent != "plan",
+            agent: self.agent.clone(),
+            parent: None,
+            prefix: String::new(),
+        };
+        let orchestrator = (mode == Mode::Orkiestra).then(|| orchestra::orchestrator_prompt(&opts.engines, opts.max_agents));
+        let task = text.clone();
+        let exec = if web::is_web(&self.engine) {
             // kanal z innej strony (silnik zmieniony w pustej rozmowie) - oddaj go
             if self.chan.as_deref().map_or(false, |c| web::chan_site(c) != self.engine) {
                 if let Some(c) = self.chan.take() {
@@ -493,6 +527,10 @@ impl Conv {
                     text
                 }
             };
+            let text = match &orchestrator {
+                Some(o) => format!("{o}\n\n{text}"),
+                None => text,
+            };
             let agent_changed = self.ds_primed.as_deref() != Some(self.agent.as_str());
             let reprime = !agent_changed && self.ds_since_prime > web::REPRIME_CHARS;
             let req = web::DsRequest {
@@ -511,34 +549,58 @@ impl Conv {
                 max_agents: opts.max_agents,
                 chan,
                 thinking: self.web_thinking,
+                deleg: deleg.clone(),
                 ..Default::default()
             };
             self.ds_goto = false;
             self.ds_started = true;
             self.ds_primed = Some(self.agent.clone());
-            self.save();
-            self.run = Some(web::spawn_run(req, tx));
-            return;
-        }
-        // wariant, ktorego model nie ma (np. po zmianie modelu w kolejce), nie idzie do opencode
-        if let Some(c) = &caps {
-            if !self.effort.is_empty() && !c.variants().contains(&self.effort) {
-                self.effort.clear();
+            orchestra::Exec::Web(req)
+        } else {
+            // wariant, ktorego model nie ma (np. po zmianie modelu w kolejce), nie idzie do opencode
+            if let Some(c) = &caps {
+                if !self.effort.is_empty() && !c.variants().contains(&self.effort) {
+                    self.effort.clear();
+                }
             }
-        }
-        self.fresh_session = self.session_id.is_none();
-        self.rejected = None;
-        let req = RunRequest {
-            text,
-            session: self.session_id.clone(),
-            model: self.effective_model(),
-            agent: if self.agent.trim().is_empty() { None } else { Some(self.agent.clone()) },
-            cwd: PathBuf::from(&self.cwd),
-            thinking: self.show_thinking,
-            files: paths,
+            self.fresh_session = self.session_id.is_none();
+            self.rejected = None;
+            // ukryte instrukcje (wycinane z historii): delegacja na poczatku sesji, tryb orkiestratora
+            let own = EngineSpec::of_conv(&self.engine, self.effective_model());
+            let mut head = String::new();
+            if self.session_id.is_none() || orchestrator.is_some() {
+                head.push_str(&orchestra::opencode_prefix(&deleg, &own));
+            }
+            if let Some(o) = &orchestrator {
+                head.push_str(&orchestra::hidden(o));
+            }
+            orchestra::Exec::Opencode(RunRequest {
+                text: format!("{head}{text}"),
+                session: self.session_id.clone(),
+                model: self.effective_model(),
+                agent: if self.agent.trim().is_empty() { None } else { Some(self.agent.clone()) },
+                cwd: PathBuf::from(&self.cwd),
+                thinking: self.show_thinking,
+                files: paths,
+                archived: false,
+            })
         };
+        let own = EngineSpec::of_conv(&self.engine, self.effective_model());
+        let root = TaskInfo::new(format!("t{}", self.turn_no), None, own.label(), format!("tura {}: {first_line}", self.turn_no));
         self.save();
-        self.run = Some(spawn_run(req, tx));
+        self.run = Some(orchestra::spawn_turn(
+            orchestra::Turn {
+                exec,
+                mode,
+                planner: opts.planner.clone(),
+                reviewer: opts.reviewer.clone(),
+                rounds: opts.rounds,
+                task,
+                deleg,
+                root,
+            },
+            tx,
+        ));
     }
 
     /// Przerywa biezaca odpowiedz (zabija proces opencode / anuluje zadanie na stronie).
@@ -709,6 +771,16 @@ impl Conv {
                 }
                 Engine::DsChatUrl(u) => {
                     self.ds_chat_url = Some(u);
+                }
+                Engine::Task(t) => {
+                    match self.tasks.iter_mut().find(|x| x.id == t.id) {
+                        Some(x) => *x = t,
+                        None => self.tasks.push(t),
+                    }
+                    // dlugie rozmowy: drzewo trzyma ostatnie wezly
+                    if self.tasks.len() > 400 {
+                        self.tasks.drain(..self.tasks.len() - 400);
+                    }
                 }
                 Engine::Status(s) => {
                     if !self.stopped {
@@ -949,6 +1021,8 @@ impl Conv {
             session: self.session_id.clone(),
             chat_url: self.ds_chat_url.clone(),
             messages,
+            mode: self.mode,
+            tasks: self.tasks.clone(),
         };
         match chats::save(&chat) {
             Ok(()) => true,
@@ -997,6 +1071,14 @@ impl Conv {
         self.reset_view();
         self.chat_id = Some(c.id);
         self.created = c.created;
+        self.mode = c.mode;
+        // wezly przerwane zamknieciem aplikacji nie "pracuja" juz
+        self.tasks = c
+            .tasks
+            .into_iter()
+            .map(|t| if matches!(t.status.as_str(), "running" | "pending") { t.finish("cancelled") } else { t })
+            .collect();
+        self.turn_no = self.tasks.iter().filter(|t| t.parent.is_none()).count();
         self.ds_goto = c.chat_url.is_some();
         // bez adresu czatu zaczynamy nowy czat na stronie (poprzednia tresc jest tylko w OctoCode)
         self.ds_started = c.chat_url.is_some();
@@ -1036,7 +1118,7 @@ mod tests {
     use super::*;
 
     fn opts() -> RunOpts {
-        RunOpts { approve: false, max_agents: 3, caps: Default::default() }
+        RunOpts { approve: false, max_agents: 3, ..Default::default() }
     }
 
     /// Konczy biezaca odpowiedz atrapy silnika zdarzeniem Done.
