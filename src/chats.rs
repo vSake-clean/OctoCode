@@ -1,5 +1,6 @@
-//! Zapis rozmow z DeepSeekiem: jeden plik JSON na rozmowe w
-//! ~/.local/share/octocode/deepseek/<id>.json (id = "ds_<unix_ms>").
+//! Zapis rozmow OctoCode (kazdy silnik): jeden plik JSON na rozmowe w
+//! ~/.local/share/octocode/chats/<id>.json (id = "oc_<unix_ms>"). Starsze rozmowy DeepSeek
+//! leza w ~/.local/share/octocode/deepseek/ds_<unix_ms>.json i nadal sa czytane.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -26,6 +27,11 @@ pub struct SavedMsg {
     pub tools: Vec<SavedTool>,
 }
 
+/// Rozmowy bez pola `engine` pochodza ze starszych wersji, w ktorych zapisywal sie tylko DeepSeek.
+fn legacy_engine() -> String {
+    "deepseek".into()
+}
+
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct SavedChat {
     pub id: String,
@@ -34,6 +40,15 @@ pub struct SavedChat {
     pub updated: i64,
     pub cwd: String,
     pub agent: String,
+    #[serde(default = "legacy_engine")]
+    pub engine: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub effort: String,
+    /// sesja opencode (kontynuacja przez `-s`)
+    #[serde(default)]
+    pub session: Option<String>,
     /// adres czatu na chat.deepseek.com - dzieki niemu mozna kontynuowac rozmowe
     #[serde(default)]
     pub chat_url: Option<String>,
@@ -48,19 +63,40 @@ pub struct Head {
     pub title: String,
     pub updated: i64,
     pub cwd: String,
+    #[serde(default = "legacy_engine")]
+    pub engine: String,
+    #[serde(default)]
+    pub session: Option<String>,
 }
 
-pub fn dir() -> PathBuf {
-    if let Ok(d) = std::env::var("OCTOCODE_DS_DIR") {
+fn data_dir(env: &str, name: &str) -> PathBuf {
+    if let Ok(d) = std::env::var(env) {
         return PathBuf::from(d);
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".local/share/octocode/deepseek")
+    PathBuf::from(home).join(".local/share/octocode").join(name)
 }
 
-/// id musi byc bezpieczna nazwa pliku ("ds_" + cyfry).
-fn valid_id(id: &str) -> bool {
-    id.starts_with("ds_") && id[3..].chars().all(|c| c.is_ascii_digit()) && id.len() > 3
+/// Katalog starszych rozmow DeepSeek (ds_*).
+fn legacy_dir() -> PathBuf {
+    data_dir("OCTOCODE_DS_DIR", "deepseek")
+}
+
+/// Katalog rozmow OctoCode (oc_*).
+fn chats_dir() -> PathBuf {
+    data_dir("OCTOCODE_CHATS_DIR", "chats")
+}
+
+fn path_of(id: &str) -> PathBuf {
+    let d = if id.starts_with("ds_") { legacy_dir() } else { chats_dir() };
+    d.join(format!("{id}.json"))
+}
+
+/// id musi byc bezpieczna nazwa pliku ("oc_" albo "ds_" + cyfry).
+pub fn valid_id(id: &str) -> bool {
+    (id.starts_with("oc_") || id.starts_with("ds_"))
+        && id.len() > 3
+        && id[3..].chars().all(|c| c.is_ascii_digit())
 }
 
 pub fn now_secs() -> i64 {
@@ -69,7 +105,7 @@ pub fn now_secs() -> i64 {
 
 pub fn new_id() -> String {
     let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    format!("ds_{ms}")
+    format!("oc_{ms}")
 }
 
 /// Zapis atomowy (plik tymczasowy + rename), zeby crash nie zostawil uciętego JSON-a.
@@ -77,10 +113,11 @@ pub fn save(chat: &SavedChat) -> std::io::Result<()> {
     if !valid_id(&chat.id) {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "zle id"));
     }
-    let d = dir();
-    std::fs::create_dir_all(&d)?;
-    let path = d.join(format!("{}.json", chat.id));
-    let tmp = d.join(format!("{}.json.tmp", chat.id));
+    let path = path_of(&chat.id);
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_vec(chat).map_err(std::io::Error::other)?)?;
     std::fs::rename(tmp, path)
 }
@@ -89,20 +126,21 @@ pub fn load(id: &str) -> Option<SavedChat> {
     if !valid_id(id) {
         return None;
     }
-    let s = std::fs::read_to_string(dir().join(format!("{id}.json"))).ok()?;
+    let s = std::fs::read_to_string(path_of(id)).ok()?;
     serde_json::from_str(&s).ok()
 }
 
 pub fn delete(id: &str) {
     if valid_id(id) {
-        let _ = std::fs::remove_file(dir().join(format!("{id}.json")));
+        let _ = std::fs::remove_file(path_of(id));
     }
 }
 
 /// Wszystkie rozmowy, od najnowszej.
 pub fn list() -> Vec<Head> {
-    let mut v: Vec<Head> = std::fs::read_dir(dir())
-        .into_iter()
+    let mut v: Vec<Head> = [chats_dir(), legacy_dir()]
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
         .flatten()
         .flatten()
         .filter(|e| e.path().extension().map_or(false, |x| x == "json"))
@@ -139,6 +177,12 @@ pub fn local_offset_secs() -> i64 {
     0
 }
 
+/// Jak `local_offset_secs`, ale liczone raz na uruchomienie (panel boczny pyta co klatke).
+pub fn local_offset_secs_cached() -> i64 {
+    static OFF: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *OFF.get_or_init(local_offset_secs)
+}
+
 /// Data w formacie z `opencode session list` ("11/14/2023, 22:13:20"), by dzialalo grupowanie dat.
 pub fn date_string(unix: i64, offset: i64) -> String {
     let t = unix + offset;
@@ -162,7 +206,9 @@ mod tests {
     #[test]
     fn rejects_bad_ids() {
         assert!(valid_id("ds_123"));
+        assert!(valid_id("oc_123"));
         assert!(!valid_id("ds_"));
+        assert!(!valid_id("oc_12a"));
         assert!(!valid_id("../etc/passwd"));
         assert!(!valid_id("ds_1/../x"));
         assert!(load("../../etc/passwd").is_none());
@@ -171,7 +217,8 @@ mod tests {
     #[test]
     fn save_load_list_delete_roundtrip() {
         let d = std::env::temp_dir().join(format!("octo-ds-test-{}", std::process::id()));
-        std::env::set_var("OCTOCODE_DS_DIR", &d);
+        std::env::set_var("OCTOCODE_DS_DIR", d.join("legacy"));
+        std::env::set_var("OCTOCODE_CHATS_DIR", d.join("chats"));
         let mk = |id: &str, updated: i64| SavedChat {
             id: id.into(),
             title: format!("t{id}"),
@@ -179,6 +226,10 @@ mod tests {
             updated,
             cwd: "/tmp".into(),
             agent: "build".into(),
+            engine: "deepseek".into(),
+            model: String::new(),
+            effort: String::new(),
+            session: None,
             chat_url: Some("https://chat.deepseek.com/a/chat/s/abc".into()),
             messages: vec![
                 SavedMsg { user: true, content: "czesc".into(), ..Default::default() },
@@ -198,15 +249,25 @@ mod tests {
         };
         save(&mk("ds_1", 100)).unwrap();
         save(&mk("ds_2", 200)).unwrap();
+        let mut oc = mk("oc_3", 300);
+        oc.engine = "opencode".into();
+        oc.session = Some("ses_abc".into());
+        save(&oc).unwrap();
+        assert!(d.join("chats/oc_3.json").exists() && d.join("legacy/ds_1.json").exists());
         let l = list();
-        assert_eq!(l.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), vec!["ds_2", "ds_1"]);
+        assert_eq!(l.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), vec!["oc_3", "ds_2", "ds_1"]);
+        assert_eq!(l[0].session.as_deref(), Some("ses_abc"));
+        assert_eq!(l[1].engine, "deepseek");
+        // plik ze starszej wersji (bez engine) czyta sie jako DeepSeek
+        std::fs::write(d.join("legacy/ds_9.json"), r#"{"id":"ds_9","title":"x","created":1,"updated":1,"cwd":"/","agent":"nyx"}"#).unwrap();
+        assert_eq!(load("ds_9").unwrap().engine, "deepseek");
         let c = load("ds_1").unwrap();
         assert_eq!(c.messages.len(), 2);
         assert_eq!(c.messages[1].tools[0].input["command"], "ls");
         assert_eq!(c.chat_url.as_deref(), Some("https://chat.deepseek.com/a/chat/s/abc"));
         delete("ds_1");
         assert!(load("ds_1").is_none());
-        assert_eq!(list().len(), 1);
+        assert_eq!(list().len(), 3);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -363,8 +363,9 @@ pub enum Meta {
     Sessions(Vec<SessionInfo>),
     /// Mapa "provider/model" -> lista dostepnych effortow (pusta = model nie ma efortu).
     Efforts(HashMap<String, Vec<String>>),
-    History(Vec<HistMsg>),
-    HistoryError(String),
+    /// Historia sesji dla rozmowy o danym uid.
+    History(u64, Vec<HistMsg>),
+    HistoryError(u64, String),
     /// Wynik `opencode session delete` (Ok(id) albo blad).
     Deleted(Result<String, String>),
 }
@@ -481,8 +482,8 @@ pub fn fetch_meta(cwd: PathBuf, tx: Sender<Meta>) {
     });
 }
 
-/// Wczytuje historie wiadomosci sesji (`opencode session export <id>`).
-pub fn fetch_history(id: String, cwd: PathBuf, tx: Sender<Meta>) {
+/// Wczytuje historie wiadomosci sesji (`opencode session export <id>`) dla rozmowy `uid`.
+pub fn fetch_history(id: String, cwd: PathBuf, tx: Sender<Meta>, uid: u64) {
     thread::spawn(move || {
         let bin = opencode_bin();
         // Eksport do pliku, nie do potoku: przy duzych sesjach opencode konczy
@@ -495,7 +496,7 @@ pub fn fetch_history(id: String, cwd: PathBuf, tx: Sender<Meta>) {
         let file = match std::fs::File::create(&tmp) {
             Ok(f) => f,
             Err(e) => {
-                let _ = tx.send(Meta::HistoryError(format!("export nieudany: {e}")));
+                let _ = tx.send(Meta::HistoryError(uid, format!("export nieudany: {e}")));
                 return;
             }
         };
@@ -513,17 +514,18 @@ pub fn fetch_history(id: String, cwd: PathBuf, tx: Sender<Meta>) {
             Ok(s) => {
                 match parse_history(&s) {
                     Some(msgs) => {
-                        let _ = tx.send(Meta::History(msgs));
+                        let _ = tx.send(Meta::History(uid, msgs));
                     }
                     None => {
                         let _ = tx.send(Meta::HistoryError(
+                            uid,
                             "nie udalo sie odczytac historii sesji".into(),
                         ));
                     }
                 }
             }
             Err(e) => {
-                let _ = tx.send(Meta::HistoryError(format!("export nieudany: {e}")));
+                let _ = tx.send(Meta::HistoryError(uid, format!("export nieudany: {e}")));
             }
         }
     });

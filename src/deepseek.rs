@@ -52,8 +52,9 @@ struct Reply {
     rev: u64,
 }
 
-/// Kanaly: "main" (glowny czat) i "sub1".."sub3" (karty subagentow). Kazda karta
-/// DeepSeek odpytuje most jako jeden kanal i dostaje tylko jego zadania.
+/// Kanaly: "main" (pierwsza rozmowa), "c1".."c50" (kolejne rozmowy prowadzone naraz) i
+/// "sub1".."sub50" (karty subagentow). Kazda karta DeepSeek odpytuje most jako jeden kanal
+/// i dostaje tylko jego zadania.
 #[derive(Default)]
 struct State {
     next_id: u64,
@@ -71,6 +72,8 @@ struct State {
     /// kolejnymi wyslanymi zadaniami; rozszerzenie zglasza limit (/ratelimit), odstep rosnie
     gap_ms: u64,
     last_dispatch: Option<Instant>,
+    /// kanaly przydzielone rozmowom i subagentom (zeby dwie prace nie dzielily jednej karty)
+    in_use: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -97,12 +100,18 @@ pub fn bridge() -> Arc<Bridge> {
 const BASE_GAP_MS: u64 = if cfg!(test) { 20 } else { 2500 };
 const MAX_GAP_MS: u64 = 30_000;
 
+/// Numer kanalu "c<N>" / "sub<N>" (1..=MAX_AGENTS, bez zer wiodacych).
+fn chan_num(c: &str, prefix: &str) -> Option<usize> {
+    let n = c.strip_prefix(prefix)?;
+    if n.is_empty() || n.len() > 2 || n.starts_with('0') || !n.chars().all(|ch| ch.is_ascii_digit()) {
+        return None;
+    }
+    n.parse::<usize>().ok().filter(|n| (1..=MAX_AGENTS).contains(n))
+}
+
 /// Dozwolone nazwy kanalow (cokolwiek innego = "main").
 fn valid_chan(c: &str) -> bool {
-    c == "main"
-        || c.strip_prefix("sub")
-            .and_then(|n| n.parse::<u8>().ok())
-            .map_or(false, |n| (1..=MAX_AGENTS as u8).contains(&n) && !c.starts_with("sub0") && c.len() <= 5)
+    c == "main" || chan_num(c, "c").is_some() || chan_num(c, "sub").is_some()
 }
 
 impl Bridge {
@@ -189,9 +198,32 @@ impl Bridge {
         self.cv.notify_all();
     }
 
-    fn release(&self, chan: &str) {
+    /// Przydziela wolny kanal: rozmowie ("c") najpierw "main", potem "c1".."c50";
+    /// subagentowi ("sub") "sub1".."sub50". Gdy wszystko zajete - ostatni numer (wspoldzielony).
+    pub fn acquire(&self, kind: &str) -> String {
         let mut g = self.lock();
-        g.release.insert(chan.to_string());
+        let prefix = if kind == "sub" { "sub" } else { "c" };
+        let mut names: Vec<String> = Vec::new();
+        if prefix == "c" {
+            names.push("main".into());
+        }
+        names.extend((1..=MAX_AGENTS).map(|n| format!("{prefix}{n}")));
+        let name = names
+            .iter()
+            .find(|n| !g.in_use.contains(*n))
+            .cloned()
+            .unwrap_or_else(|| names.last().unwrap().clone());
+        g.in_use.insert(name.clone());
+        name
+    }
+
+    /// Zwalnia kanal; `close` = zamknij tez jego karte (nigdy karty "main").
+    pub fn free(&self, chan: &str, close: bool) {
+        let mut g = self.lock();
+        g.in_use.remove(chan);
+        if close && chan != "main" {
+            g.release.insert(chan.to_string());
+        }
         self.cv.notify_all();
     }
 
@@ -233,7 +265,7 @@ impl Bridge {
                 .keys()
                 .filter(|c| {
                     c.as_str() != chan
-                        && c.starts_with("sub")
+                        && c.as_str() != "main"
                         && g.last_poll.get(*c).map_or(true, |t| t.elapsed() > Duration::from_secs(30))
                         && g.spawned.get(*c).map_or(true, |t| t.elapsed() > Duration::from_secs(120))
                 })
@@ -878,12 +910,16 @@ fn run_subagents(
         let _ = tx.send(chip(i, s));
     }
 
+    // kanaly kart subagentow z puli mostu (inne rozmowy moga miec wlasnych subagentow naraz)
+    let b = bridge();
+    let chans: Vec<String> = (0..workers).map(|_| b.acquire("sub")).collect();
     let (etx, erx) = channel::<(usize, Engine)>();
     let next = std::sync::atomic::AtomicUsize::new(0);
     thread::scope(|sc| {
         for w in 0..workers {
             let etx = etx.clone();
             let next = &next;
+            let chan = chans[w].clone();
             sc.spawn(move || loop {
                 if cancel.load(Ordering::SeqCst) {
                     break;
@@ -902,7 +938,7 @@ fn run_subagents(
                     send_prompt: true,
                     approve: req.approve,
                     sub: true,
-                    chan: format!("sub{}", w + 1),
+                    chan: chan.clone(),
                     ..Default::default()
                 };
                 sc.spawn(move || {
@@ -986,10 +1022,9 @@ fn run_subagents(
             let _ = tx.send(chip(i, s));
         }
     }
-    // zamknij nadmiarowe karty subagentow (zostaje KEEP_TABS do ponownego uzycia)
-    let b = bridge();
-    for w in KEEP_TABS..workers {
-        b.release(&format!("sub{}", w + 1));
+    // zwolnij kanaly; karty ponad KEEP_TABS zamknij (sub1..sub3 zostaja do ponownego uzycia)
+    for c in &chans {
+        b.free(c, chan_num(c, "sub").map_or(true, |n| n > KEEP_TABS));
     }
 
     let per = (REPORT_BUDGET / n.max(1)).clamp(600, 6000);
@@ -1692,7 +1727,7 @@ mod tests {
         }
         // porzadki testu: zamknij tez karty, ktore zostaja miedzy zleceniami
         for c in 1..=KEEP_TABS {
-            bridge().release(&format!("sub{c}"));
+            bridge().free(&format!("sub{c}"), true);
         }
         let got = ext.join().unwrap();
         let report = got.iter().find(|g| g.contains("[WYNIK SUBAGENTA #1]")).expect("brak raportu");
@@ -1730,6 +1765,16 @@ mod tests {
         assert_eq!(subagent_blocks(t), vec!["zrob A\nwiecej", "B"]);
         assert_eq!(bash_blocks(t), vec!["ls"]);
         assert!(valid_chan("main") && valid_chan("sub1") && valid_chan("sub50") && !valid_chan("sub51") && !valid_chan("sub0") && !valid_chan("sub05") && !valid_chan("sub") && !valid_chan("../x") && !valid_chan(""));
+        assert!(valid_chan("c1") && valid_chan("c50") && !valid_chan("c0") && !valid_chan("c51") && !valid_chan("c") && !valid_chan("cx"));
+        // przydzial kanalow: rozmowy najpierw main, potem c1; subagenci sub1, sub2; zwolniony wraca do puli
+        let b = Bridge::default();
+        assert_eq!((b.acquire("c"), b.acquire("c"), b.acquire("sub"), b.acquire("sub")), ("main".into(), "c1".into(), "sub1".into(), "sub2".into()));
+        b.free("main", true);
+        assert!(!b.lock().release.contains("main"), "karty main nigdy nie zamykamy");
+        assert_eq!(b.acquire("c"), "main");
+        b.free("sub1", true);
+        assert!(b.lock().release.contains("sub1"));
+        assert_eq!(b.acquire("sub"), "sub1");
         assert!(!protocol("/tmp", true).contains("```subagent"));
         assert!(protocol("/tmp", false).contains("```subagent"));
     }
