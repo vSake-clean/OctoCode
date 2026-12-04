@@ -16,6 +16,8 @@ impl OctoApp {
             )
             .show(ctx, |ui| {
                 ui.set_width(420.0);
+                // okno jest wysokie - przewijane, gdy nie miesci sie na ekranie
+                egui::ScrollArea::vertical().max_height(ctx.screen_rect().height() - 120.0).show(ui, |ui| {
                 ui.label(
                     RichText::new("Model, agenta i effort wybierasz nad polem wpisywania.")
                         .size(12.0)
@@ -49,6 +51,10 @@ impl OctoApp {
                     self.persist();
                 }
                 ui.add_space(16.0);
+                if self.instructions_settings(ui) {
+                    self.persist();
+                }
+                ui.add_space(16.0);
                 ui.horizontal(|ui| {
                     let ok = std::path::Path::new(self.cwd_edit.trim()).is_dir();
                     if accent_button(ui, "Zapisz", false).clicked() && ok {
@@ -62,7 +68,11 @@ impl OctoApp {
                             .color(theme::TEXT_MUTED),
                     );
                 });
+                });
             });
+        if !open {
+            self.octo_edit = None; // przy nastepnym otwarciu wczytaj plik od nowa
+        }
         self.show_settings = open;
     }
 
@@ -115,6 +125,78 @@ impl OctoApp {
 }
 
 impl OctoApp {
+    /// Wlasne instrukcje (OCTO.md jak CLAUDE.md) i sejf Obsidian.
+    fn instructions_settings(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed = false;
+        let global = custom::global_instructions();
+        ui.label(RichText::new("Instrukcje").strong());
+        ui.label(
+            RichText::new(format!(
+                "jak CLAUDE.md: kazdy agent (takze subagenci) dostaje {} i OCTO.md z katalogu projektu; strony web takze AGENTS.md / CLAUDE.md",
+                custom::tilde(&global)
+            ))
+            .size(11.5)
+            .color(theme::TEXT_MUTED),
+        );
+        ui.add_space(4.0);
+        let text = self.octo_edit.get_or_insert_with(|| std::fs::read_to_string(&global).unwrap_or_default());
+        ui.add(
+            egui::TextEdit::multiline(text)
+                .hint_text("np. Odpowiadaj po polsku. Przed commitem uruchom testy.")
+                .desired_rows(4)
+                .desired_width(f32::INFINITY)
+                .font(egui::FontId::monospace(12.5)),
+        );
+        let mut msg: Option<String> = None;
+        ui.horizontal(|ui| {
+            if ui.button("Zapisz instrukcje").clicked() {
+                let body = self.octo_edit.clone().unwrap_or_default();
+                let res = global
+                    .parent()
+                    .map_or(Ok(()), std::fs::create_dir_all)
+                    .and_then(|_| std::fs::write(&global, body));
+                msg = Some(match res {
+                    Ok(()) => format!("zapisano {}", custom::tilde(&global)),
+                    Err(e) => format!("nie zapisano instrukcji: {e}"),
+                });
+            }
+            let proj = std::path::Path::new(&self.cwd).join("OCTO.md");
+            let label = if proj.is_file() { "otworz OCTO.md projektu" } else { "utworz OCTO.md projektu" };
+            if ui.button(label).on_hover_text(proj.display().to_string()).clicked() {
+                if !proj.exists() {
+                    let _ = std::fs::write(&proj, "# Instrukcje dla agentow AI\n\n");
+                }
+                let _ = std::process::Command::new("xdg-open").arg(&proj).spawn();
+                msg = Some(format!("otwieram {}", custom::tilde(&proj)));
+            }
+        });
+        if let Some(m) = msg {
+            self.say(m);
+        }
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Sejf Obsidian").strong());
+            changed |= ui.checkbox(&mut self.vault_on, "wlaczony").on_hover_text("/sejf on|off|sciezka").changed();
+        });
+        ui.label(
+            RichText::new("agenci szukaja w nim wiedzy (grep, find), tworza notatki z frontmatter i [[linkami]], uzupelniaja je bez nadpisywania; .obsidian/ nietykalny")
+                .size(11.5)
+                .color(theme::TEXT_MUTED),
+        );
+        ui.add_enabled_ui(self.vault_on, |ui| {
+            changed |= ui
+                .add(egui::TextEdit::singleline(&mut self.vault_path).desired_width(f32::INFINITY))
+                .changed();
+        });
+        let p = std::path::Path::new(self.vault_path.trim());
+        if self.vault_on && !p.is_dir() {
+            ui.label(RichText::new("taki katalog nie istnieje").size(11.5).color(Color32::from_rgb(0xFF, 0x8A, 0x8A)));
+        } else if self.vault_on && !p.join(".obsidian").is_dir() {
+            ui.label(RichText::new("brak .obsidian/ - to na pewno sejf Obsidian?").size(11.5).color(theme::TEXT_MUTED));
+        }
+        changed
+    }
+
     /// Zmiana modelu lub silnika po bledach: lancuch zapasowy i progi.
     fn fallback_settings(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;

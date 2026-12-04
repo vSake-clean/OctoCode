@@ -176,6 +176,8 @@ pub(crate) struct RunOpts {
     pub(crate) engines: Vec<String>,
     /// automatyczna zmiana silnika po bledach
     pub(crate) fallback: fallback::Policy,
+    /// sejf Obsidian (sciezka, gdy wlaczony) - instrukcje dla agentow
+    pub(crate) vault: Option<String>,
 }
 
 /// Skutki zdarzen rozmowy, ktore obsluguje aplikacja (maskotka, panel boczny).
@@ -524,6 +526,11 @@ impl Conv {
             agent: self.agent.clone(),
             parent: None,
             prefix: String::new(),
+            // instrukcje uzytkownika czytane przy kazdej wysylce (edycja OCTO.md dziala od razu)
+            extra: orchestra::Extra {
+                web: custom::instructions_block(std::path::Path::new(&self.cwd), true, opts.vault.as_deref()),
+                oc: custom::instructions_block(std::path::Path::new(&self.cwd), false, opts.vault.as_deref()),
+            },
         };
         let orchestrator = (mode == Mode::Orkiestra).then(|| orchestra::orchestrator_prompt(&opts.engines, opts.max_agents));
         let task = text.clone();
@@ -600,6 +607,9 @@ impl Conv {
             }
             if self.session_id.is_none() || orchestrator.is_some() {
                 head.push_str(&orchestra::opencode_prefix(&deleg, &own));
+            }
+            if self.session_id.is_none() && !deleg.extra.oc.is_empty() {
+                head.push_str(&orchestra::hidden(&deleg.extra.oc));
             }
             if let Some(o) = &orchestrator {
                 head.push_str(&orchestra::hidden(o));

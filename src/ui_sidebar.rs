@@ -172,6 +172,15 @@ impl OctoApp {
             self.cwd_edit = self.cwd.clone();
             self.show_settings = true;
         }
+        // sejf Obsidian: agenci dostaja instrukcje, by z niego korzystac
+        if self.vault_on {
+            let name = std::path::Path::new(&self.vault_path)
+                .file_name()
+                .map_or_else(|| self.vault_path.clone(), |n| n.to_string_lossy().to_string());
+            ui.add_space(2.0);
+            ui.label(RichText::new(format!("sejf: {name}")).size(11.0).color(theme::TEXT_MUTED))
+                .on_hover_text(format!("{}\n/sejf off wylacza", self.vault_path));
+        }
         ui.add_space(2.0);
         if list_row(ui, "Ustawienia", self.show_settings, 30.0).clicked() {
             self.cwd_edit = self.cwd.clone();

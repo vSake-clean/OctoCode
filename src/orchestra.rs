@@ -185,6 +185,15 @@ pub struct Deleg {
     pub parent: Option<String>,
     /// przedrostek id chipow (kolejne przebiegi w tej samej odpowiedzi nie nadpisuja sobie chipow)
     pub prefix: String,
+    /// instrukcje uzytkownika (OCTO.md, sejf) dla kazdego agenta, takze subagentow
+    pub extra: Extra,
+}
+
+/// Instrukcje uzytkownika osobno dla stron web (z AGENTS.md / CLAUDE.md) i opencode (czyta je sam).
+#[derive(Clone, Default, Debug)]
+pub struct Extra {
+    pub web: String,
+    pub oc: String,
 }
 
 /// Samodzielna tura na dowolnym silniku.
@@ -199,6 +208,8 @@ pub struct TaskReq<'a> {
     pub approve: bool,
     /// kanal karty (silniki web); None = przydziel na czas tury
     pub chan: Option<&'a str>,
+    /// instrukcje uzytkownika (OCTO.md, sejf)
+    pub extra: Extra,
 }
 
 /// Jedna samodzielna tura (subagent, druga opinia, planer, recenzent): nowy czat na stronie albo
@@ -223,6 +234,7 @@ pub fn run_task(spec: &EngineSpec, t: TaskReq, h: &RunHandle, on: &mut dyn FnMut
                     dry: t.dry,
                     sub: true,
                     chan: chan.clone(),
+                    deleg: Deleg { extra: t.extra.clone(), ..Default::default() },
                     ..Default::default()
                 };
                 let hh = h.clone();
@@ -236,8 +248,9 @@ pub fn run_task(spec: &EngineSpec, t: TaskReq, h: &RunHandle, on: &mut dyn FnMut
                 })
             }
             EngineSpec::Opencode(model) => {
+                let extra = if t.extra.oc.is_empty() { String::new() } else { hidden(&t.extra.oc) };
                 let req = RunRequest {
-                    text: t.text.clone(),
+                    text: format!("{extra}{}", t.text),
                     session: None,
                     model: model.clone(),
                     agent: Some(t.agent.clone()),
@@ -441,6 +454,7 @@ pub fn run_delegations(
                         prompt: !ask,
                         approve: d.approve,
                         chan: chan.as_deref(),
+                        extra: d.extra.clone(),
                     };
                     let etx2 = etx.clone();
                     let res = run_task(spec, treq, h, &mut |ev| {
@@ -826,7 +840,16 @@ fn run_turn(t: Turn, tx: &Sender<Engine>, h: &RunHandle) -> i32 {
         let _ = tx.send(Engine::Task(node.clone()));
         let _ = tx.send(phase_chip(&id, "planer", "running", &spec, &task, "pisze plan..."));
         let _ = tx.send(Engine::Status(format!("planer ({}) pisze plan...", spec.label())));
-        let treq = TaskReq { text: plan_prompt(&task), agent: "plan".into(), cwd: cwd.clone(), dry: true, prompt: true, approve: false, chan: None };
+        let treq = TaskReq {
+            text: plan_prompt(&task),
+            agent: "plan".into(),
+            cwd: cwd.clone(),
+            dry: true,
+            prompt: true,
+            approve: false,
+            chan: None,
+            extra: deleg.extra.clone(),
+        };
         match run_task(&spec, treq, h, &mut |_| {}) {
             Ok(p) if !p.trim().is_empty() => {
                 let _ = tx.send(phase_chip(&id, "planer", "completed", &spec, &task, &p));
@@ -878,6 +901,7 @@ fn run_turn(t: Turn, tx: &Sender<Engine>, h: &RunHandle) -> i32 {
                 prompt: true,
                 approve: deleg.approve,
                 chan: None,
+                extra: deleg.extra.clone(),
             };
             let review = match run_task(&rs, treq, h, &mut |_| {}) {
                 Ok(r) => r,
