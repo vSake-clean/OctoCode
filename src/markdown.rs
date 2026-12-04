@@ -506,6 +506,13 @@ pub fn highlight(code: &str, lang: &str) -> LayoutJob {
         return job;
     }
 
+    // zlecenia dla subagentow (```subagent qwen, ```ask) i zwykly tekst: bez podswietlania skladni
+    let first = lang.split_whitespace().next().unwrap_or("");
+    if matches!(first, "subagent" | "ask" | "text" | "txt" | "plain") {
+        put(&mut job, code, H_DEFAULT, false);
+        return job;
+    }
+
     let hash = hash_comments(&lang);
     let sql_like = matches!(lang.as_str(), "sql" | "lua" | "haskell" | "hs");
     let chars: Vec<char> = code.chars().collect();
@@ -617,6 +624,14 @@ pub fn highlight(code: &str, lang: &str) -> LayoutJob {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delegation_blocks_are_plain_text() {
+        let job = highlight("Zbadaj crate toml: API", "subagent qwen");
+        assert_eq!(job.sections.len(), 1);
+        assert_eq!(job.sections[0].format.color, H_DEFAULT);
+        assert!(highlight("fn main() {}", "rust").sections.len() > 1);
+    }
 
     #[test]
     fn splits_table_rows_with_escaped_pipe() {
