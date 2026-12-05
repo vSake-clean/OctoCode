@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "OctoCode Web Agent",
-  "version": "1.0",
+  "version": "1.1",
   "description": "Most OctoCode <-> czaty AI w przegladarce (DeepSeek, Qwen, Z.ai, ChatGPT, Kimi): przekazuje wiadomosci do czatu i odsyla odpowiedzi.",
   "browser_specific_settings": { "gecko": { "id": "deepseek-agent@vsake.local" } },
   "permissions": ["http://127.0.0.1:8767/*"],

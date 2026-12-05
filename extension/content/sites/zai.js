@@ -14,7 +14,14 @@
     msgSel: '.chat-assistant, .chat-user, [class*="user-message"]',
     skipSel: '.thinking-chain-container, .thinking-block, details[type], [class*="thinking-chain"]',
 
-    findInput: () => OCTO.$(["textarea#chat-input", "textarea"]),
+    // po zalogowaniu pole moze byc edytorem (Open WebUI: div#chat-input.ProseMirror)
+    findInput: () => OCTO.$([
+      "textarea#chat-input",
+      "#chat-input[contenteditable='true']",
+      ".ProseMirror[contenteditable='true']",
+      "[contenteditable='true'][role='textbox']",
+      "textarea",
+    ]),
     setText: (el, text) => OCTO.setInput(el, text),
     submit: (el, attempt) => OCTO.submitWith(el, ["#send-message-button"], attempt),
     messageNodes: () => OCTO.$$(".chat-assistant").map((m) => m.querySelector("#response-content-container") || m),

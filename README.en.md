@@ -62,6 +62,9 @@ OctoCode listens on `127.0.0.1:8767` and only accepts requests carrying the exte
 - Each command has a 60 s limit; after that it is killed and the chat gets `[TIMEOUT]` with partial output. The `pomin komende` chip kills only the current command.
 - The agent prompt goes in the first message and is re-sent after about 40,000 characters (sites trim the start of long chats).
 - The first conversation on a site uses the main tab; further ones get their own tabs.
+- The extension opens tabs itself, even when no chat tab is open in Firefox. A conversation tab becomes active; subagent tabs open in the background.
+- New tabs open on the domain you are logged in on (e.g. `www.kimi.ai` instead of `www.kimi.com`). OctoCode learns it from your open tab or from a successful reply and stores it in `~/.local/share/octocode/sites.json`.
+- When a tab cannot find the input box (not logged in, a consent popup), OctoCode says so in the status bar and stops with an error after 2 minutes.
 - The `myslenie` chip turns on the site's reasoning mode (e.g. DeepThink) where the site has one.
 
 **Installing the extension** (sources in `extension/`):

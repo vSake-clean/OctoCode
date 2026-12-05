@@ -49,6 +49,8 @@ pub struct Site {
     pub home: &'static str,
     /// poczatki adresow zapisanych czatow (tylko na takie rozszerzenie moze wrocic)
     chat_prefixes: &'static [&'static str],
+    /// domeny tej samej aplikacji (logowanie jest osobne dla kazdej, np. kimi.com i kimi.ai)
+    origins: &'static [&'static str],
 }
 
 pub const SITES: [Site; 5] = [
@@ -58,15 +60,31 @@ pub const SITES: [Site; 5] = [
         tag: "ds",
         home: "https://chat.deepseek.com/",
         chat_prefixes: &["https://chat.deepseek.com/a/chat/s/"],
+        origins: &["https://chat.deepseek.com"],
     },
-    Site { key: "qwen", name: "Qwen", tag: "qwen", home: "https://chat.qwen.ai/", chat_prefixes: &["https://chat.qwen.ai/c/"] },
-    Site { key: "zai", name: "Z.ai", tag: "z.ai", home: "https://chat.z.ai/", chat_prefixes: &["https://chat.z.ai/c/"] },
+    Site {
+        key: "qwen",
+        name: "Qwen",
+        tag: "qwen",
+        home: "https://chat.qwen.ai/",
+        chat_prefixes: &["https://chat.qwen.ai/c/"],
+        origins: &["https://chat.qwen.ai"],
+    },
+    Site {
+        key: "zai",
+        name: "Z.ai",
+        tag: "z.ai",
+        home: "https://chat.z.ai/",
+        chat_prefixes: &["https://chat.z.ai/c/"],
+        origins: &["https://chat.z.ai"],
+    },
     Site {
         key: "chatgpt",
         name: "ChatGPT",
         tag: "gpt",
         home: "https://chatgpt.com/",
         chat_prefixes: &["https://chatgpt.com/c/", "https://chatgpt.com/g/"],
+        origins: &["https://chatgpt.com"],
     },
     Site {
         key: "kimi",
@@ -79,6 +97,7 @@ pub const SITES: [Site; 5] = [
             "https://www.kimi.ai/chat/",
             "https://kimi.ai/chat/",
         ],
+        origins: &["https://www.kimi.com", "https://kimi.com", "https://www.kimi.ai", "https://kimi.ai"],
     },
 ];
 
@@ -151,6 +170,29 @@ struct State {
     first_contact: Option<Instant>,
     /// kanaly przydzielone rozmowom i subagentom (zeby dwie prace nie dzielily jednej karty)
     in_use: HashSet<String>,
+    /// domena, pod ktora uzytkownik korzysta ze strony (site -> "https://www.kimi.ai"); nowe karty
+    /// otwieramy pod nia, bo logowanie jest osobne dla kazdej domeny
+    origins: HashMap<String, String>,
+    /// ostatni /tabs z tla rozszerzenia (Firefox z rozszerzeniem dziala, nawet bez kart czatow)
+    ext_seen: Option<Instant>,
+    /// karty otwarte, ale bez pola do pisania (logowanie, okienko): kanal -> (od kiedy, ostatni ping)
+    no_input: HashMap<String, (Instant, Instant)>,
+}
+
+/// Po tylu sekundach od pierwszego kontaktu wiadomo, ze karty, ktore mialy sie odezwac, juz to
+/// zrobily (karty ponawiaja /poll co 3 s, zajete wysylaja /ping co 10 s).
+const SETTLE: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(12) };
+
+/// Plik z zapamietanymi domenami stron.
+fn origins_file() -> PathBuf {
+    crate::util::state_path().join("sites.json")
+}
+
+/// Domena z adresu ("https://www.kimi.ai/chat/1" -> "https://www.kimi.ai").
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    (!host.is_empty()).then(|| format!("{scheme}://{host}"))
 }
 
 #[derive(Default)]
@@ -166,6 +208,15 @@ pub fn bridge() -> Arc<Bridge> {
     BRIDGE
         .get_or_init(|| {
             let b = Arc::new(Bridge::default());
+            if !cfg!(test) {
+                if let Ok(t) = std::fs::read_to_string(origins_file()) {
+                    let m: HashMap<String, String> = serde_json::from_str(&t).unwrap_or_default();
+                    b.lock().origins = m
+                        .into_iter()
+                        .filter(|(k, o)| site(k).is_some_and(|s| s.origins.contains(&o.as_str())))
+                        .collect();
+                }
+            }
             let bb = b.clone();
             thread::spawn(move || serve(bb));
             b
@@ -220,10 +271,54 @@ impl Bridge {
 
     /// Czy rozszerzenie odpytywalo most / wyslalo ping w ostatnich 30 s (z dowolnej strony).
     pub fn connected(&self) -> bool {
-        self.lock()
-            .last_poll
-            .values()
-            .any(|t| t.elapsed() < Duration::from_secs(30))
+        let g = self.lock();
+        g.ext_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(30))
+            || g.last_poll.values().any(|t| t.elapsed() < Duration::from_secs(30))
+    }
+
+    /// Adres nowego czatu strony pod domena, ktorej uzywa uzytkownik.
+    pub fn home_url(&self, s: &Site) -> String {
+        self.lock().origins.get(s.key).map_or_else(|| s.home.to_string(), |o| format!("{o}/"))
+    }
+
+    /// Zapamietuje domene strony (karta uzytkownika albo udana odpowiedz).
+    fn learn_origin(&self, chan: &str, url_or_origin: &str) {
+        let Some(s) = site(chan_site(chan)) else { return };
+        let Some(o) = origin_of(url_or_origin) else { return };
+        if !s.origins.contains(&o.as_str()) {
+            return;
+        }
+        let mut g = self.lock();
+        if g.origins.get(s.key) == Some(&o) {
+            return;
+        }
+        g.origins.insert(s.key.to_string(), o);
+        if !cfg!(test) {
+            let _ = std::fs::create_dir_all(crate::util::state_path());
+            let _ = std::fs::write(origins_file(), serde_json::to_string_pretty(&g.origins).unwrap_or_default());
+        }
+    }
+
+    /// Adresy dla kart, o ktore prosimy rozszerzenie.
+    fn spawn_urls(&self, chans: &[String]) -> Value {
+        let m: serde_json::Map<String, Value> = chans
+            .iter()
+            .filter_map(|c| site(chan_site(c)).map(|s| (c.clone(), Value::String(self.home_url(s)))))
+            .collect();
+        Value::Object(m)
+    }
+
+    /// Karta kanalu jest otwarta, ale nie ma pola do pisania (ping z content scriptu).
+    fn waiting_input(&self, chan: &str) {
+        let now = Instant::now();
+        self.lock().no_input.entry(chan.to_string()).or_insert((now, now)).1 = now;
+    }
+
+    /// Od jak dawna karta kanalu czeka na pole do pisania (gdy wciaz sie zglasza).
+    pub fn no_input_for(&self, chan: &str) -> Option<Duration> {
+        let g = self.lock();
+        let (first, last) = g.no_input.get(chan)?;
+        (last.elapsed() < Duration::from_secs(15)).then(|| first.elapsed())
     }
 
     /// Czy jest zywa karta danej strony.
@@ -342,6 +437,8 @@ impl Bridge {
         let is_sub = chan_name(chan).starts_with("sub");
         let mut g = self.lock();
         g.first_contact.get_or_insert_with(Instant::now);
+        // karta pyta o zadania, wiec ma juz pole do pisania
+        g.no_input.remove(chan);
         loop {
             g.last_poll.insert(chan.to_string(), Instant::now());
             if g.pending.contains_key(chan) {
@@ -372,35 +469,69 @@ impl Bridge {
                 g.spawned.remove(chan);
                 return (None, Vec::new(), true);
             }
-            // karta "main" strony moze byc otwarta przez uzytkownika i zaraz sie odezwac - prosimy
-            // o nia dopiero, gdy rozszerzenie dziala od 30 s, a ta strona milczy
-            let settled = g.first_contact.map_or(false, |t| t.elapsed() > Duration::from_secs(30));
-            let stale: Vec<String> = g
-                .pending
-                .keys()
-                .filter(|c| {
-                    c.as_str() != chan
-                        && (chan_name(c) != "main" || (settled && !g.last_poll.iter().any(|(k, t)| {
-                            chan_site(k) == chan_site(c) && chan_name(k) == "main" && t.elapsed() < Duration::from_secs(30)
-                        })))
-                        && g.last_poll.get(*c).map_or(true, |t| t.elapsed() > Duration::from_secs(30))
-                        && g.spawned.get(*c).map_or(true, |t| t.elapsed() > Duration::from_secs(120))
-                })
-                .cloned()
-                .collect();
+            let (stale, later) = Self::take_stale(&mut g, chan);
             if !stale.is_empty() {
-                for c in &stale {
-                    g.spawned.insert(c.clone(), Instant::now());
-                }
                 return (None, stale, false);
             }
             let now = Instant::now();
             if now >= deadline {
                 return (None, Vec::new(), false);
             }
+            let until = later.map_or(deadline, |t| t.min(deadline));
             g = self
                 .cv
-                .wait_timeout(g, deadline - now)
+                .wait_timeout(g, until.saturating_duration_since(now).max(Duration::from_millis(50)))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+
+    /// Kanaly z zadaniem, ale bez zywej karty (rozszerzenie otworzy dla nich karty). Karta "main"
+    /// moze byc otwarta przez uzytkownika i zaraz sie odezwac, wiec prosimy o nia dopiero po SETTLE
+    /// od pierwszego kontaktu - wtedy drugi wynik mowi, kiedy sprawdzic ponownie.
+    fn take_stale(g: &mut State, exclude: &str) -> (Vec<String>, Option<Instant>) {
+        let settle_at = g.first_contact.map(|t| t + SETTLE);
+        let settled = settle_at.is_some_and(|t| Instant::now() >= t);
+        let mut later = None;
+        let mut stale = Vec::new();
+        for c in g.pending.keys() {
+            let alive = g.last_poll.get(c).is_some_and(|t| t.elapsed() < Duration::from_secs(30));
+            let asked = g.spawned.get(c).is_some_and(|t| t.elapsed() < Duration::from_secs(120));
+            if c == exclude || alive || asked {
+                continue;
+            }
+            if chan_name(c) == "main" && !settled {
+                later = settle_at;
+                continue;
+            }
+            stale.push(c.clone());
+        }
+        for c in &stale {
+            g.spawned.insert(c.clone(), Instant::now());
+        }
+        (stale, later)
+    }
+
+    /// Long-poll tla rozszerzenia (/tabs): czeka do 20 s na kanaly, ktore potrzebuja karty. Dzieki
+    /// temu karty otwieraja sie takze wtedy, gdy w Firefoksie nie ma zadnej karty czatu.
+    fn tabs(&self) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut g = self.lock();
+        g.first_contact.get_or_insert_with(Instant::now);
+        loop {
+            g.ext_seen = Some(Instant::now());
+            let (stale, later) = Self::take_stale(&mut g, "");
+            if !stale.is_empty() {
+                return stale;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Vec::new();
+            }
+            let until = later.map_or(deadline, |t| t.min(deadline));
+            g = self
+                .cv
+                .wait_timeout(g, until.saturating_duration_since(now).max(Duration::from_millis(50)))
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
@@ -543,16 +674,30 @@ fn handle(b: Arc<Bridge>, stream: TcpStream) {
     let chan = norm_chan(v.get("chan").and_then(|x| x.as_str()));
     let out = match path.as_str() {
         "/poll" => {
+            // karta otwarta przez uzytkownika (nie przez rozszerzenie) pokazuje, pod jaka domena jest zalogowany
+            if v.get("own").and_then(|x| x.as_bool()) == Some(false) {
+                if let Some(o) = v.get("origin").and_then(|x| x.as_str()) {
+                    b.learn_origin(&chan, o);
+                }
+            }
             let (job, spawn, close) = b.poll(&chan);
+            let urls = b.spawn_urls(&spawn);
             match job {
                 Some(j) => json!({"job": {"id": j.id, "text": j.text, "new_chat": j.new_chat,
                                            "goto": j.goto, "files": j.files, "site": chan_site(&chan),
-                                           "thinking": j.thinking}, "spawn": spawn}),
-                None => json!({"job": null, "spawn": spawn, "close": close}),
+                                           "thinking": j.thinking}, "spawn": spawn, "urls": urls}),
+                None => json!({"job": null, "spawn": spawn, "urls": urls, "close": close}),
             }
+        }
+        "/tabs" => {
+            let spawn = b.tabs();
+            json!({"spawn": spawn, "urls": b.spawn_urls(&spawn)})
         }
         "/ping" => {
             b.touch(&chan);
+            if v.get("wait").and_then(|x| x.as_str()) == Some("input") {
+                b.waiting_input(&chan);
+            }
             json!({"ok": true})
         }
         "/ratelimit" => {
@@ -568,6 +713,12 @@ fn handle(b: Arc<Bridge>, stream: TcpStream) {
             let done = v.get("done").and_then(|x| x.as_bool()).unwrap_or(false);
             let err = v.get("error").and_then(|x| x.as_str()).map(|s| s.to_string());
             let url = v.get("url").and_then(|x| x.as_str()).map(|s| s.to_string());
+            // udana odpowiedz: ta domena dziala (zalogowany albo czat bez logowania)
+            if done && err.is_none() {
+                if let Some(u) = &url {
+                    b.learn_origin(&chan, u);
+                }
+            }
             json!({"cancel": b.post_reply(&chan, id, text, done, err, url)})
         }
         _ => {
@@ -930,9 +1081,9 @@ pub fn spawn_run(req: DsRequest, tx: Sender<Engine>) -> RunHandle {
     handle
 }
 
-static LAST_OPEN: Mutex<Option<HashMap<&'static str, Instant>>> = Mutex::new(None);
+static LAST_OPEN: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 
-fn open_browser(home: &'static str) {
+fn open_browser(home: String) {
     if cfg!(test) {
         return; // testy nie moga otwierac prawdziwej przegladarki
     }
@@ -940,14 +1091,14 @@ fn open_browser(home: &'static str) {
     {
         let mut l = LAST_OPEN.lock().unwrap_or_else(|e| e.into_inner());
         let m = l.get_or_insert_with(HashMap::new);
-        if m.get(home).map_or(false, |t| t.elapsed() < Duration::from_secs(120)) {
+        if m.get(&home).map_or(false, |t| t.elapsed() < Duration::from_secs(120)) {
             return;
         }
-        m.insert(home, Instant::now());
+        m.insert(home.clone(), Instant::now());
     }
     for bin in ["firefox-esr", "firefox"] {
         if let Ok(mut child) = Command::new(bin)
-            .arg(home)
+            .arg(&home)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1014,8 +1165,9 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
 
     // Rozszerzenie musi byc polaczone; jesli nie - otworz strone w Firefoksie.
     if !b.connected() {
-        let _ = tx.send(Engine::Status(format!("czekam na rozszerzenie (otwieram {})...", site.home)));
-        open_browser(site.home);
+        let home = b.home_url(site);
+        let _ = tx.send(Engine::Status(format!("czekam na rozszerzenie (otwieram {home})...")));
+        open_browser(home);
         let start = Instant::now();
         while !b.connected() {
             if cancel.load(Ordering::SeqCst) {
@@ -1024,7 +1176,7 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
             if start.elapsed() > Duration::from_secs(60) {
                 let _ = tx.send(Engine::Error(format!(
                     "Rozszerzenie OctoCode Web Agent nie odpowiada. Zainstaluj je (extension/build.sh) i otworz {} w Firefoksie.",
-                    site.home
+                    b.home_url(site)
                 )));
                 return (1, String::new());
             }
@@ -1050,6 +1202,7 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
 
         let mut seen = 0u64;
         let mut last_act = Instant::now();
+        let mut warned = false;
         let final_text;
         loop {
             if cancel.load(Ordering::SeqCst) {
@@ -1083,6 +1236,23 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                     }
                 }
                 None => {
+                    // karta jest, ale nie ma pola do pisania (niezalogowany, okienko zgody, captcha)
+                    if let Some(d) = b.no_input_for(&chan) {
+                        let msg = format!(
+                            "Karta {} jest otwarta, ale nie widze pola do pisania - zaloguj sie na stronie ({}) albo zamknij okienko, ktore je zaslania.",
+                            site.name,
+                            b.home_url(site)
+                        );
+                        if d > Duration::from_secs(120) {
+                            b.cancel(id);
+                            let _ = tx.send(Engine::Error(msg));
+                            return (1, last_text);
+                        }
+                        if d > Duration::from_secs(6) && !warned {
+                            warned = true;
+                            let _ = tx.send(Engine::Status(msg));
+                        }
+                    }
                     if last_act.elapsed() > Duration::from_secs(240) {
                         b.cancel(id);
                         let _ = tx.send(Engine::Error(format!(
@@ -1809,6 +1979,83 @@ mod tests {
         b.cancel(id);
         let (_, body) = post("/reply", Some("moz-extension://abc"), &r);
         assert_eq!(body, r#"{"cancel":true}"#);
+    }
+
+    #[test]
+    fn tabs_open_at_the_domain_the_user_is_logged_in_on() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let b = bridge();
+        thread::sleep(Duration::from_millis(300));
+        let kimi = site("kimi").unwrap();
+        b.lock().origins.clear();
+        assert_eq!(b.home_url(kimi), "https://www.kimi.com/");
+        // karta uzytkownika na www.kimi.ai: OctoCode zapamietuje domene i pod nia prosi o nowe karty
+        let id = b.submit("kimi:c3", "a".into(), true, None, vec![], None);
+        let (_, body) = post(
+            "/poll",
+            Some("moz-extension://t"),
+            r#"{"chan":"kimi:main","origin":"https://www.kimi.ai","own":false}"#,
+        );
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert!(v["spawn"].as_array().unwrap().contains(&json!("kimi:c3")), "{body}");
+        assert_eq!(v["urls"]["kimi:c3"], "https://www.kimi.ai/");
+        assert_eq!(b.home_url(kimi), "https://www.kimi.ai/");
+        // karta otwarta przez rozszerzenie i obca domena nie zmieniaja wyboru
+        b.learn_origin("kimi:main", "https://evil.example/");
+        let _ = post("/ping", Some("moz-extension://t"), r#"{"chan":"kimi:c3","origin":"https://www.kimi.com","own":true}"#);
+        assert_eq!(b.home_url(kimi), "https://www.kimi.ai/");
+        // udana odpowiedz uczy domeny (strona dziala pod tym adresem)
+        b.learn_origin("kimi:c3", "https://kimi.com/chat/abc");
+        assert_eq!(b.home_url(kimi), "https://kimi.com/");
+        b.cancel(id);
+        b.lock().origins.clear();
+    }
+
+    #[test]
+    fn extension_background_opens_main_tab_after_settle() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let b = bridge();
+        thread::sleep(Duration::from_millis(300));
+        {
+            let mut g = b.lock();
+            g.first_contact = Some(Instant::now());
+            g.last_poll.remove("zai:main");
+            g.spawned.remove("zai:main");
+        }
+        let id = b.submit("zai:main", "czesc".into(), true, None, vec![], None);
+        // tlo rozszerzenia (bez zadnej karty czatu) dostaje prosbe o karte "main", gdy minie SETTLE
+        let t0 = Instant::now();
+        let (_, body) = post("/tabs", Some("moz-extension://t"), "{}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert!(v["spawn"].as_array().unwrap().contains(&json!("zai:main")), "{body}");
+        assert_eq!(v["urls"]["zai:main"], "https://chat.z.ai/");
+        let waited = t0.elapsed();
+        assert!(waited >= Duration::from_millis(800) && waited < Duration::from_secs(5), "{waited:?}");
+        assert!(b.connected(), "tlo rozszerzenia = polaczone, OctoCode nie otwiera Firefoksa sam");
+        b.cancel(id);
+    }
+
+    #[test]
+    fn tab_without_input_field_is_reported() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let b = bridge();
+        thread::sleep(Duration::from_millis(300));
+        let id = b.submit("chatgpt:c4", "pytanie".into(), true, None, vec![], None);
+        assert_eq!(b.no_input_for("chatgpt:c4"), None);
+        let _ = post("/ping", Some("moz-extension://t"), r#"{"chan":"chatgpt:c4","wait":"input"}"#);
+        assert!(b.no_input_for("chatgpt:c4").is_some());
+        assert!(b.site_connected("chatgpt"), "karta sie melduje, wiec nie otwieramy drugiej");
+        // stary meldunek (karta zamknieta) juz sie nie liczy
+        let old = Instant::now() - Duration::from_secs(60);
+        b.lock().no_input.insert("chatgpt:c4".into(), (old, old));
+        assert_eq!(b.no_input_for("chatgpt:c4"), None);
+        let _ = post("/ping", Some("moz-extension://t"), r#"{"chan":"chatgpt:c4","wait":"input"}"#);
+        // pole sie pojawilo: karta pyta o zadania i dostaje swoje
+        let (_, body) = post("/poll", Some("moz-extension://t"), r#"{"chan":"chatgpt:c4"}"#);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["job"]["text"], "pytanie", "{body}");
+        assert_eq!(b.no_input_for("chatgpt:c4"), None);
+        b.cancel(id);
     }
 
     #[test]

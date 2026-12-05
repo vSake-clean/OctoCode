@@ -23,6 +23,8 @@
       "[data-octane-lexical-root][contenteditable='true']",
       "textarea[data-mobile-composer-prompt]",
       "#prompt-textarea",
+      ".ProseMirror[contenteditable='true']",
+      "[contenteditable='true'][role='textbox']",
       "textarea[name='prompt']",
       "textarea",
     ]),
