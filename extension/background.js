@@ -19,6 +19,18 @@ const PATHS = new Set(["/poll", "/reply", "/requeue", "/ping", "/ratelimit"]);
 const tabChan = {};
 // Ostatni kontakt każdej karty (także otwartych przez użytkownika): tabId -> { chan, t }
 const seen = {};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// POST JSON do mostu (Origin rozszerzenia dopisuje Firefox).
+async function post(path, body) {
+  const r = await fetch(BASE + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return r.json();
+}
+
 browser.tabs.onRemoved.addListener((id) => {
   delete tabChan[id];
   delete seen[id];
@@ -32,22 +44,55 @@ function alive(chan) {
   return Object.values(seen).some((s) => s.chan === chan && now - s.t < 30000);
 }
 
+// Adres karty: OctoCode podaje domene, pod ktora uzytkownik jest zalogowany (np. www.kimi.ai
+// zamiast www.kimi.com); przyjmujemy tylko adres tej samej strony.
+function tabUrl(chan, url) {
+  const site = chan.split(":")[0];
+  try {
+    const u = new URL(url);
+    const ok = u.protocol === "https:" && (site === "kimi" ? /^(www\.)?kimi\.(com|ai)$/.test(u.hostname) : u.origin === new URL(HOME[site]).origin);
+    if (ok) return u.origin + "/";
+  } catch (e) {}
+  return HOME[site];
+}
+
 // Karty otwieramy po jednej, co ~1,2 s (kilkadziesiat naraz zamuliloby Firefoksa i strony).
+// Karta rozmowy (main, cN) staje sie aktywna - widac ja i mozna sie zalogowac; subagenci w tle.
 let spawnChain = Promise.resolve();
 const spawning = new Set();
-function spawnTab(chan) {
+function spawnTab(chan, url) {
   if (typeof chan !== "string" || !CHAN_RE.test(chan) || spawning.has(chan) || alive(chan)) return;
   spawning.add(chan);
   spawnChain = spawnChain
     .then(async () => {
       if (alive(chan)) return;
-      const tab = await browser.tabs.create({ url: HOME[chan.split(":")[0]], active: false });
+      const active = !/:sub\d+$/.test(chan);
+      const tab = await browser.tabs.create({ url: tabUrl(chan, url), active });
       tabChan[tab.id] = chan;
-      await new Promise((r) => setTimeout(r, 1200));
+      await sleep(1200);
     })
     .catch(() => {})
     .then(() => spawning.delete(chan));
 }
+
+function spawnAll(j) {
+  if (j && Array.isArray(j.spawn)) {
+    for (const c of j.spawn) spawnTab(c, j.urls && j.urls[c]);
+  }
+}
+
+// Tlo samo pyta OctoCode, jakie karty otworzyc - dziala takze bez zadnej otwartej karty czatu.
+(async function tabsLoop() {
+  for (;;) {
+    try {
+      const j = await post("/tabs", {});
+      spawnAll(j);
+      if (!j || !Array.isArray(j.spawn)) await sleep(3000); // starsza wersja OctoCode bez /tabs
+    } catch (e) {
+      await sleep(3000); // OctoCode nie dziala
+    }
+  }
+})();
 
 browser.runtime.onMessage.addListener(async (msg, sender) => {
   const tabId = sender && sender.tab ? sender.tab.id : -1;
@@ -63,17 +108,14 @@ browser.runtime.onMessage.addListener(async (msg, sender) => {
   }
   if (!PATHS.has(msg.path)) return { error: "nieznana sciezka" };
   try {
-    const r = await fetch(BASE + msg.path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...(msg.body || {}), chan }),
-    });
-    const j = await r.json();
+    // origin + own: karta uzytkownika pokazuje OctoCode, pod jaka domena strony jest zalogowany
+    let origin = "";
+    try {
+      origin = new URL(sender.url || (sender.tab && sender.tab.url) || "").origin;
+    } catch (e) {}
+    const j = await post(msg.path, { ...(msg.body || {}), chan, origin, own: !!own });
     if (msg.path === "/poll" && j && typeof j === "object") {
-      // OctoCode prosi o karty dla kanałów (otwieramy w tle, bez zabierania fokusu)
-      if (Array.isArray(j.spawn)) {
-        for (const c of j.spawn) spawnTab(c);
-      }
+      spawnAll(j); // OctoCode prosi o karty dla kanalow bez zywej karty
       j.chan = chan; // do podpisu w pigulce statusu
     }
     return j;

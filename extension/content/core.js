@@ -514,9 +514,14 @@
     }
   }
 
-  // Dopiero gdy strona jest gotowa (jest pole tekstowe) zgłaszamy się do OctoCode.
+  // Dopiero gdy strona jest gotowa (jest pole tekstowe) pytamy OctoCode o zadania. Do tego czasu
+  // karta tylko sie melduje: OctoCode wie, ze jest otwarta, ale nie ma pola (logowanie, okienko).
   (async function loop() {
-    while (!(await waitForInput(3600000))) {}
+    const t0 = Date.now();
+    while (!(await waitForInput(5000))) {
+      bg("/ping", { wait: "input" });
+      if (Date.now() - t0 > 10000) setStatus("nie widzę pola do pisania - zaloguj się albo zamknij okienko");
+    }
     // heartbeat: OctoCode wie, ze karta zyje, nawet gdy czekamy na dluga odpowiedz
     setInterval(() => bg("/ping", {}), 10000);
     for (;;) {

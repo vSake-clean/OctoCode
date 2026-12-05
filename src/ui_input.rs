@@ -667,31 +667,35 @@ impl OctoApp {
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if self.cur().busy {
-                ui.add(egui::Spinner::new().size(11.0).color(theme::ACCENT));
-            }
-            ui.label(
-                RichText::new(self.cur().status.clone())
-                    .size(11.5)
-                    .color(theme::TEXT_MUTED),
-            );
-            // suma tokenow/kosztu rozmowy i zajetosc okna kontekstu modelu
-            let limit = self.caps.get(&self.cur().model).map_or(0, |c| c.context);
-            if let Some(u) = self.cur().usage_line(limit) {
-                ui.label(RichText::new(format!("·  {u}")).size(11.5).color(theme::TEXT_MUTED.linear_multiply(0.85)))
+            let hint = if self.cur().busy {
+                "Esc przerywa  ·  Enter dodaje do kolejki"
+            } else {
+                "Enter wysyla  ·  Shift+Enter nowa linia  ·  Tab agent  ·  / komendy"
+            };
+            let hint_col = theme::TEXT_MUTED.linear_multiply(0.75);
+            let hint_w = ui.painter().layout_no_wrap(hint.to_string(), egui::FontId::proportional(11.0), hint_col).size().x;
+            // status skracany wielokropkiem (pelny tekst w dymku), zeby nie wchodzil na podpowiedzi
+            let room = (ui.available_width() - hint_w - 16.0).max(80.0);
+            ui.allocate_ui_with_layout(egui::vec2(room, 16.0), Layout::left_to_right(Align::Center), |ui| {
+                if self.cur().busy {
+                    ui.add(egui::Spinner::new().size(11.0).color(theme::ACCENT));
+                }
+                let status = self.cur().status.clone();
+                // suma tokenow/kosztu rozmowy i zajetosc okna kontekstu modelu
+                let limit = self.caps.get(&self.cur().model).map_or(0, |c| c.context);
+                let usage = self.cur().usage_line(limit);
+                ui.add(egui::Label::new(RichText::new(&status).size(11.5).color(theme::TEXT_MUTED)).truncate())
+                    .on_hover_text(&status);
+                if let Some(u) = usage {
+                    ui.add(
+                        egui::Label::new(RichText::new(format!("·  {u}")).size(11.5).color(theme::TEXT_MUTED.linear_multiply(0.85)))
+                            .truncate(),
+                    )
                     .on_hover_text("suma tokenow (wejscie + wyjscie) i koszt tej rozmowy; kontekst = ile okna modelu zajmuje teraz rozmowa");
-            }
+                }
+            });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let hint = if self.cur().busy {
-                    "Esc przerywa  ·  Enter dodaje do kolejki"
-                } else {
-                    "Enter wysyla  ·  Shift+Enter nowa linia  ·  Tab agent  ·  / komendy"
-                };
-                ui.label(
-                    RichText::new(hint)
-                        .size(11.0)
-                        .color(theme::TEXT_MUTED.linear_multiply(0.75)),
-                );
+                ui.label(RichText::new(hint).size(11.0).color(hint_col));
             });
         });
     }
