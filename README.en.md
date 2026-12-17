@@ -59,6 +59,8 @@ OctoCode listens on `127.0.0.1:8767` and only accepts requests carrying the exte
 - **build / nyx**: ```bash blocks from the reply run in the working directory and the output goes back to the chat as `[WYNIK]`.
   The loop continues while the agent keeps sending commands, or until Stop.
 - **plan**: nothing runs; commands only show up as tool rows.
+- A command cut off halfway (unclosed quote, bracket or heredoc, because the page was still writing) is not run: OctoCode asks the tab to read the reply again (up to 8 times). If the command is still incomplete, OctoCode skips all commands in that reply and reports an error. A reply ending with a code block must stay unchanged for 8 s before it counts as finished.
+- When the page shows a login dialog after sending (e.g. Kimi under another domain), OctoCode stops right away with an error naming the domain.
 - Each command has a 60 s limit; after that it is killed and the chat gets `[TIMEOUT]` with partial output. The `pomin komende` chip kills only the current command.
 - The agent prompt goes in the first message and is re-sent after about 40,000 characters (sites trim the start of long chats).
 - The first conversation on a site uses the main tab; further ones get their own tabs.

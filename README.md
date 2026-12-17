@@ -59,11 +59,13 @@ OctoCode słucha na `127.0.0.1:8767` i przyjmuje tylko żądania z Origin rozsze
 - **build / nyx**: bloki ```bash z odpowiedzi są wykonywane w katalogu roboczym, a wynik wraca do czatu jako `[WYNIK]`.
   Pętla trwa, dopóki agent wysyła komendy, albo do Stop.
 - **plan**: nic się nie wykonuje, komendy widać tylko jako wiersze narzędzi.
+- Komenda urwana w połowie (niedomknięty cudzysłów, nawias albo heredoc, bo strona jeszcze pisała) nie jest wykonywana: OctoCode prosi kartę o ponowny odczyt odpowiedzi (do 8 razy). Jeśli komenda nadal jest niekompletna, OctoCode pomija wszystkie polecenia z tej odpowiedzi i wyświetla błąd. Odpowiedź kończąca się blokiem kodu musi stać bez zmian 8 s, zanim zostanie uznana za gotową.
 - Każda komenda ma limit 60 s; dłuższa dostaje `[TIMEOUT]` i częściowe wyjście. Chip `pomin komende` zabija tylko bieżącą komendę.
 - Prompt agenta idzie w pierwszej wiadomości, a po ok. 40 000 znaków jest wysyłany ponownie (strony obcinają początek długich rozmów).
 - Pierwsza rozmowa na danej stronie używa głównej karty, kolejne dostają własne karty.
 - Karty otwiera samo rozszerzenie, także gdy w Firefoksie nie ma żadnej karty czatu. Karta rozmowy staje się aktywna, karty subagentów otwierają się w tle.
 - Nowe karty otwierają się pod domeną, pod którą jesteś zalogowany (np. `www.kimi.ai` zamiast `www.kimi.com`). OctoCode uczy się jej z Twojej otwartej karty albo z udanej odpowiedzi i zapamiętuje w `~/.local/share/octocode/sites.json`.
+- Gdy strona po wysłaniu pokazuje okno logowania (np. Kimi pod inną domeną), OctoCode od razu kończy z błędem i podaje domenę.
 - Gdy karta nie widzi pola do pisania (brak logowania, okienko zgody), OctoCode pokazuje to w pasku statusu, a po 2 minutach przerywa z błędem.
 - Chip `myslenie` włącza tryb rozumowania strony (np. DeepThink), jeśli strona go ma.
 
