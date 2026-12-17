@@ -134,6 +134,8 @@ struct Job {
     files: Vec<Value>,
     /// myslenie na stronie (DeepThink itp.): None = jak ustawione na stronie
     thinking: Option<bool>,
+    /// nic nie wysylaj, tylko odczytaj jeszcze raz ostatnia odpowiedz (poprzednia byla urwana)
+    reread: bool,
 }
 
 #[derive(Clone, Default)]
@@ -349,7 +351,24 @@ impl Bridge {
             g.spawned.remove(chan);
         }
         g.release.remove(chan);
-        g.pending.insert(chan.to_string(), Job { id, text, new_chat, goto, files, thinking });
+        g.pending.insert(chan.to_string(), Job { id, text, new_chat, goto, files, thinking, reread: false });
+        g.inflight.remove(chan);
+        self.cv.notify_all();
+        id
+    }
+
+    /// Prosi karte o ponowny odczyt ostatniej odpowiedzi (bez wysylania niczego na strone).
+    fn submit_reread(&self, chan: &str) -> u64 {
+        let mut g = self.lock();
+        g.next_id += 1;
+        let id = g.next_id;
+        if let Some(old) = g.last_id.insert(chan.to_string(), id) {
+            g.replies.remove(&old);
+        }
+        g.pending.insert(
+            chan.to_string(),
+            Job { id, text: String::new(), new_chat: false, goto: None, files: Vec::new(), thinking: None, reread: true },
+        );
         g.inflight.remove(chan);
         self.cv.notify_all();
         id
@@ -685,7 +704,7 @@ fn handle(b: Arc<Bridge>, stream: TcpStream) {
             match job {
                 Some(j) => json!({"job": {"id": j.id, "text": j.text, "new_chat": j.new_chat,
                                            "goto": j.goto, "files": j.files, "site": chan_site(&chan),
-                                           "thinking": j.thinking}, "spawn": spawn, "urls": urls}),
+                                           "thinking": j.thinking, "reread": j.reread}, "spawn": spawn, "urls": urls}),
                 None => json!({"job": null, "spawn": spawn, "urls": urls, "close": close}),
             }
         }
@@ -851,6 +870,25 @@ pub(crate) fn fenced_blocks(text: &str) -> Vec<(String, String)> {
     out
 }
 
+/// Komenda urwana w polowie (np. odpowiedz odczytana, zanim strona skonczyla ja pisac):
+/// niezamkniety cudzyslow, nawias, heredoc albo if/for bez konca. Sprawdza `bash -n`.
+fn incomplete_cmd(cmd: &str) -> bool {
+    let out = Command::new("bash")
+        .args(["-n", "-c", cmd])
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output();
+    let Ok(out) = out else { return false };
+    let err = String::from_utf8_lossy(&out.stderr);
+    err.contains("unexpected EOF") || err.contains("unexpected end of file") || err.contains("delimited by end-of-file")
+}
+
+/// Ile razy prosic karte o ponowny odczyt, gdy komenda wyglada na urwana (kazdy odczyt czeka,
+/// az tekst na stronie przestanie sie zmieniac).
+const MAX_REREADS: usize = if cfg!(test) { 2 } else { 8 };
+
 fn kill_group(pid: u32) {
     let _ = Command::new("kill")
         .args(["-KILL", "--", &format!("-{pid}")])
@@ -881,6 +919,10 @@ fn run_cmd(
     {
         use std::os::unix::process::CommandExt;
         c.process_group(0);
+    }
+    // polskie znaki w komendach i wynikach: bez ustawionego jezyka bash dziala w "C"
+    if std::env::var_os("LANG").map_or(true, |v| v.is_empty()) && std::env::var_os("LC_ALL").is_none() {
+        c.env("LANG", "C.UTF-8");
     }
     let mut child = match c.spawn() {
         Ok(c) => c,
@@ -1197,8 +1239,9 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
     let mut last_text = String::new();
     for step in 0usize.. {
         let _ = tx.send(Engine::StepStart);
-        let id = b.submit(&chan, outgoing.clone(), new_chat, goto.take(), std::mem::take(&mut files), thinking.take());
+        let mut id = b.submit(&chan, outgoing.clone(), new_chat, goto.take(), std::mem::take(&mut files), thinking.take());
         new_chat = false;
+        let mut rereads = 0usize;
 
         let mut seen = 0u64;
         let mut last_act = Instant::now();
@@ -1231,6 +1274,25 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                         text: format!("{lead}{}", r.text),
                     });
                     if r.done {
+                        // urwana komenda: strona jeszcze pisala (przerwa w strumieniu, karta w tle) -
+                        // odczytaj odpowiedz jeszcze raz, zamiast wykonywac polowe komendy
+                        let runs = !req.dry && req.agent != "plan";
+                        if runs && bash_blocks(&r.text).iter().any(|c| incomplete_cmd(c)) {
+                            if rereads >= MAX_REREADS {
+                                let _ = tx.send(Engine::Error(format!(
+                                    "Po {MAX_REREADS} ponownych odczytach komenda nadal jest niekompletna. Nie wykonano poleceń z tej odpowiedzi."
+                                )));
+                                return (1, r.text);
+                            }
+                            rereads += 1;
+                            let _ = tx.send(Engine::Status(format!(
+                                "komenda wyglada na urwana - czekam, az {} skonczy pisac ({rereads}/{MAX_REREADS})",
+                                site.name
+                            )));
+                            id = b.submit_reread(&chan);
+                            seen = 0;
+                            continue;
+                        }
                         final_text = r.text;
                         break;
                     }
@@ -1498,7 +1560,11 @@ mod tests {
                         break v["job"].clone();
                     }
                 };
-                got.push(job["text"].as_str().unwrap().to_string());
+                if job["reread"].as_bool() == Some(true) {
+                    got.push("<<REREAD>>".to_string());
+                } else {
+                    got.push(job["text"].as_str().unwrap().to_string());
+                }
                 let b = json!({"id": job["id"], "text": rep, "done": true}).to_string();
                 post("/reply", Some("moz-extension://t"), &b);
             }
@@ -1552,6 +1618,50 @@ mod tests {
         assert!(got[1].starts_with("[WYNIK]") && got[1].contains("hi-from-build"), "{}", got[1]);
         assert!(evs.iter().any(|e| matches!(e, Engine::Tool { status, output, .. }
             if status == "completed" && output == "hi-from-build")));
+    }
+
+    #[test]
+    fn truncated_command_is_reread_not_executed() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let marker = "/tmp/octocode_trunc_marker";
+        let _ = std::fs::remove_file(marker);
+        // pierwsza wersja urwana w polowie heredoca, druga pelna
+        let (got, _) = run_agent(
+            "build",
+            vec![
+                "```bash\ncd \"/tm\n```",
+                "```bash\ncat > /tmp/octocode_trunc_marker <<'EOF'\nzazolc gesla jazn\n```",
+                "```bash\ncat > /tmp/octocode_trunc_marker <<'EOF'\nzażółć gęślą jaźń — \"ok\"\nEOF\n```",
+                "Gotowe.",
+            ],
+        );
+        assert_eq!(got[1], "<<REREAD>>");
+        assert_eq!(got[2], "<<REREAD>>");
+        assert!(got[3].starts_with("[WYNIK]"), "{}", got[3]);
+        assert_eq!(std::fs::read_to_string(marker).unwrap(), "zażółć gęślą jaźń — \"ok\"\n");
+        let _ = std::fs::remove_file(marker);
+    }
+
+    #[test]
+    fn incomplete_command_after_last_reread_stops_the_whole_step() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let partial = "```bash\necho first\n```\n```bash\ncat <<'EOF'\npartial\n```";
+        let (got, events) = run_agent("build", vec![partial; MAX_REREADS + 1]);
+        assert_eq!(got.len(), MAX_REREADS + 1);
+        assert!(got[1..].iter().all(|job| job == "<<REREAD>>"));
+        assert!(!events.iter().any(|event| matches!(event, Engine::Tool { .. })));
+        assert!(events.iter().any(|event| matches!(event, Engine::Error(msg) if msg.contains("niekompletna"))));
+        assert!(matches!(events.last(), Some(Engine::Done(1))));
+    }
+
+    #[test]
+    fn incomplete_commands_are_detected() {
+        assert!(incomplete_cmd("cd \"/home/x"));
+        assert!(incomplete_cmd("cat > a <<'EOF'\nfoo"));
+        assert!(incomplete_cmd("python3 -c \"\nimport os"));
+        assert!(incomplete_cmd("if true; then\necho a"));
+        assert!(!incomplete_cmd("cat > a <<'EOF'\nzażółć \"\nEOF\nls -la | head"));
+        assert!(!incomplete_cmd("echo 'ą' — ok"));
     }
 
     #[test]

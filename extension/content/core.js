@@ -271,6 +271,7 @@
       const cur = A.findInput();
       if (!had || !el.isConnected || !cur || readInput(cur).trim() === "") return true; // wysłane
       if (rateLimited()) return "rate"; // nie ponawiaj wysyłki - to tylko pogorszy limit
+      if (loginWall()) return "login";
     }
     return false;
   }
@@ -402,6 +403,26 @@
     return (md.match(/^[ \t]*`{3,}/gm) || []).length % 2 === 1;
   }
 
+  // Ile tekst musi stac bez zmian, zeby uznac odpowiedz za skonczona. Odpowiedz konczaca sie
+  // blokiem kodu czesto jest jeszcze pisana (strona dopisuje kod partiami, karta w tle rysuje
+  // rzadziej), a urwana komenda wykonalaby sie w polowie - wtedy czekamy dluzej.
+  function settleMs(md, reread) {
+    if (unclosedFence(md)) return 20000;
+    const endsWithCode = /^[ \t]*`{3,}[ \t]*$/.test(md.trimEnd().split("\n").pop() || "");
+    if (reread) return 10000;
+    return endsWithCode ? 8000 : 3500;
+  }
+
+  // Strona pokazuje okno logowania (np. Kimi pod domena, na ktorej nie jestes zalogowany).
+  function loginWall() {
+    try {
+      return !!(A.loginWall && A.loginWall());
+    } catch (e) {
+      return false;
+    }
+  }
+  const loginError = () => `${A.name}: strona prosi o zalogowanie (${location.origin}). Zaloguj się w tej karcie albo otwórz czat pod domeną, pod którą jesteś zalogowany.`;
+
   // Nasza wlasna wiadomosc (gdy selektor odpowiedzi zlapie tez dymek uzytkownika):
   // tekst bez znakow Markdown i bialych znakow jest poczatkiem wyslanego tekstu.
   const plain = (s) => (s || "").replace(/[\s#*`_>|~\[\]()!:.,-]/g, "");
@@ -429,6 +450,9 @@
       await sleep(15000);
       return;
     }
+    // Ponowny odczyt: OctoCode dostal urwana komende - nic nie wysylamy, tylko czekamy,
+    // az ostatnia odpowiedz przestanie sie zmieniac, i odsylamy ja jeszcze raz.
+    const reread = !!job.reread;
     // Stan "przed": liczba, ostatni element i jego tekst (liczba sama nie wystarcza,
     // bo strony potrafią podmieniać węzły, a długi czat nie zwiększa licznika).
     const beforeAll = A.messageNodes();
@@ -439,9 +463,9 @@
     const sentPlain = plain(job.text);
     const tooMany = () => bg("/reply", { id: job.id, text: "", done: true,
       error: `${A.name}: limit wiadomosci (za czesto) - za duzo prob. Zmniejsz liczbe subagentow (/agents) i sprobuj pozniej.` });
-    setStatus("wysyłam...");
-    let sent, limits = 0;
-    for (;;) {
+    setStatus(reread ? "czytam odpowiedź jeszcze raz..." : "wysyłam...");
+    let sent = reread, limits = 0;
+    while (!reread) {
       sent = await sendToChat(job.text, limits ? [] : job.files, job.thinking);
       if (sent !== "rate") break;
       if (++limits > 6) {
@@ -450,8 +474,12 @@
       }
       await rateBackoff(limits);
     }
+    if (sent === "login" || (!sent && loginWall())) {
+      await bg("/reply", { id: job.id, text: "", done: true, error: loginError() });
+      return;
+    }
     if (!sent) {
-      await bg("/reply", { id: job.id, text: "", done: true, error: `Nie znaleziono pola tekstowego ${A.name} (zalogowany?)` });
+      await bg("/reply", { id: job.id, text: "", done: true, error: `Nie znaleziono pola tekstowego ${A.name} albo wiadomość nie chciała się wysłać (zalogowany?)` });
       return;
     }
     let t0 = Date.now(), genAt = 0;
@@ -467,15 +495,16 @@
       } catch (e) {}
       if (gen) genAt = Date.now();
       let text = null;
-      const isNew = el && (el.innerText !== beforeText || (all.length > before && el !== beforeEl));
-      if (isNew && !isEcho(el, sentPlain)) {
+      const isNew = el && (reread || el.innerText !== beforeText || (all.length > before && el !== beforeEl));
+      if (isNew && (reread || !isEcho(el, sentPlain))) {
         text = toMarkdown(el);
         if (!text.trim()) text = null; // pusty dymek (zaslepka na czas myslenia)
       }
       if (text === null) {
         // limit moze pojawic sie dopiero po wyslaniu (komunikat zamiast odpowiedzi)
         if (!rlBefore && rateLimited()) {
-          if (++limits > 6) {
+          // Przy ponownym odczycie nie wysyłaj pustej wiadomości.
+          if (reread || ++limits > 6) {
             await tooMany();
             return;
           }
@@ -486,6 +515,10 @@
           continue;
         }
         const s = Math.round((Date.now() - t0) / 1000);
+        if (loginWall()) {
+          await bg("/reply", { id: job.id, text: "", done: true, error: loginError() });
+          return;
+        }
         setStatus(gen ? `${A.name} pracuje (${s} s)` : `czekam na ${A.name} (${s} s)`);
         // 120 s bez odpowiedzi; gdy strona pokazuje, ze generuje (dlugie myslenie), do 10 min
         if ((Date.now() - t0 > 120000 && Date.now() - genAt > 10000) || Date.now() - t0 > 600000) {
@@ -502,10 +535,10 @@
         const r = await bg("/reply", { id: job.id, text, done: false, url: location.href });
         if (r && r.cancel) return;
       } else {
-        // koniec: 3,5 s bez zmian (20 s przy otwartym bloku kodu) i strona nie generuje;
+        // koniec: 3,5 s bez zmian (8 s, gdy konczy sie kodem; 20 s przy otwartym bloku) i strona nie generuje;
         // samemu wskaznikowi "generuje" wierzymy najwyzej 90 s (zly selektor nie zawiesi pracy)
         const stable = Date.now() - stableSince;
-        if (stable > (unclosedFence(text) ? 20000 : 3500) && (!gen || stable > 90000)) {
+        if (stable > settleMs(text, reread) && (!gen || stable > 90000)) {
           await bg("/reply", { id: job.id, text, done: true, url: location.href });
           setStatus("połączono");
           return;
