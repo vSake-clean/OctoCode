@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>OctoCode w stylu OpenCode</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#C4B5FD}a:hover{color:#DDD6FE}
+textarea::placeholder{color:#7C7C86}
+</style>
+</helmet>
+<div style="width: 100%; height: 800px; display: flex; flex-direction: column; background: #0A0A0C; font-family: 'JetBrains Mono', ui-monospace, monospace; color: #DEDEE3; font-size: 13px; overflow: hidden">
+
+<header style="height: 40px; flex: none; display: flex; align-items: center; gap: 0; border-bottom: 1px solid #1F1F25; font-size: 12.5px; overflow-x: auto">
+<div style="display: flex; align-items: center; gap: 8px; padding: 0 14px; height: 100%; border-right: 1px solid #1F1F25">
+<img src="/_blob/3a0e93569e617274ca3782a8f9bbefce" alt="" style="width: 20px; height: 20px; border-radius: 4px">
+<span style="font-weight: 700; color: #C4B5FD">octocode</span>
+</div>
+<a href="#" style="display: flex; align-items: center; height: 100%; padding: 0 14px; color: #DEDEE3; text-decoration: none; background: #15141C; border-right: 1px solid #1F1F25; white-space: nowrap">Przebudowa na Electron</a>
+<a href="#" style="display: flex; align-items: center; height: 100%; padding: 0 14px; color: #9A9AA4; text-decoration: none; border-right: 1px solid #1F1F25; white-space: nowrap">ds · Parser NDJSON</a>
+<a href="#" style="display: flex; align-items: center; height: 100%; padding: 0 14px; color: #9A9AA4; text-decoration: none; border-right: 1px solid #1F1F25; white-space: nowrap">/loop 5m</a>
+<span style="margin-left: auto; padding: 0 14px; color: #9A9AA4; white-space: nowrap">~/Projekty/OctoCode</span>
+</header>
+
+<div style="flex: 1; min-height: 0; display: flex; flex-wrap: wrap">
+<div style="flex: 999 1 560px; min-width: 0; height: 100%; overflow: auto; padding: 18px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; line-height: 1.65">
+
+<div style="display: flex; gap: 14px">
+<span style="flex: none; width: 48px; color: #FBBF24; font-weight: 700">ty</span>
+<span>Wydziel logikę z engine.rs do osobnego procesu, który mówi przez JSON na stdin/stdout.</span>
+</div>
+
+<div style="display: flex; gap: 14px">
+<span style="flex: none; width: 48px; color: #C4B5FD; font-weight: 700">octo</span>
+<div style="display: flex; flex-direction: column; gap: 10px; min-width: 0; flex: 1">
+<span>Zaczynam od <span style="color: #C4B5FD">engine.rs</span>: nie zależy od egui, więc wystarczy zamienić kanał na zapis linii JSON.</span>
+<div style="display: flex; flex-direction: column; gap: 2px; color: #9A9AA4; font-size: 12.5px; white-space: pre; overflow-x: auto">
+<span><span style="color: #4ADE80">✓</span> read    src/engine.rs</span>
+<span><span style="color: #4ADE80">✓</span> read    src/deepseek.rs</span>
+<span><span style="color: #4ADE80">✓</span> bash    <span style="color: #DEDEE3">cargo build -p octocode-core</span>   4.2s</span>
+<span><span style="color: #C4B5FD">●</span> edit    core/src/ipc.rs   <span style="color: #4ADE80">+18</span> <span style="color: #F87171">-3</span></span>
+</div>
+<pre style="margin: 0; padding: 10px 12px; background: #121218; border: 1px solid #1F1F25; border-radius: 6px; font: inherit; font-size: 12.5px; line-height: 1.65; overflow: auto"><span style="color: #7C7C86">// jedno zdarzenie = jedna linia JSON</span>
+<span style="color: #C4B5FD">pub fn</span> emit(ev: &amp;Event) {
+    <span style="color: #C4B5FD">let</span> line = serde_json::to_string(ev).unwrap();
+    println!(<span style="color: #FBBF24">"{line}"</span>);
+}</pre>
+<span>Rdzeń buduje się i wypisuje zdarzenia. Następny krok: uruchomić go z Electrona.</span>
+</div>
+</div>
+
+</div>
+
+<aside style="flex: 1 1 260px; max-width: 300px; height: 100%; box-sizing: border-box; border-left: 1px solid #1F1F25; padding: 16px; display: flex; flex-direction: column; gap: 18px; font-size: 12.5px; overflow: auto">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="color: #9A9AA4">sesja</span>
+<span>Przebudowa na Electron</span>
+<span style="color: #9A9AA4">ses_8f2a · 14 wiadomości</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="color: #9A9AA4">kontekst</span>
+<div style="height: 6px; background: #1F1F25; border-radius: 3px; overflow: hidden"><div style="width: 38%; height: 100%; background: #A78BFA"></div></div>
+<span>38% · 48 213 tokenów</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="color: #9A9AA4">zmienione pliki</span>
+<span>core/src/ipc.rs <span style="color: #4ADE80">+18</span> <span style="color: #F87171">-3</span></span>
+<span>core/src/main.rs <span style="color: #4ADE80">+42</span></span>
+<span>Cargo.toml <span style="color: #4ADE80">+4</span> <span style="color: #F87171">-1</span></span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="color: #9A9AA4">pętla</span>
+<span>loop #3 · następny za 4:12</span>
+</div>
+</aside>
+</div>
+
+<div style="flex: none; border-top: 1px solid #1F1F25; padding: 12px 24px 8px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; align-items: flex-start; gap: 10px; border: 1px solid #2A2833; background: #111117; border-radius: 6px; padding: 10px 12px">
+<span style="color: #C4B5FD; font-weight: 700">&gt;</span>
+<label for="msg-c" style="position: absolute; left: -9999px">Wiadomość</label>
+<textarea id="msg-c" rows="2" placeholder="wpisz wiadomość, / komendy, @ pliki" style="flex: 1; border: 0; outline: none; resize: none; font: inherit; font-size: 13.5px; color: #DEDEE3; background: transparent"></textarea>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 18px; font-size: 12px; color: #9A9AA4">
+<span><span style="color: #C4B5FD">build</span> agent</span>
+<span>opencode/big-pickle</span>
+<span>silnik: opencode</span>
+<span style="margin-left: auto">enter wyślij · shift+enter nowa linia · esc stop</span>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

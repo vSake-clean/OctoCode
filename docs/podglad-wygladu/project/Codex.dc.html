@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>OctoCode w stylu Codex</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#C4B5FD}a:hover{color:#DDD6FE}
+textarea::placeholder{color:#8B8B94}
+</style>
+</helmet>
+<div style="width: 100%; height: 800px; display: flex; flex-wrap: wrap; background: #0E0E10; font-family: Inter, system-ui, sans-serif; color: #E8E8EA; font-size: 13.5px; overflow: hidden">
+
+<aside style="flex: 1 1 220px; max-width: 248px; box-sizing: border-box; background: #121215; border-right: 1px solid #232328; display: flex; flex-direction: column; padding: 14px 10px; gap: 14px; height: 800px">
+<div style="display: flex; align-items: center; gap: 9px; padding: 2px 6px">
+<img src="/_blob/3a0e93569e617274ca3782a8f9bbefce" alt="" style="width: 24px; height: 24px; border-radius: 6px">
+<span style="font-weight: 600; font-size: 15px">OctoCode</span>
+<button aria-label="Nowe zadanie" style="margin-left: auto; width: 30px; height: 30px; border: 1px solid #2C2C33; background: #18181C; border-radius: 8px; color: #E8E8EA; cursor: pointer; display: flex; align-items: center; justify-content: center">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+</button>
+</div>
+<div style="display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border: 1px solid #26262B; border-radius: 8px; color: #8B8B94; font-size: 13px">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+Szukaj zadań
+</div>
+<div style="display: flex; flex-direction: column; gap: 2px">
+<div style="font-size: 11.5px; font-weight: 600; color: #8B8B94; padding: 6px 8px; letter-spacing: 0.04em">ZADANIA</div>
+<a href="#" style="display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 8px; background: #1E1A2B; color: #E8E8EA; text-decoration: none">
+<span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Przebudowa na Electron</span>
+<span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #A1A1AA"><span style="width: 7px; height: 7px; border-radius: 50%; background: #A78BFA"></span>w toku · 3 pliki</span>
+</a>
+<a href="#" style="display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 8px; color: #E8E8EA; text-decoration: none">
+<span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">ds · Parser NDJSON z opencode</span>
+<span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #A1A1AA"><span style="width: 7px; height: 7px; border-radius: 50%; background: #4ADE80"></span>gotowe · +42 −8</span>
+</a>
+<a href="#" style="display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 8px; color: #E8E8EA; text-decoration: none">
+<span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Pętla /loop co 5 minut</span>
+<span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #A1A1AA"><span style="width: 7px; height: 7px; border-radius: 50%; background: #FBBF24"></span>czeka na zgodę</span>
+</a>
+<a href="#" style="display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 8px; color: #E8E8EA; text-decoration: none">
+<span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">ds · Subagenci i kolejka</span>
+<span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #A1A1AA"><span style="width: 7px; height: 7px; border-radius: 50%; background: #4ADE80"></span>gotowe · +310 −27</span>
+</a>
+</div>
+<div style="margin-top: auto; padding: 8px; border-top: 1px solid #232328; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA">~/Projekty/OctoCode · main</div>
+</aside>
+
+<main style="flex: 999 1 420px; min-width: 0; height: 800px; display: flex; flex-direction: column; border-right: 1px solid #232328">
+<header style="height: 48px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 20px; border-bottom: 1px solid #232328">
+<span style="font-weight: 600">Przebudowa na Electron</span>
+<span style="font-size: 12px; padding: 3px 8px; border-radius: 6px; background: #1E1A2B; color: #C4B5FD">build</span>
+</header>
+<div style="flex: 1; overflow: auto; padding: 24px 20px; display: flex; flex-direction: column; gap: 18px">
+<div style="align-self: flex-end; max-width: 85%; background: #1C1C21; border: 1px solid #2A2A30; border-radius: 12px; padding: 10px 14px; line-height: 1.5">Wydziel logikę z engine.rs do osobnego procesu, który mówi przez JSON na stdin/stdout.</div>
+<div style="display: flex; flex-direction: column; gap: 10px; line-height: 1.6">
+<p style="margin: 0">Zaczynam od <code style="font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: #C4B5FD">engine.rs</code>: nie zależy od egui, więc wystarczy zamienić kanał na zapis linii JSON.</p>
+<div style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: #A1A1AA">
+<div style="display: flex; gap: 8px; align-items: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2.4" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>Przeczytano src/engine.rs, src/deepseek.rs</div>
+<div style="display: flex; gap: 8px; align-items: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2.4" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>Uruchomiono <span style="font-family: 'JetBrains Mono', monospace; color: #E8E8EA">cargo build -p octocode-core</span></div>
+<div style="display: flex; gap: 8px; align-items: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="2.4" aria-hidden="true"><circle cx="12" cy="12" r="8"/></svg>Edytuję core/src/ipc.rs</div>
+</div>
+<p style="margin: 0">Rdzeń buduje się i wypisuje zdarzenia. Zmiany są po prawej, do przejrzenia.</p>
+</div>
+</div>
+<div style="flex: none; padding: 12px 20px 18px">
+<div style="border: 1px solid #2C2C33; background: #151518; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px">
+<label for="msg-b" style="position: absolute; left: -9999px">Wiadomość</label>
+<textarea id="msg-b" rows="2" placeholder="Opisz zadanie albo wpisz / …" style="border: 0; outline: none; resize: none; font: inherit; font-size: 14px; color: #E8E8EA; background: transparent"></textarea>
+<div style="display: flex; align-items: center; gap: 6px; font-size: 12px; flex-wrap: wrap">
+<span style="padding: 4px 9px; border-radius: 6px; border: 1px solid #2C2C33; color: #C4B5FD">opencode</span>
+<span style="padding: 4px 9px; border-radius: 6px; border: 1px solid #2C2C33; color: #A1A1AA">big-pickle</span>
+<span style="padding: 4px 9px; border-radius: 6px; border: 1px solid #2C2C33; color: #A1A1AA">loop #3 · 4:12</span>
+<button aria-label="Wyślij" style="margin-left: auto; width: 34px; height: 34px; border: 0; background: #E8E8EA; border-radius: 9px; color: #0E0E10; cursor: pointer; display: flex; align-items: center; justify-content: center">
+<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+</button>
+</div>
+</div>
+</div>
+</main>
+
+<section style="flex: 1 1 380px; max-width: 460px; min-width: 0; height: 800px; display: flex; flex-direction: column; background: #0B0B0D">
+<header style="height: 48px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid #232328">
+<span style="font-weight: 600">Zmiany</span>
+<span style="font-size: 12px; color: #4ADE80">+18</span>
+<span style="font-size: 12px; color: #F87171">−3</span>
+<button style="margin-left: auto; height: 30px; padding: 0 12px; border: 0; background: #7C3AED; border-radius: 7px; color: #FFFFFF; font: inherit; font-size: 12.5px; cursor: pointer">Zatwierdź</button>
+</header>
+<div style="padding: 10px 16px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #A1A1AA; border-bottom: 1px solid #1C1C21">core/src/ipc.rs</div>
+<pre style="margin: 0; padding: 8px 0; font-family: 'JetBrains Mono', monospace; font-size: 11.5px; line-height: 1.75; overflow: auto; flex: 1; white-space: pre-wrap"><span style="display: block; padding: 0 16px; color: #8B8B94">@@ -1,6 +1,21 @@</span><span style="display: block; padding: 0 16px; color: #D4D4D8"> use serde::Serialize;</span><span style="display: block; padding: 0 16px; background: #2A1416; color: #FCA5A5">-use std::sync::mpsc::Sender;</span><span style="display: block; padding: 0 16px; background: #12261A; color: #86EFAC">+use std::io::Write;</span><span style="display: block; padding: 0 16px; color: #D4D4D8"> </span><span style="display: block; padding: 0 16px; background: #12261A; color: #86EFAC">+/// Jedno zdarzenie = jedna linia JSON.</span><span style="display: block; padding: 0 16px; background: #12261A; color: #86EFAC">+pub fn emit(ev: &amp;Event) {</span><span style="display: block; padding: 0 16px; background: #12261A; color: #86EFAC">+    let line = serde_json::to_string(ev).unwrap();</span><span style="display: block; padding: 0 16px; background: #12261A; color: #86EFAC">+    let mut out = std::io::stdout().lock();</span><span style="display: block; padding: 0 16px; background: #12261A; color: #86EFAC">+    let _ = writeln!(out, "{line}");</span><span style="display: block; padding: 0 16px; background: #12261A; color: #86EFAC">+}</span><span style="display: block; padding: 0 16px; color: #D4D4D8"> </span><span style="display: block; padding: 0 16px; color: #D4D4D8"> #[derive(Serialize)]</span><span style="display: block; padding: 0 16px; color: #D4D4D8"> pub enum Event {</span><span style="display: block; padding: 0 16px; background: #2A1416; color: #FCA5A5">-    Text(String),</span><span style="display: block; padding: 0 16px; background: #12261A; color: #86EFAC">+    Text { session: String, text: String },</span><span style="display: block; padding: 0 16px; background: #12261A; color: #86EFAC">+    Tool { name: String, status: String },</span><span style="display: block; padding: 0 16px; color: #D4D4D8">     Done,</span><span style="display: block; padding: 0 16px; color: #D4D4D8"> }</span></pre>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
