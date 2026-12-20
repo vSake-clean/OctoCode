@@ -1,0 +1,24 @@
+{
+  "name": "octocode",
+  "productName": "OctoCode",
+  "version": "3.0.0",
+  "private": true,
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "build": "tsc --noEmit && vite build --base=./",
+    "start": "electron .",
+    "test": "node tests/desktop.test.cjs && node tests/adapters.test.cjs && node tests/render.cjs",
+    "screenshots": "./build.sh && electron tests/screenshots.cjs"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "electron": "39.8.10",
+    "typescript": "5.9.3",
+    "vite": "8.4.0"
+  }
+}

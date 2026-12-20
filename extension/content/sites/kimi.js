@@ -21,6 +21,9 @@
     messageNodes: () =>
       OCTO.$$(".chat-content-item-assistant:not(.awaiting-assistant-item)").map((m) => m.querySelector(".segment-content") || m),
 
+    probe: [".chat-input-editor", "[contenteditable='true']", "textarea", ".send-button-container", ".send-button-container.disabled",
+      ".chat-content-item", ".chat-content-item-user", ".chat-content-item-assistant", ".segment-content", ".login-modal-next-mask", "[class*='login']"],
+
     isGenerating: () => !!document.querySelector([
       ".chat-content-item-assistant.awaiting-assistant-item",
       ".segment-pending-loading",

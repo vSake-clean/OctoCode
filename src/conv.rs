@@ -8,7 +8,7 @@ pub(crate) enum Role {
     Assistant,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize)]
 pub(crate) struct ToolChip {
     pub(crate) id: String,
     pub(crate) name: String,
@@ -40,6 +40,10 @@ pub(crate) const MAX_UPLOAD_ATT: usize = 8_000_000;
 /// Wczytuje plik jako zalacznik: tekst (UTF-8, do 200 KB) trafia do promptu, reszta do wgrania.
 pub(crate) fn load_attachment(path: &std::path::Path) -> Result<Attachment, String> {
     let name = path.file_name().map_or("plik".to_string(), |n| n.to_string_lossy().to_string());
+    let info = path.metadata().map_err(|e| format!("{name}: {e}"))?;
+    if !info.is_file() || info.len() > MAX_UPLOAD_ATT as u64 {
+        return Err(format!("{name}: wybierz zwykły plik do 8 MB"));
+    }
     let bytes = std::fs::read(path).map_err(|e| format!("nie moge wczytac {name}: {e}"))?;
     let is_media = matches!(
         mime_for(&name),
@@ -182,6 +186,7 @@ pub(crate) struct RunOpts {
 
 /// Skutki zdarzen rozmowy, ktore obsluguje aplikacja (maskotka, panel boczny).
 pub(crate) enum Effect {
+    Updated,
     Mood(theme::Mood),
     RefreshSessions,
     ChatsChanged,
@@ -380,6 +385,7 @@ impl Conv {
 
     /// Czysci rozmowe w miejscu (nowy czat w tej samej zakladce; kanal karty zostaje).
     pub(crate) fn reset(&mut self) {
+        self.attachments.clear();
         self.messages.clear();
         self.session_id = None;
         self.chat_id = None;
@@ -432,8 +438,9 @@ impl Conv {
         }
         if !self.queue_paused {
             if let Some(q) = self.queue.pop_front() {
-                self.attachments = q.attachments;
+                let draft_files = std::mem::replace(&mut self.attachments, q.attachments);
                 self.send_text(q.text, q.display, opts);
+                self.attachments = draft_files;
                 return;
             }
         }
@@ -680,6 +687,12 @@ impl Conv {
             self.status = "loop zatrzymany".into();
             return;
         }
+        let word = arg.split_whitespace().next().unwrap_or("");
+        if word.ends_with(['s','m','h']) && word[..word.len()-1].chars().all(|c|c.is_ascii_digit()) && word.len()>1
+            && (parse_interval(word).is_none() || word==arg) {
+            self.status = "Podaj poprawny odstęp i treść, np. /loop 5m sprawdź testy".into();
+            return;
+        }
         let (interval, prompt) = match arg.split_once(char::is_whitespace) {
             Some((t, rest)) if parse_interval(t).is_some() => (parse_interval(t), rest.trim().to_string()),
             _ => (None, arg.to_string()),
@@ -717,7 +730,9 @@ impl Conv {
                 fmt_dur(d)
             ),
         };
+        let draft_files = if n > 1 { std::mem::take(&mut self.attachments) } else { Vec::new() };
         self.send_text(format!("{prompt}{hint}"), format!("[loop #{n}] {prompt}"), opts);
+        self.attachments.extend(draft_files);
     }
 
     /// Po zakonczeniu przebiegu: zaplanuj nastepny albo zakoncz petle.
@@ -783,7 +798,9 @@ impl Conv {
         self.view_from = self.messages.len();
         self.chat_filter = None;
         self.compacting = true;
+        let draft_files = std::mem::take(&mut self.attachments);
         self.send_text(COMPACT_PROMPT.to_string(), "[compact] podsumuj rozmowe".to_string(), opts);
+        self.attachments = draft_files;
     }
 
     /// Odbiera zdarzenia silnika; zwraca skutki dla aplikacji.
@@ -797,6 +814,7 @@ impl Conv {
                 events.push(ev);
             }
         }
+        if !events.is_empty() { fx.push(Effect::Updated); }
         for ev in events {
             match ev {
                 Engine::Session(id) => {
@@ -1220,6 +1238,7 @@ impl Conv {
 
     /// Wczytuje zapisana rozmowe. Silniki web: kolejna wiadomosc wroci na jej czat na stronie.
     pub(crate) fn load_saved(&mut self, c: chats::SavedChat) {
+        self.attachments.clear();
         self.messages = c
             .messages
             .into_iter()
@@ -1385,6 +1404,18 @@ mod tests {
         finish(&mut c);
         c.pump(&opts());
         assert!(users(&c).last().unwrap().starts_with("[loop #1] sprawdz"));
+    }
+
+    #[test]
+    fn queued_turn_preserves_files_of_next_draft() {
+        let mut c = Conv::new(1, "/tmp", "test", "", "", "build");
+        c.submit("a".into(), "a".into(), &opts());
+        c.submit("b".into(), "b".into(), &opts());
+        c.attachments.push(Attachment { name: "next.txt".into(), size: 3, kind: AttKind::Text("abc".into()) });
+        finish(&mut c);
+        c.pump(&opts());
+        assert_eq!(c.attachments[0].name,"next.txt");
+        assert_eq!(users(&c).last().unwrap(),"b");
     }
 
     #[test]

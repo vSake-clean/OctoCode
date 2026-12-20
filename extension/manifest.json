@@ -1,31 +1,87 @@
 {
   "manifest_version": 2,
   "name": "OctoCode Web Agent",
-  "version": "1.2",
-  "description": "Most OctoCode <-> czaty AI w przegladarce (DeepSeek, Qwen, Z.ai, ChatGPT, Kimi): przekazuje wiadomosci do czatu i odsyla odpowiedzi.",
-  "browser_specific_settings": { "gecko": { "id": "deepseek-agent@vsake.local" } },
-  "permissions": ["http://127.0.0.1:8767/*"],
-  "background": { "scripts": ["background.js"] },
+  "version": "1.4",
+  "description": "OctoCode — DeepSeek, Qwen, Z.ai, ChatGPT, Kimi, Claude i Gemini w Firefoksie.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "deepseek-agent@vsake.local"
+    }
+  },
+  "permissions": [
+    "http://127.0.0.1:8767/*"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
   "content_scripts": [
     {
-      "matches": ["https://chat.deepseek.com/*"],
-      "js": ["content/sites/deepseek.js", "content/core.js"]
+      "matches": [
+        "https://chat.deepseek.com/*"
+      ],
+      "js": [
+        "content/sites/deepseek.js",
+        "content/core.js"
+      ]
     },
     {
-      "matches": ["https://chat.qwen.ai/*"],
-      "js": ["content/sites/qwen.js", "content/core.js"]
+      "matches": [
+        "https://chat.qwen.ai/*"
+      ],
+      "js": [
+        "content/sites/qwen.js",
+        "content/core.js"
+      ]
     },
     {
-      "matches": ["https://chat.z.ai/*"],
-      "js": ["content/sites/zai.js", "content/core.js"]
+      "matches": [
+        "https://chat.z.ai/*"
+      ],
+      "js": [
+        "content/sites/zai.js",
+        "content/core.js"
+      ]
     },
     {
-      "matches": ["https://chatgpt.com/*"],
-      "js": ["content/sites/chatgpt.js", "content/core.js"]
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
+      "js": [
+        "content/sites/chatgpt.js",
+        "content/core.js"
+      ]
     },
     {
-      "matches": ["https://www.kimi.com/*", "https://kimi.com/*", "https://www.kimi.ai/*", "https://kimi.ai/*"],
-      "js": ["content/sites/kimi.js", "content/core.js"]
+      "matches": [
+        "https://www.kimi.com/*",
+        "https://kimi.com/*",
+        "https://www.kimi.ai/*",
+        "https://kimi.ai/*"
+      ],
+      "js": [
+        "content/sites/kimi.js",
+        "content/core.js"
+      ]
+    },
+    {
+      "matches": [
+        "https://claude.ai/*"
+      ],
+      "js": [
+        "content/sites/claude.js",
+        "content/core.js"
+      ]
+    },
+    {
+      "matches": [
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "content/sites/gemini.js",
+        "content/core.js"
+      ]
     }
   ]
 }

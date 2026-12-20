@@ -105,7 +105,7 @@ pub(crate) fn is_slash_word(word: &str) -> bool {
 }
 
 /// Pozycja listy komend "/": wbudowana albo wlasna (z pliku Markdown).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct SlashItem {
     pub(crate) name: String,
     pub(crate) args: String,
@@ -153,7 +153,8 @@ pub(crate) fn parse_interval(tok: &str) -> Option<Duration> {
         'h' => 3600,
         _ => return None,
     };
-    (n > 0).then(|| Duration::from_secs(n * mult))
+    let d = Duration::from_secs(n.checked_mul(mult)?);
+    (n > 0 && Instant::now().checked_add(d).is_some()).then_some(d)
 }
 
 pub(crate) fn fmt_dur(d: Duration) -> String {
@@ -253,7 +254,10 @@ pub(crate) fn save_state(p: &Persisted) {
     let dir = state_path();
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(s) = serde_json::to_string_pretty(p) {
-        let _ = std::fs::write(dir.join("state.json"), s);
+        let tmp = dir.join(format!("state.{}.tmp",std::process::id()));
+        if std::fs::write(&tmp, s).is_ok() {
+            let _ = std::fs::rename(tmp, dir.join("state.json"));
+        }
     }
 }
 

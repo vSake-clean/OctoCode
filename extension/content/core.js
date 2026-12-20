@@ -144,7 +144,19 @@
     return el.innerText;
   }
 
+  // Wyłącznie sterowanie przy ostatniej odpowiedzi, nigdy „Continue” z logowania.
+  function continuation(el, scope) {
+    const row = el.closest(scope) || el;
+    const candidates = [...$$('button,[role="button"]', row)];
+    const next = row.nextElementSibling;
+    if (next && !next.matches(scope)) candidates.push(next, ...$$('button,[role="button"]', next));
+    return candidates.find(b => b.matches('button,[role="button"]') && visible(b) && !disabled(b)
+      && !b.closest('pre,code,form,dialog,[role="dialog"],[contenteditable="true"]')
+      && /^(continue(?: generating| response)?|kontynuuj(?: generowanie)?|继续生成|继续)$/i.test(label(b)));
+  }
+
   window.OCTO = {
+    continuation,
     sleep, visible, $, $$, label, disabled, isOn, click, pressEnter, escape, findButton, toggleByText,
     setTextarea, setEditable, setInput, readInput, submitWith, codeText, toMarkdown,
   };
@@ -431,13 +443,28 @@
     return p.length >= 20 && sentPlain.startsWith(p.slice(0, 200));
   }
 
+  // Tylko widoczne odpowiedzi: strony trzymają w DOM ukryte kopie rozmowy (szablony, odzysk po
+  // nawigacji), a ostatni ukryty węzeł zatrzymałby czekanie na pustym tekście.
+  const nodes = () => A.messageNodes().filter((n) => visible(n) && !n.closest("[inert], [data-assistant-revoked], [data-conversation-recovery]"));
+
+  // Krótki opis strony do komunikatów błędów: które selektory adaptera coś znajdują.
+  function diag() {
+    const q = (sel) => { try { return document.querySelectorAll(sel).length; } catch (e) { return "?"; } };
+    const probe = {};
+    for (const sel of [].concat(A.probe || [])) probe[sel] = q(sel);
+    let all = "?", shown = "?", field = "brak";
+    try { all = A.messageNodes().length; shown = nodes().length; } catch (e) {}
+    try { const el = A.findInput(); if (el) field = el.tagName.toLowerCase() + "(" + readInput(el).length + " zn.)"; } catch (e) {}
+    return ` [diagnostyka ${A.key} v${browser.runtime.getManifest().version}: ${location.pathname}, pole=${field}, odpowiedzi=${shown}/${all}, ${JSON.stringify(probe)}]`;
+  }
+
   async function handle(job) {
     if (job.site && job.site !== A.key) {
       await bg("/reply", { id: job.id, text: "", done: true, error: `Zadanie dla strony ${job.site} trafilo do karty ${A.name}` });
       return;
     }
     // nowy czat: wróć na stronę główną (po przeładowaniu zadanie wróci bez flagi new_chat)
-    if (job.new_chat && (!A.isHome() || A.messageNodes().length)) {
+    if (job.new_chat && (!A.isHome() || nodes().length)) {
       await bg("/requeue", { id: job.id });
       location.href = A.home;
       await sleep(15000);
@@ -455,7 +482,7 @@
     const reread = !!job.reread;
     // Stan "przed": liczba, ostatni element i jego tekst (liczba sama nie wystarcza,
     // bo strony potrafią podmieniać węzły, a długi czat nie zwiększa licznika).
-    const beforeAll = A.messageNodes();
+    const beforeAll = nodes();
     const before = beforeAll.length;
     const beforeEl = beforeAll[before - 1] || null;
     const beforeText = beforeEl ? beforeEl.innerText : "";
@@ -479,14 +506,16 @@
       return;
     }
     if (!sent) {
-      await bg("/reply", { id: job.id, text: "", done: true, error: `Nie znaleziono pola tekstowego ${A.name} albo wiadomość nie chciała się wysłać (zalogowany?)` });
+      await bg("/reply", { id: job.id, text: "", done: true, error: `Nie znaleziono pola tekstowego ${A.name} albo wiadomość nie chciała się wysłać (zalogowany?)` + diag() });
       return;
     }
     let t0 = Date.now(), genAt = 0;
+    let continued = "", continuationAt = 0, continuations = 0, prefix = "";
+    let resumedNode = null;
     let last = null, stableSince = Date.now();
     for (;;) {
       await sleep(700);
-      const all = A.messageNodes();
+      const all = nodes();
       const el = all[all.length - 1];
       // adapter mowi, ze strona generuje (przycisk stop, myslenie); null = nie wie
       let gen = false;
@@ -523,7 +552,20 @@
         // 120 s bez odpowiedzi; gdy strona pokazuje, ze generuje (dlugie myslenie), do 10 min
         if ((Date.now() - t0 > 120000 && Date.now() - genAt > 10000) || Date.now() - t0 > 600000) {
           await bg("/reply", { id: job.id, text: "", done: true,
-            error: `Nie wykryłem odpowiedzi ${A.name} (${s} s). Sprawdź, czy wiadomość poszła i czy strona nie czeka na coś (logowanie, limit).` });
+            error: `Nie wykryłem odpowiedzi ${A.name} (${s} s). Sprawdź, czy wiadomość poszła i czy strona nie czeka na coś (logowanie, limit).` + diag() });
+          return;
+        }
+        continue;
+      }
+      // Nie kończ tury w połowie bloku bash. Nie powtarzaj kliknięcia dla tej samej treści.
+      if (resumedNode && el !== resumedNode && resumedNode.isConnected && all.includes(resumedNode)) {
+        prefix = continued;
+        resumedNode = null;
+      }
+      if (prefix && !text.startsWith(prefix)) text = prefix + "\n" + text;
+      if (text === continued) {
+        if (Date.now() - continuationAt > 90000) {
+          await bg("/reply", {id: job.id, text: "", done: true, error: A.name + ": brak dalszej odpowiedzi po Continue."});
           return;
         }
         continue;
@@ -538,6 +580,20 @@
         // koniec: 3,5 s bez zmian (8 s, gdy konczy sie kodem; 20 s przy otwartym bloku) i strona nie generuje;
         // samemu wskaznikowi "generuje" wierzymy najwyzej 90 s (zly selektor nie zawiesi pracy)
         const stable = Date.now() - stableSince;
+        const more = !gen && !reread && A.continuation?.(el);
+        if (more && stable > 1000) {
+          if (++continuations > 8) {
+            await bg("/reply", {id: job.id, text: "", done: true, error: A.name + ": osiągnięto limit 8 kontynuacji."});
+            return;
+          }
+          if ((await bg("/reply", {id:job.id, text, done:false, url:location.href}))?.cancel) return;
+          continued = text;
+          continuationAt = Date.now();
+          resumedNode = el;
+          setStatus("kontynuuję odpowiedź…");
+          click(more);
+          continue;
+        }
         if (stable > settleMs(text, reread) && (!gen || stable > 90000)) {
           await bg("/reply", { id: job.id, text, done: true, url: location.href });
           setStatus("połączono");

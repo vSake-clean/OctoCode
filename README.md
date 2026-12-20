@@ -1,97 +1,64 @@
-# 🐙 OctoCode
+# OctoCode 3 dla Linuksa
 
-**Polski** | [English](README.en.md)
+**Polski** · [English](README.en.md) · [Wyniki testów](docs/TESTY.md)
 
-Fioletowa ośmiorniczka: desktopowa nakładka na **opencode** i czaty AI w przeglądarce
-(**DeepSeek, Qwen, Z.ai, ChatGPT, Kimi**), napisana w **Rust** (egui/eframe).
-Układ jak w Claude Code desktop: zwijany panel boczny, górny pasek, czat bez dymków,
-zwarte wiersze narzędzi i duże pole wpisywania z chipami.
+OctoCode łączy lokalne OpenCode z siedmioma czatami w Firefoksie. Domyślny interfejs działa w Electronie i React. Proces Rust obsługuje rozmowy, pliki, komendy i subagentów.
 
-![OctoCode](docs/screenshot.png)
+![OctoCode 3 w Electronie z listą rozmów, czatem i zmianami Git](docs/electron.png)
 
-## Co umie
+<details>
+<summary>Wąskie okno z podpowiedziami komend</summary>
 
-- **6 silników**: `opencode` (CLI, dowolny model) oraz DeepSeek, Qwen, Z.ai, ChatGPT i Kimi przez rozszerzenie Firefoksa.
-- **Kilka rozmów naraz**: każda pracuje w tle, a w panelu bocznym widać pulsującą kropkę.
-- **Kolejka wiadomości**: Enter podczas pracy dodaje wiadomość do kolejki.
-- **Tryby pracy**: solo, planer → wykonawca (→ recenzent) oraz orkiestrator z subagentami na dowolnych silnikach.
-- **Drzewo zadań**: kto kogo wywołał, z jakim statusem i jak długo trwało.
-- **Automatyczna zmiana modelu lub silnika** po błędach albo gdy AI się zapętla.
-- **Pokrętła modelu**: effort, myślenie wł./wył., budżet; pokazywane tylko wtedy, gdy model je ma.
-- **Własne instrukcje** (`OCTO.md`) i **własne komendy** `/` z plików Markdown.
-- **Sejf Obsidian**: agenci szukają w nim wiedzy oraz tworzą i edytują notatki.
-- Pętle `/loop`, załączniki, `/compact`, zatwierdzanie komend, historia promptów.
+<img src="docs/electron-waskie.png" width="360" alt="Wąskie okno">
 
-## Wymagania i uruchomienie
+</details>
 
-- Rust (cargo), Linux z X11 lub Waylandem.
-- `opencode` (wykrywany w `~/.opencode/bin/opencode` albo w PATH; ścieżkę zmienia `OCTOCODE_OPENCODE`).
-- Dla silników web: Firefox z rozszerzeniem OctoCode Web Agent (patrz niżej) i zalogowane konta na stronach.
+Zrzuty z 17 grudnia 2026 pokazują przykładowy projekt przed dodaniem animowanej ośmiorniczki.
 
-```bash
-./build.sh          # buduje (release)
-./run.sh            # uruchamia (zbuduje, jeśli trzeba)
-```
+[Podglądy HTML](docs/podglad.html) · [Wąski podgląd HTML](docs/podglad-waski.html)
 
-`./install-desktop.sh` instaluje ikonę (maskotka z `assets/`), wpis w menu i skrót na pulpicie.
+## Start
+
+W katalogu projektu uruchom `./run.sh`. Za pierwszym razem skrypt instaluje zależności npm, buduje Rust, sprawdza typy i tworzy paczkę Vite. Potem korzysta z istniejących plików. Potrzebujesz Linuksa z X11 lub Waylandem, stabilnego Rusta z Cargo, Node.js 20.19+ lub 22.12+, npm, Git oraz bibliotek systemowych wymaganych przez Electron i egui. Czysta instalacja wymaga dostępu do rejestrów i dystrybucji Electrona.
+
+| Polecenie | Wynik |
+| --- | --- |
+| `./run.sh` | Buduje aplikację i otwiera okno Electron |
+| `./run.sh --legacy` | Uruchamia dotychczasowe egui |
+| `./build.sh` | Buduje obie części bez otwierania okna |
+| `./install-desktop.sh` | Dodaje osobny skrót OctoCode Electron w menu i na pulpicie |
+| `./test.sh` | Buduje, sprawdza paczkę rozszerzenia i uruchamia testy Rust, Node i React |
+| `npm run screenshots` | W sesji graficznej otwiera projekt testowy i zapisuje obrazy PNG w `docs/` |
+
+Obie wersje korzystają z tych samych rozmów i portu mostu. Zamknij poprzednią przed zmianą interfejsu. Przy pierwszym starcie bez zapisanego stanu wybrany jest agent plan i pytanie o zgodę na polecenia WWW. W istniejącym profilu obowiązują zapisane ustawienia.
+
+## Okno
+
+Po lewej są otwarte zadania i historia. Znacznik `ds ·` oznacza DeepSeek. Licznik przy sesjach z aktywnego katalogu pokazuje wspólny stan Git tego projektu. W środku rozwiń wiersz narzędzia, żeby zobaczyć jego wejście i log. Z prawej panel „Zmiany” pokazuje różnicę względem HEAD oraz nowe pliki. Podgląd obejmuje do 60 plików i skraca długie różnice. Przy szerokości poniżej 1040 px zmiany wysuwają się z prawej, a poniżej 740 px lista sesji z lewej. Najedź na ikonę SVG, aby zobaczyć opis.
 
 ## Silniki
 
-Silnik wybierasz chipem `silnik:` pod polem wpisywania albo komendą `/silnik <nazwa>`.
+Wybierz silnik pod polem wiadomości albo wpisz `/silnik <nazwa>`. Bezpośrednie skróty to `/opencode`, `/deepseek`, `/claude`, `/gemini`, `/chatgpt`, `/qwen`, `/zai` i `/kimi`.
 
-### opencode (CLI)
+### OpenCode
 
-OctoCode nie korzysta z HTTP API opencode, tylko steruje nim komendą:
+Zainstaluj CLI pod `~/.opencode/bin/opencode`, dodaj je do PATH lub ustaw `OCTOCODE_OPENCODE`. OctoCode używa `opencode run --format json --auto`, modelu z `-m` i kontynuacji z `-s`. Uprawnienia i czas działania narzędzi OpenCode kontroluje CLI. Opcja `/approve` dotyczy poleceń powłoki z czatów WWW.
 
-```
-opencode run --format json --auto [-s <sesja>] [-m <provider/model#wariant>] "<wiadomosc>"
-```
+### Firefox
 
-Strumień NDJSON jest renderowany na bieżąco: kroki, narzędzia, tekst, myślenie i tokeny.
-Rozmowa jest kontynuowana przez `-s <id>`, więc historia zostaje po stronie opencode.
-Katalog projektu trafia do opencode przez `PWD` (opencode czyta go stamtąd, nie z katalogu procesu).
+W `about:debugging#/runtime/this-firefox` wybierz tymczasowe wczytanie dodatku i otwórz `extension/manifest.json`. Zaloguj się do wybranych usług w tym samym profilu. Rozszerzenie wymaga ponownego wczytania po restarcie Firefoksa. `extension/build.sh` pakuje źródła do niepodpisanego XPI. Szczegóły są w [opisie rozszerzenia](extension/README.md).
 
-### Czaty w przeglądarce (DeepSeek, Qwen, Z.ai, ChatGPT, Kimi)
+Claude i Gemini działają przez karty przeglądarki. Model wybierasz na stronie. Przełącznik myślenia jest dostępny dla DeepSeek, Qwen, Z.ai, ChatGPT i Kimi. DeepSeek, Claude i Gemini mają obsługę przycisku Continue przy najnowszej odpowiedzi, z limitem ośmiu kontynuacji. Selektory stron wymagają weryfikacji po zmianach w serwisach.
 
-Piszesz w OctoCode, rozszerzenie wpisuje wiadomość w czat na stronie i odsyła odpowiedź.
-OctoCode słucha na `127.0.0.1:8767` i przyjmuje tylko żądania z Origin rozszerzenia (zamiast tokena).
+Wiadomości, załączniki, instrukcje projektu i wyniki narzędzi docierają do wybranej usługi. Instrukcja nyx jest pobierana z `~/.config/opencode/agents/nyx.md` i trafia do czatu WWW. OctoCode nie pokazuje jej jako wiadomości użytkownika. Nie umieszczaj w niej sekretów. Korzystaj z zaufanych projektów i sprawdź zasady wybranej usługi.
 
-- **build / nyx**: bloki ```bash z odpowiedzi są wykonywane w katalogu roboczym, a wynik wraca do czatu jako `[WYNIK]`.
-  Pętla trwa, dopóki agent wysyła komendy, albo do Stop.
-- **plan**: nic się nie wykonuje, komendy widać tylko jako wiersze narzędzi.
-- Komenda urwana w połowie (niedomknięty cudzysłów, nawias albo heredoc, bo strona jeszcze pisała) nie jest wykonywana: OctoCode prosi kartę o ponowny odczyt odpowiedzi (do 8 razy). Jeśli komenda nadal jest niekompletna, OctoCode pomija wszystkie polecenia z tej odpowiedzi i wyświetla błąd. Odpowiedź kończąca się blokiem kodu musi stać bez zmian 8 s, zanim zostanie uznana za gotową.
-- Każda komenda ma limit 60 s; dłuższa dostaje `[TIMEOUT]` i częściowe wyjście. Chip `pomin komende` zabija tylko bieżącą komendę.
-- Prompt agenta idzie w pierwszej wiadomości, a po ok. 40 000 znaków jest wysyłany ponownie (strony obcinają początek długich rozmów).
-- Pierwsza rozmowa na danej stronie używa głównej karty, kolejne dostają własne karty.
-- Karty otwiera samo rozszerzenie, także gdy w Firefoksie nie ma żadnej karty czatu. Karta rozmowy staje się aktywna, karty subagentów otwierają się w tle.
-- Nowe karty otwierają się pod domeną, pod którą jesteś zalogowany (np. `www.kimi.ai` zamiast `www.kimi.com`). OctoCode uczy się jej z Twojej otwartej karty albo z udanej odpowiedzi i zapamiętuje w `~/.local/share/octocode/sites.json`.
-- Gdy strona po wysłaniu pokazuje okno logowania (np. Kimi pod inną domeną), OctoCode od razu kończy z błędem i podaje domenę.
-- Gdy karta nie widzi pola do pisania (brak logowania, okienko zgody), OctoCode pokazuje to w pasku statusu, a po 2 minutach przerywa z błędem.
-- Chip `myslenie` włącza tryb rozumowania strony (np. DeepThink), jeśli strona go ma.
+W trybie plan polecenia są tylko wyświetlane. W build i nyx ustaw `/approve on`, aby wybrać „Uruchom” albo „Odrzuć” dla każdej komendy. „Pomiń komendę” kończy wybrany proces. Po 60 sekundach OctoCode przerywa polecenie i zachowuje częściowy wynik.
 
-**Instalacja rozszerzenia** (źródła w `extension/`):
+Jeśli OctoCode po ośmiu próbach odczytu nadal wykrywa niedokończoną komendę, przerywa krok i pomija wszystkie polecenia z tej odpowiedzi.
 
-```bash
-extension/build.sh
-firefox-esr extension/octocode-web-agent.xpi
-```
+## Rozmowy
 
-Firefox zapyta o instalację; trzeba ją potwierdzić. Nowa wersja zastępuje starą „DeepSeek Agent”, bo ma ten sam identyfikator.
-Rozszerzenie nie jest podpisane, więc Firefox potrzebuje `xpinstall.signatures.required=false` (ESR/Developer Edition).
-Selektory każdej strony są w osobnym pliku `extension/content/sites/<strona>.js`; gdy strona zmieni wygląd, poprawia się tylko ten plik.
-
-> Automatyzacja czatów webowych może naruszać regulaminy tych serwisów. Korzystasz na własną odpowiedzialność.
-
-## Rozmowy, kolejka, panel boczny
-
-- **Nowy czat**: Ctrl+N. Rozmowy otwarte w tej sesji są w sekcji „Otwarte”; pulsująca kropka oznacza pracę w tle, zielona oznacza odpowiedź gotową, ale jeszcze nieobejrzaną.
-  Górny pasek pokazuje „● N w tle” (kliknięcie przechodzi do takiej rozmowy).
-- Przełączanie: klik w panelu albo Ctrl+PageUp/PageDown. Ctrl+W zamyka rozmowę.
-- **Kolejka**: Enter podczas pracy dodaje wiadomość do kolejki. Chipy nad polem pozwalają ją wysłać od razu (przerywa bieżącą odpowiedź), edytować albo usunąć.
-  Stop/Esc wstrzymuje kolejkę, a chip „wznów kolejkę” ją wznawia. Komendy `/` działają od razu i nie trafiają do kolejki.
-- Rozmowy zapisują się same w `~/.local/share/octocode/chats/<id>.json`: silnik, model, effort, sesja opencode, adres czatu web i drzewo zadań.
-  Starsze `deepseek/ds_*.json` nadal się wczytują. Prawy klik w panelu: zmiana nazwy albo usunięcie (czat na stronie zostaje).
-- **Ctrl+B** albo ikona w górnym pasku zwija panel boczny. **Ctrl+K** przenosi do wyszukiwania sesji.
+Ctrl+N tworzy zadanie. Enter w trakcie odpowiedzi dodaje wiadomość do kolejki. Możesz ją edytować, usunąć albo wysłać od razu. Esc zatrzymuje przebieg i wstrzymuje kolejkę. Nazwę zmienisz ołówkiem lub przez `/rename <nazwa>`. Kosz usuwa lokalny zapis rozmowy po potwierdzeniu. Dla sesji pochodzącej wyłącznie z CLI usuwa ją z OpenCode. Czat na stronie WWW pozostaje.
 
 ## Tryby pracy i subagenci
 
@@ -121,7 +88,7 @@ Czy ta nazwa funkcji jest czytelna?
 - Dla opencode OctoCode sprawdza końcowy tekst tury, uruchamia bloki i wysyła raport jako kolejną wiadomość w tej samej sesji.
 - `/swarm <cel>` każe agentowi rozbić projekt na role i zlecić je równolegle.
 
-**Drzewo zadań** (panel „Zadania” w panelu bocznym) pokazuje tury, planera, wykonawcę, recenzenta, subagentów i zmiany silnika: status, silnik i czas.
+**Drzewo zadań** (przycisk „Zadania” nad polem wpisywania) pokazuje tury, planera, wykonawcę, recenzenta, subagentów i zmiany silnika: status, silnik i czas.
 Klik w węzeł przewija czat do odpowiedniego wiersza i go rozwija. Drzewo zapisuje się razem z rozmową.
 
 ## Automatyczna zmiana modelu lub silnika
@@ -170,7 +137,7 @@ Gdy sejf jest włączony (domyślnie `~/Projekty/Obsidian`), każdy agent dostaj
 - edycja uzupełnia notatkę zamiast nadpisywać całość;
 - nie rusza `.obsidian/` i nie usuwa notatek bez pytania.
 
-`/sejf [on|off|ścieżka]` przełącza sejf albo zmienia jego ścieżkę. Stopka panelu bocznego pokazuje „sejf: nazwa”.
+`/sejf [on|off|ścieżka]` przełącza sejf albo zmienia jego ścieżkę. Ustawienia sejfu są w sekcji „Instrukcje i Obsidian”.
 
 ## Pokrętła modelu (opencode)
 
@@ -234,4 +201,4 @@ Obrazy, PDF i pliki Office do 8 MB rozszerzenie wgrywa do czatu na stronie.
 - Rozmowy: `~/.local/share/octocode/chats/` (`OCTOCODE_CHATS_DIR`), starsze DeepSeek: `deepseek/` (`OCTOCODE_DS_DIR`).
 - Instrukcje i komendy: `~/.config/octocode/` (`OCTOCODE_CONFIG_DIR`).
 - `OCTOCODE_PORT` zmienia port mostu (domyślnie 8767; rozszerzenie zna tylko 8767).
-- `OCTO_OPEN=<id rozmowy lub sesji>` otwiera rozmowę po starcie, a `OCTO_INPUT='/lo'` wypełnia pole wpisywania (zrzuty ekranu pod Xvfb z `WINIT_UNIX_BACKEND=x11`).
+- `OCTO_OPEN=<id rozmowy lub sesji>` otwiera rozmowę po starcie, a `OCTO_INPUT='/lo'` wypełnia pole wpisywania.

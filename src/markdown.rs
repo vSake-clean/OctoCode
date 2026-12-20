@@ -282,14 +282,6 @@ fn table(ui: &mut egui::Ui, rows: &[&str], id: egui::Id) {
         });
 }
 
-fn fmt_mono(col: Color32) -> TextFormat {
-    TextFormat {
-        font_id: FontId::new(CODE_SIZE, FontFamily::Monospace),
-        color: col,
-        ..Default::default()
-    }
-}
-
 /// Przycisk "kopiuj" z chwilowym potwierdzeniem "skopiowano".
 pub fn copy_button(ui: &mut egui::Ui, text: &str, id: egui::Id) {
     let now = ui.input(|i| i.time);

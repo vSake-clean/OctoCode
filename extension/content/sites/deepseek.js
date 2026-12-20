@@ -23,7 +23,9 @@
 
     // DeepSeek nie ma pewnego znacznika "generuje"; widac tylko trwajace myslenie DeepThink:
     // ostatnia wiadomosc ma blok myslenia, a jeszcze nie ma odpowiedzi.
+    continuation: el => OCTO.continuation(el, ".ds-message"),
     isGenerating() {
+      if (OCTO.$(['button[aria-label^="Stop"]', '[role="button"][aria-label^="Zatrzymaj"]'])) return true;
       const msgs = OCTO.$$(".ds-message");
       const last = msgs[msgs.length - 1];
       if (!last || !last.querySelector(".ds-think-content")) return false;

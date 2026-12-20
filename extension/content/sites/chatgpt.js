@@ -40,11 +40,16 @@
       else OCTO.pressEnter(el);
     },
 
+    // Interfejs octane trzyma ukryte kopie rozmowy (szablon, odzysk); core bierze tylko widoczne.
     messageNodes() {
-      const ms = OCTO.$$('[data-message-role="assistant"]:not([data-assistant-revoked])').filter((m) => !m.hidden);
-      if (ms.length) return ms.map((m) => m.querySelector("[data-assistant-markdown]") || m);
-      return OCTO.$$('[data-message-author-role="assistant"]').map((m) => m.querySelector(".markdown") || m);
+      for (const sel of ['[data-message-role="assistant"]:not([data-assistant-revoked])', '[data-message-author-role="assistant"]', '[data-turn="assistant"]']) {
+        const ms = OCTO.$$(sel).filter((m) => OCTO.visible(m) && !m.parentElement?.closest(sel));
+        if (ms.length) return ms.map((m) => m.querySelector("[data-assistant-markdown], .markdown") || m);
+      }
+      return [];
     },
+    probe: ['[data-message-role="assistant"]', '[data-message-role="user"]', "[data-assistant-markdown]", '[data-message-author-role="assistant"]',
+      '[data-turn="assistant"]', ".markdown", "[data-message-streaming]", "[data-conversation-transcript]", "[data-composer-submit]", "#prompt-textarea", "iframe"],
 
     isGenerating: () => !!document.querySelector([
       "[data-composer-submit][data-stop-generating]",
