@@ -144,7 +144,19 @@
     return el.innerText;
   }
 
+  // Wyłącznie sterowanie przy ostatniej odpowiedzi, nigdy „Continue” z logowania.
+  function continuation(el, scope) {
+    const row = el.closest(scope) || el;
+    const candidates = [...$$('button,[role="button"]', row)];
+    const next = row.nextElementSibling;
+    if (next && !next.matches(scope)) candidates.push(next, ...$$('button,[role="button"]', next));
+    return candidates.find(b => b.matches('button,[role="button"]') && visible(b) && !disabled(b)
+      && !b.closest('pre,code,form,dialog,[role="dialog"],[contenteditable="true"]')
+      && /^(continue(?: generating| response)?|kontynuuj(?: generowanie)?|继续生成|继续)$/i.test(label(b)));
+  }
+
   window.OCTO = {
+    continuation,
     sleep, visible, $, $$, label, disabled, isOn, click, pressEnter, escape, findButton, toggleByText,
     setTextarea, setEditable, setInput, readInput, submitWith, codeText, toMarkdown,
   };
@@ -483,6 +495,8 @@
       return;
     }
     let t0 = Date.now(), genAt = 0;
+    let continued = "", continuationAt = 0, continuations = 0, prefix = "";
+    let resumedNode = null;
     let last = null, stableSince = Date.now();
     for (;;) {
       await sleep(700);
@@ -527,6 +541,19 @@
         }
         continue;
       }
+      // Nie kończ tury w połowie bloku bash. Nie powtarzaj kliknięcia dla tej samej treści.
+      if (resumedNode && el !== resumedNode && resumedNode.isConnected && all.includes(resumedNode)) {
+        prefix = continued;
+        resumedNode = null;
+      }
+      if (prefix && !text.startsWith(prefix)) text = prefix + "\n" + text;
+      if (text === continued) {
+        if (Date.now() - continuationAt > 90000) {
+          await bg("/reply", {id: job.id, text: "", done: true, error: A.name + ": brak dalszej odpowiedzi po Continue."});
+          return;
+        }
+        continue;
+      }
       if (text !== last) {
         last = text;
         stableSince = Date.now();
@@ -537,6 +564,20 @@
         // koniec: 3,5 s bez zmian (8 s, gdy konczy sie kodem; 20 s przy otwartym bloku) i strona nie generuje;
         // samemu wskaznikowi "generuje" wierzymy najwyzej 90 s (zly selektor nie zawiesi pracy)
         const stable = Date.now() - stableSince;
+        const more = !gen && !reread && A.continuation?.(el);
+        if (more && stable > 1000) {
+          if (++continuations > 8) {
+            await bg("/reply", {id: job.id, text: "", done: true, error: A.name + ": osiągnięto limit 8 kontynuacji."});
+            return;
+          }
+          if ((await bg("/reply", {id:job.id, text, done:false, url:location.href}))?.cancel) return;
+          continued = text;
+          continuationAt = Date.now();
+          resumedNode = el;
+          setStatus("kontynuuję odpowiedź…");
+          click(more);
+          continue;
+        }
         if (stable > settleMs(text, reread) && (!gen || stable > 90000)) {
           await bg("/reply", { id: job.id, text, done: true, url: location.href });
           setStatus("połączono");

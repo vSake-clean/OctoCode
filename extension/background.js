@@ -4,6 +4,8 @@ const BASE = "http://127.0.0.1:8767";
 
 // Strona startowa (nowy czat) kazdej obslugiwanej strony.
 const HOME = {
+  claude: "https://claude.ai/new",
+  gemini: "https://gemini.google.com/app",
   deepseek: "https://chat.deepseek.com/",
   qwen: "https://chat.qwen.ai/",
   zai: "https://chat.z.ai/",
@@ -11,7 +13,7 @@ const HOME = {
   kimi: "https://www.kimi.com/",
 };
 // Kanal "<site>:<nazwa>", nazwa: main | c<N> | sub<N> (N 1-50)
-const CHAN_RE = /^(deepseek|qwen|zai|chatgpt|kimi):(main|(c|sub)([1-9]|[1-4][0-9]|50))$/;
+const CHAN_RE = /^(deepseek|qwen|zai|chatgpt|kimi|claude|gemini):(main|(c|sub)([1-9]|[1-4][0-9]|50))$/;
 const PATHS = new Set(["/poll", "/reply", "/requeue", "/ping", "/ratelimit"]);
 
 // Karty otwarte przez rozszerzenie: tabId -> kanał ("qwen:c2", "deepseek:sub3"...).
@@ -51,7 +53,7 @@ function tabUrl(chan, url) {
   try {
     const u = new URL(url);
     const ok = u.protocol === "https:" && (site === "kimi" ? /^(www\.)?kimi\.(com|ai)$/.test(u.hostname) : u.origin === new URL(HOME[site]).origin);
-    if (ok) return u.origin + "/";
+    if (ok) return site === "kimi" ? u.origin + "/" : HOME[site];
   } catch (e) {}
   return HOME[site];
 }

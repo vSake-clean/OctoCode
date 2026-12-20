@@ -70,6 +70,8 @@ fn hint(spec: &EngineSpec) -> &'static str {
             "qwen" => "Qwen w przegladarce: kod, dlugi kontekst",
             "zai" => "Z.ai (GLM) w przegladarce: kod i zadania agentowe",
             "chatgpt" => "ChatGPT w przegladarce: wiedza ogolna, research, teksty",
+            "claude" => "Claude: kod i analiza dokumentów",
+            "gemini" => "Gemini: analiza i długi kontekst",
             "kimi" => "Kimi w przegladarce: bardzo dlugi kontekst, research, czytanie duzych plikow",
             _ => "czat w przegladarce",
         },
@@ -952,7 +954,7 @@ mod tests {
             EngineSpec::parse("opencode/big-pickle#high"),
             Some(EngineSpec::Opencode(Some("opencode/big-pickle#high".into())))
         );
-        assert_eq!(EngineSpec::parse("gemini"), None);
+        assert_eq!(EngineSpec::parse("unknown-provider"), None);
         assert_eq!(EngineSpec::parse("/etc/passwd"), None);
         assert_eq!(EngineSpec::parse("a/b; rm -rf"), None);
         assert_eq!(EngineSpec::parse(""), None);
@@ -962,13 +964,13 @@ mod tests {
 
     #[test]
     fn delegation_blocks_with_targets() {
-        let t = "Plan:\n```subagent qwen\nzbadaj A\n```\n```bash\nls\n```\n```subagent\nB\n```\n```ask opencode/big-pickle\nczy to dobry pomysl?\n```\n```subagent gemini\nC\n```\n```ask chatgpt\n\n```";
+        let t = "Plan:\n```subagent qwen\nzbadaj A\n```\n```bash\nls\n```\n```subagent\nB\n```\n```ask opencode/big-pickle\nczy to dobry pomysl?\n```\n```subagent unknown-provider\nC\n```\n```ask chatgpt\n\n```";
         let d = delegations(t);
         assert_eq!(d.len(), 4, "{d:?}");
         assert_eq!((d[0].kind, d[0].target.clone(), d[0].task.as_str()), (Kind::Sub, Some(EngineSpec::Web("qwen".into())), "zbadaj A"));
         assert_eq!((d[1].kind, d[1].target.clone()), (Kind::Sub, None));
         assert_eq!((d[2].kind, d[2].target.clone()), (Kind::Ask, Some(EngineSpec::Opencode(Some("opencode/big-pickle".into())))));
-        assert_eq!((d[3].target.clone(), d[3].raw_target.as_str()), (None, "gemini"), "nieznany silnik zostaje do raportu");
+        assert_eq!((d[3].target.clone(), d[3].raw_target.as_str()), (None, "unknown-provider"), "nieznany silnik zostaje do raportu");
     }
 
     #[test]

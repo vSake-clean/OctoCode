@@ -1,25 +1,17 @@
-# OctoCode Web Agent (rozszerzenie Firefoksa) v1.0
+# OctoCode Web Agent (rozszerzenie Firefoksa) v1.3
 
 Most między OctoCode a czatami AI w przeglądarce: **DeepSeek** (chat.deepseek.com), **Qwen** (chat.qwen.ai),
-**Z.ai** (chat.z.ai), **ChatGPT** (chatgpt.com) i **Kimi** (www.kimi.com, ta sama aplikacja działa pod www.kimi.ai).
+**Z.ai** (chat.z.ai), **ChatGPT** (chatgpt.com), **Claude** (claude.ai), **Gemini** (gemini.google.com) i **Kimi** (www.kimi.com, ta sama aplikacja działa pod www.kimi.ai).
 Rozszerzenie pobiera wiadomości z lokalnego mostu OctoCode (`http://127.0.0.1:8767`), wpisuje je w czat strony
 i odsyła odpowiedź jako Markdown (z blokami ```lang). Komendy z bloków ```bash wykonuje OctoCode, nie strona.
 
-Id gecko zostaje `deepseek-agent@vsake.local`, więc v1.0 zastępuje starą wersję „DeepSeek Agent” 0.10.
+Id gecko zostaje `deepseek-agent@vsake.local`, więc v1.3 zastępuje starą wersję „DeepSeek Agent” 0.10.
 
-## Instalacja
+## Instalacja do testów
 
-```bash
-extension/build.sh
-```
+Otwórz `about:debugging#/runtime/this-firefox`, wybierz tymczasowe wczytanie dodatku i wskaż `manifest.json`. Zaloguj się na stronie wybranej usługi. Po restarcie Firefoksa wczytaj dodatek ponownie. Skrypt `./build.sh` w tym katalogu tworzy niepodpisany plik XPI.
 
-```bash
-firefox-esr extension/octocode-web-agent.xpi
-```
-
-Firefox zapyta o instalację. Paczka nie jest podpisana, więc Firefox ESR musi mieć
-`xpinstall.signatures.required=false` (już ustawione). Po instalacji otwórz stronę czatu i zaloguj się;
-w prawym dolnym rogu pojawi się pigułka „OctoCode [site:kanał]: …”.
+Adaptery DeepSeek, Claude i Gemini szukają przycisku „Continue” przy ostatniej odpowiedzi i czekają na zmianę tekstu. Obowiązuje limit ośmiu kontynuacji. Niektóre interfejsy zależą od konta i wersji strony. Testy adapterów korzystają z przykładowych elementów DOM.
 
 ## Struktura
 
@@ -28,14 +20,14 @@ w prawym dolnym rogu pojawi się pigułka „OctoCode [site:kanał]: …”.
 | `manifest.json` | MV2, uprawnienie tylko do `http://127.0.0.1:8767/*`; dla każdej domeny najpierw `content/sites/<site>.js`, potem `content/core.js` |
 | `background.js` | kanały kart (`tabChan`), przekazywanie żądań do mostu, otwieranie kart w tle (`spawn`), zamykanie kart (`/__close`) |
 | `content/core.js` | wspólna logika: czekanie na pole, załączniki, wysyłka z ponawianiem, wykrywanie limitu, czekanie na odpowiedź, stabilizacja, HTML → Markdown, heartbeat `/ping`, pętla `/poll`; pomocniki dla adapterów w `window.OCTO` |
-| `content/sites/{deepseek,qwen,zai,chatgpt,kimi}.js` | adaptery stron (`window.OCTO_SITE`): selektory i obsługa danej strony |
+| `content/sites/{deepseek,qwen,zai,chatgpt,kimi,claude,gemini}.js` | adaptery stron (`window.OCTO_SITE`): selektory i obsługa danej strony |
 | `build.sh` | pakuje `octocode-web-agent.xpi` (wszystko poza `build.sh` i samym `.xpi`) |
 
 ### Adapter strony (`window.OCTO_SITE`)
 
 | Pole | Znaczenie |
 | --- | --- |
-| `key`, `name` | `deepseek` / `qwen` / `zai` / `chatgpt` / `kimi` i nazwa do komunikatów |
+| `key`, `name` | `deepseek` / `qwen` / `zai` / `chatgpt` / `kimi` / `claude` / `gemini` i nazwa do komunikatów |
 | `home` | adres nowego czatu |
 | `chatUrlRe` | adres zapisanego czatu; tylko na taki adres wolno zrobić `goto` |
 | `isHome()` | czy karta jest na stronie nowego czatu (domyślnie ścieżka `home`) |
@@ -53,7 +45,7 @@ w prawym dolnym rogu pojawi się pigułka „OctoCode [site:kanał]: …”.
 ## Protokół mostu
 
 Wszystkie żądania idą jako `POST` JSON z `Origin: moz-extension://…` (most akceptuje tylko takie).
-Każde niesie `"chan": "<site>:<nazwa>"`, gdzie `site ∈ deepseek | qwen | zai | chatgpt | kimi`,
+Każde niesie `"chan": "<site>:<nazwa>"`, gdzie `site ∈ deepseek | qwen | zai | chatgpt | kimi | claude | gemini`,
 a `nazwa ∈ main | c<N> | sub<N>` (N od 1 do 50). Kanał dopisuje `background.js`, nie strona.
 
 | Ścieżka | Ciało | Odpowiedź |

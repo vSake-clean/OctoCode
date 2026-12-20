@@ -2,6 +2,7 @@
 //! OctoCode - fioletowa osmiorniczka dla opencode.
 //! Desktop (Rust/egui). Steruje opencode przez komendy CLI, bez HTTP API.
 
+mod desktop;
 mod conv;
 mod chats;
 mod custom;
@@ -37,33 +38,39 @@ use ui_widgets::*;
 use util::*;
 
 /// Komendy z "/": (nazwa, argumenty, opis, czy przyjmuje argumenty).
-const SLASH: [(&str, &str, &str, bool); 26] = [
-    ("/loop", "[30s|5m|1h] <prompt>", "powtarzaj prompt cyklicznie (bez interwalu agent sam wybiera)", true),
-    ("/loop stop", "", "zatrzymaj petle", false),
+const SLASH: [(&str, &str, &str, bool); 32] = [
+    ("/loop", "[30s|5m|1h] <prompt>", "Powtarzaj zadanie w stałych odstępach lub według decyzji agenta", true),
+    ("/loop stop", "", "Zatrzymaj pętlę", false),
     ("/new", "", "nowy czat (Ctrl+N)", false),
-    ("/plan", "", "agent plan: tylko pokazuje komendy", false),
+    ("/plan", "", "agent plan: pokazuje polecenia bez wykonywania", false),
     ("/build", "", "agent build: wykonuje komendy", false),
     ("/nyx", "", "agent nyx", false),
-    ("/deepseek", "", "silnik: DeepSeek w przegladarce", false),
-    ("/silnik", "<opencode|deepseek|qwen|zai|chatgpt|kimi>", "zmien silnik (strony web przez rozszerzenie Firefoksa)", true),
+    ("/deepseek", "", "Przełącz na DeepSeek w Firefoksie", false),
+    ("/silnik", "<opencode|deepseek|qwen|zai|chatgpt|kimi|claude|gemini>", "Wybierz silnik", true),
     ("/opencode", "", "silnik: opencode CLI", false),
-    ("/cwd", "<katalog>", "zmien katalog roboczy", true),
-    ("/stop", "", "przerwij biezaca odpowiedz (Esc)", false),
-    ("/compact", "", "podsumuj rozmowe i kontynuuj w nowym czacie na stronie (silniki web)", false),
-    ("/approve", "[on|off]", "kazda komenda czeka na Twoje zatwierdzenie (silniki web)", true),
-    ("/rename", "<nazwa>", "zmien nazwe biezacej rozmowy", true),
-    ("/export", "[plik.md]", "zapisz rozmowe jako Markdown", true),
-    ("/search", "<tekst>", "pokaz tylko wiadomosci z tekstem (puste = wyczysc)", true),
-    ("/clear", "", "wyczysc widok (rozmowa zostaje)", false),
+    ("/claude", "", "Przełącz na Claude w Firefoksie", false),
+    ("/gemini", "", "Przełącz na Gemini w Firefoksie", false),
+    ("/qwen", "", "Przełącz na Qwen w Firefoksie", false),
+    ("/kimi", "", "Przełącz na Kimi w Firefoksie", false),
+    ("/zai", "", "Przełącz na Z.ai w Firefoksie", false),
+    ("/chatgpt", "", "Przełącz na ChatGPT w Firefoksie", false),
+    ("/cwd", "<katalog>", "Zmień katalog roboczy", true),
+    ("/stop", "", "Przerwij odpowiedź lub pętlę (Esc)", false),
+    ("/compact", "", "Podsumuj rozmowę i kontynuuj w nowym czacie WWW", false),
+    ("/approve", "[on|off]", "Pytaj o zgodę przed wykonaniem polecenia z czatu WWW", true),
+    ("/rename", "<nazwa>", "Zmień nazwę rozmowy", true),
+    ("/export", "[plik.md]", "Zapisz rozmowę jako Markdown", true),
+    ("/search", "<tekst>", "Filtruj wiadomości według treści", true),
+    ("/clear", "", "Wyczyść widok bez usuwania historii", false),
     ("/tryb", "[solo|plan|orkiestra]", "tryb pracy: solo, planer -> wykonawca (-> recenzent), orkiestrator z subagentami", true),
     ("/instrukcje", "", "aktywne pliki instrukcji (OCTO.md globalny i projektu) i sejf", false),
     ("/init", "", "agent pisze OCTO.md z instrukcjami dla tego projektu", false),
     ("/sejf", "[on|off|sciezka]", "sejf Obsidian: agenci szukaja w nim wiedzy, tworza i edytuja notatki", true),
-    ("/komendy", "", "wlasne komendy z plikow .md (katalogi i lista)", false),
-    ("/fallback", "[on|off]", "automatyczna zmiana modelu/silnika po bledach (lancuch zapasowy w ustawieniach)", true),
-    ("/swarm", "<cel>", "rój subagentow: agent rozbija cel na zadania i zleca je rownolegle (na dowolnych silnikach)", true),
-    ("/agents", "[1-50]", "ile subagentow moze dzialac naraz (kazdy = karta w przegladarce)", true),
-    ("/attach", "<plik>", "dolacz plik/obraz do nastepnej wiadomosci (lub przeciagnij go do okna)", true),
+    ("/komendy", "", "Wyświetl własne komendy z plików Markdown", false),
+    ("/fallback", "[on|off]", "Zmień silnik po błędzie", true),
+    ("/swarm", "<cel>", "Rozdziel cel między subagentów", true),
+    ("/agents", "[1-50]", "Ustaw liczbę równoległych subagentów", true),
+    ("/attach", "<plik>", "Dołącz plik do następnej wiadomości", true),
 ];
 
 const AGENTS: [&str; 3] = ["nyx", "build", "plan"];
@@ -97,6 +104,10 @@ fn window_icon() -> egui::IconData {
 }
 
 fn main() -> eframe::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--bridge") {
+        desktop::run();
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1040.0, 720.0])
@@ -289,7 +300,15 @@ struct OctoApp {
 
 impl OctoApp {
     fn new() -> Self {
-        let p = load_state();
+        let mut p = load_state();
+        if !state_path().join("state.json").exists() {
+            p.agent = "plan".into();
+            p.approve = true;
+            p.show_thinking = true;
+            p.review_rounds = default_rounds();
+            p.fb_retries = default_retries();
+            p.fb_streak = default_streak();
+        }
         let cwd = if p.cwd.is_empty() {
             std::env::current_dir()
                 .map(|d| d.to_string_lossy().to_string())
@@ -493,6 +512,7 @@ impl OctoApp {
         self.persist();
         if changed {
             self.sessions.clear();
+            self.reload_commands();
             self.new_chat();
             self.cur_mut().cwd = dir.clone();
             self.say(format!("katalog: {}", short_path(&dir)));
@@ -743,7 +763,8 @@ impl OctoApp {
     /// Wykonuje komende "/..." lokalnie. Zwraca false, gdy to zwykla wiadomosc
     /// (np. sciezka "/home/x" idzie do modelu).
     fn run_slash(&mut self, ctx: &egui::Context, text: &str) -> bool {
-        let word = text.split_whitespace().next().unwrap_or("");
+        let normalized = text.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+        let word = normalized.as_str();
         if !is_slash_word(word) {
             return false;
         }
@@ -757,7 +778,7 @@ impl OctoApp {
                 self.remember_settings();
                 self.say(format!("agent: {}", &word[1..]));
             }
-            "/deepseek" | "/opencode" => {
+            "/deepseek" | "/opencode" | "/claude" | "/gemini" | "/kimi" | "/zai" | "/qwen" | "/chatgpt" => {
                 self.switch_engine(&word[1..]);
             }
             "/silnik" => {
@@ -774,16 +795,22 @@ impl OctoApp {
                     (Some(rest), Ok(h)) => format!("{h}/{rest}"),
                     _ => arg.to_string(),
                 };
+                let path = if path == "~" { std::env::var("HOME").unwrap_or_default() } else { path };
+                let path = PathBuf::from(&self.cur().cwd).join(path);
                 if arg.is_empty() {
                     let cwd = self.cur().cwd.clone();
                     self.say(format!("katalog: {cwd}"));
-                } else if std::path::Path::new(&path).is_dir() {
-                    self.change_cwd(path);
+                } else if path.is_dir() {
+                    self.change_cwd(path.canonicalize().unwrap_or(path).to_string_lossy().to_string());
                 } else {
                     self.say("taki katalog nie istnieje");
                 }
             }
-            "/stop" => self.cur_mut().stop(),
+            "/stop" => {
+                let c = self.cur_mut();
+                if c.loop_state.take().is_some() { c.status = "Pętla zatrzymana".into(); }
+                c.stop();
+            }
             "/clear" => {
                 let c = self.cur_mut();
                 c.view_from = c.messages.len();
@@ -1057,11 +1084,14 @@ impl OctoApp {
         self.remember_settings();
     }
 
-    fn drain_meta(&mut self) {
+    fn drain_meta(&mut self) -> bool {
+        let mut changed = false;
         while let Ok(m) = self.meta_rx.try_recv() {
+            changed = true;
             match m {
                 Meta::Models(list) => self.models = list,
-                Meta::Sessions(list) => self.sessions = list,
+                Meta::Sessions(dir, list) if dir == PathBuf::from(&self.cwd) => self.sessions = list,
+                Meta::Sessions(..) => {},
                 Meta::Caps(map) => self.caps = Arc::new(map),
                 Meta::History(uid, msgs) => {
                     if let Some(c) = self.convs.iter_mut().find(|c| c.uid == uid) {
@@ -1086,6 +1116,7 @@ impl OctoApp {
                 },
             }
         }
+        changed
     }
 
     /// opencode nie zna wariantu modelu: znika z pokretel (i z domyslnych ustawien).
@@ -1105,17 +1136,19 @@ impl OctoApp {
     }
 
     /// Zdarzenia wszystkich rozmow (tez tych w tle), kolejka i petle.
-    fn drain(&mut self, ctx: &egui::Context) {
+    fn drain(&mut self, ctx: &egui::Context) -> bool {
+        let mut changed = false;
         let opts = self.opts();
         let mut any_busy = false;
         let (mut refresh, mut chats_changed) = (false, false);
         for i in 0..self.convs.len() {
             let fx = self.convs[i].drain(&opts);
+            changed |= !fx.is_empty();
             for e in fx {
                 match e {
                     // maskotka reaguje na rozmowe, ktora widac
                     Effect::Mood(m) if i == self.active => self.set_mood(m),
-                    Effect::Mood(_) => {}
+                    Effect::Mood(_) | Effect::Updated => {}
                     Effect::RefreshSessions => refresh = true,
                     Effect::ChatsChanged => chats_changed = true,
                     Effect::Finished if i != self.active => self.convs[i].unseen = true,
@@ -1145,6 +1178,7 @@ impl OctoApp {
         if any_busy {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
+        changed || chats_changed
     }
 }
 
@@ -1261,6 +1295,7 @@ mod loop_tests {
         assert_eq!(t, "Zrobione.");
         assert_eq!(parse_loop_marker("ok\n[LOOP: stop]").0, Some(None));
         assert_eq!(parse_loop_marker("brak znacznika").0, None);
+        assert_eq!(parse_interval("18446744073709551615h"), None);
         assert_eq!(parse_loop_marker("[LOOP: bzdura]").0, None);
     }
 

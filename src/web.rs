@@ -17,7 +17,9 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::Sender;
+#[cfg(test)]
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -53,7 +55,7 @@ pub struct Site {
     origins: &'static [&'static str],
 }
 
-pub const SITES: [Site; 5] = [
+pub const SITES: [Site; 7] = [
     Site {
         key: "deepseek",
         name: "DeepSeek",
@@ -85,6 +87,16 @@ pub const SITES: [Site; 5] = [
         home: "https://chatgpt.com/",
         chat_prefixes: &["https://chatgpt.com/c/", "https://chatgpt.com/g/"],
         origins: &["https://chatgpt.com"],
+    },
+    Site {
+        key: "claude", name: "Claude", tag: "cl",
+        home: "https://claude.ai/new",
+        chat_prefixes: &["https://claude.ai/chat/"], origins: &["https://claude.ai"],
+    },
+    Site {
+        key: "gemini", name: "Gemini", tag: "gem",
+        home: "https://gemini.google.com/app",
+        chat_prefixes: &["https://gemini.google.com/app/"], origins: &["https://gemini.google.com"],
     },
     Site {
         key: "kimi",
@@ -176,6 +188,7 @@ struct State {
     /// otwieramy pod nia, bo logowanie jest osobne dla kazdej domeny
     origins: HashMap<String, String>,
     /// ostatni /tabs z tla rozszerzenia (Firefox z rozszerzeniem dziala, nawet bez kart czatow)
+    error: Option<String>,
     ext_seen: Option<Instant>,
     /// karty otwarte, ale bez pola do pisania (logowanie, okienko): kanal -> (od kiedy, ostatni ping)
     no_input: HashMap<String, (Instant, Instant)>,
@@ -272,6 +285,8 @@ impl Bridge {
     }
 
     /// Czy rozszerzenie odpytywalo most / wyslalo ping w ostatnich 30 s (z dowolnej strony).
+    pub fn error(&self) -> Option<String> { self.lock().error.clone() }
+
     pub fn connected(&self) -> bool {
         let g = self.lock();
         g.ext_seen.is_some_and(|t| t.elapsed() < Duration::from_secs(30))
@@ -280,6 +295,7 @@ impl Bridge {
 
     /// Adres nowego czatu strony pod domena, ktorej uzywa uzytkownik.
     pub fn home_url(&self, s: &Site) -> String {
+        if s.origins.len() == 1 { return s.home.to_owned(); }
         self.lock().origins.get(s.key).map_or_else(|| s.home.to_string(), |o| format!("{o}/"))
     }
 
@@ -581,7 +597,7 @@ impl Bridge {
         url: Option<String>,
     ) -> bool {
         let mut g = self.lock();
-        if g.cancelled.contains(&id) {
+        if g.cancelled.contains(&id) || g.replies.get(&id).is_some_and(|r| r.done) || g.inflight.get(chan).is_none_or(|j| j.id != id) {
             return true;
         }
         let site = chan_site(chan).to_string();
@@ -601,6 +617,7 @@ fn serve(b: Arc<Bridge>) {
     let l = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => l,
         Err(e) => {
+            b.lock().error = Some(format!("Most Firefoksa 127.0.0.1:{port} jest niedostępny ({e})"));
             eprintln!("[web] nie moge otworzyc 127.0.0.1:{port}: {e}");
             return;
         }
@@ -611,7 +628,7 @@ fn serve(b: Arc<Bridge>) {
     }
 }
 
-fn respond(w: &mut TcpStream, code: u16, body: &str, origin: &str) {
+fn respond(w: &mut impl Write, code: u16, body: &str, origin: &str) {
     let reason = match code {
         200 => "OK",
         204 => "No Content",
@@ -636,10 +653,14 @@ fn respond(w: &mut TcpStream, code: u16, body: &str, origin: &str) {
 
 fn handle(b: Arc<Bridge>, stream: TcpStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let mut w = match stream.try_clone() {
+    let w = match stream.try_clone() {
         Ok(w) => w,
         Err(_) => return,
     };
+    handle_http(b, stream, w);
+}
+
+fn handle_http(b: Arc<Bridge>, stream: impl Read, mut w: impl Write) {
     let mut r = BufReader::new(stream);
     let mut line = String::new();
     if r.read_line(&mut line).unwrap_or(0) == 0 {
@@ -898,11 +919,17 @@ fn kill_group(pid: u32) {
 }
 
 /// Wykonuje komende w `bash -c`; zachowuje katalog roboczy miedzy wywolaniami.
-fn run_cmd(
+#[cfg(test)]
+fn run_cmd(cmd: &str, cwd: &mut PathBuf, cancel: &AtomicBool, skip: &AtomicBool, on_out: &mut dyn FnMut(String)) -> (i32, String) {
+    run_cmd_inner(cmd,cwd,cancel,skip,&AtomicBool::new(false),on_out)
+}
+
+fn run_cmd_inner(
     cmd: &str,
     cwd: &mut PathBuf,
     cancel: &AtomicBool,
     skip: &AtomicBool,
+    local: &AtomicBool,
     on_out: &mut dyn FnMut(String),
 ) -> (i32, String) {
     skip.store(false, Ordering::SeqCst);
@@ -929,7 +956,7 @@ fn run_cmd(
         Err(e) => return (127, format!("nie udalo sie uruchomic bash: {e}")),
     };
     let mut pipe = child.stdout.take().expect("stdout");
-    let (btx, brx) = channel::<Vec<u8>>();
+    let (btx, brx) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
     thread::spawn(move || {
         let mut buf = [0u8; 4096];
         while let Ok(n) = pipe.read(&mut buf) {
@@ -945,7 +972,7 @@ fn run_cmd(
     let mut note = "";
     let mut emitted = (0usize, Instant::now());
     loop {
-        while let Ok(ch) = brx.try_recv() {
+        for ch in brx.try_iter().take(128) {
             if out.len() < 2_000_000 {
                 out.extend(ch);
             }
@@ -962,7 +989,7 @@ fn run_cmd(
             Ok(Some(st)) => {
                 rc = st.code().unwrap_or(-1);
                 thread::sleep(Duration::from_millis(100));
-                while let Ok(ch) = brx.try_recv() {
+                for ch in brx.try_iter().take(128) {
                     if out.len() < 2_000_000 {
                         out.extend(ch);
                     }
@@ -973,12 +1000,12 @@ fn run_cmd(
             Err(_) => break,
         }
         let cancelled = cancel.load(Ordering::SeqCst);
-        let skipped = skip.load(Ordering::SeqCst);
+        let skipped = skip.load(Ordering::SeqCst) || local.load(Ordering::SeqCst);
         if cancelled || skipped || start.elapsed() > CMD_TIMEOUT {
             kill_group(child.id());
             let _ = child.wait();
             thread::sleep(Duration::from_millis(100));
-            while let Ok(ch) = brx.try_recv() {
+            for ch in brx.try_iter().take(128) {
                 if out.len() < 2_000_000 {
                     out.extend(ch);
                 }
@@ -1063,26 +1090,31 @@ impl DsRequest {
     }
 }
 
-static APPROVAL_LOCK: Mutex<()> = Mutex::new(());
+static COMMAND_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Jak `await_approval`, ale tylko jedna komenda naraz (subagenci dziela jeden przycisk).
-fn await_approval_locked(approval: &AtomicU8, cancel: &AtomicBool) -> Option<bool> {
+fn await_approval_locked(h: &RunHandle, cmd: &str, announce: impl FnOnce()) -> Option<bool> {
+    let cancel = &h.cancel;
     let _g = loop {
         if cancel.load(Ordering::SeqCst) {
             return None;
         }
-        match APPROVAL_LOCK.try_lock() {
+        match h.gate.try_lock() {
             Ok(g) => break g,
             Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
             Err(_) => thread::sleep(Duration::from_millis(100)),
         }
     };
-    await_approval(approval, cancel)
+    h.approval.store(0, Ordering::SeqCst);
+    *h.waiting.lock().unwrap() = Some((COMMAND_ID.fetch_add(1, Ordering::Relaxed), cmd.to_owned()));
+    announce();
+    let result = await_approval(&h.approval, cancel);
+    h.waiting.lock().unwrap().take();
+    result
 }
 
 /// Czeka na decyzje uzytkownika. Some(true) = uruchom, Some(false) = odrzuc, None = anulowano.
 fn await_approval(approval: &AtomicU8, cancel: &AtomicBool) -> Option<bool> {
-    approval.store(0, Ordering::SeqCst);
     loop {
         if cancel.load(Ordering::SeqCst) {
             return None;
@@ -1175,12 +1207,18 @@ pub(crate) fn closes_after(chan: &str) -> bool {
 /// Petla agenta na stronie: wiadomosc, odpowiedz, komendy ```bash, delegacje, wynik z powrotem.
 /// Zwraca kod i koncowy tekst ostatniej odpowiedzi.
 pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mut usize) -> (i32, String) {
-    let (cancel, skip, approval) = (&*h.cancel, &*h.skip, &*h.approval);
+    let (cancel, skip) = (&*h.cancel, &*h.skip);
     let b = bridge();
     let chan = req.chan();
     let site = site(chan_site(&chan)).unwrap_or(&SITES[0]);
     let px = req.id_prefix.clone();
 
+    if !cfg!(test) {
+        if let Some(err) = b.error() {
+            let _ = tx.send(Engine::Error(err));
+            return (1, String::new());
+        }
+    }
     let mut outgoing = if req.plain {
         req.text.clone()
     } else if req.send_prompt {
@@ -1267,6 +1305,11 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                             let _ = tx.send(Engine::DsChatUrl(u.clone()));
                         }
                     }
+                    if r.text.contains("PROTOKOL NARZEDZI:") && r.text.contains("Jestes agentem programistycznym w aplikacji OctoCode") {
+                        b.cancel(id);
+                        let _ = tx.send(Engine::Error("Rozszerzenie zwróciło instrukcje zamiast odpowiedzi.".into()));
+                        return (1, last_text);
+                    }
                     let prefix = if step > 0 { "\n\n" } else { "" };
                     let lead = if !px.is_empty() && step == 0 { "\n\n" } else { prefix };
                     let _ = tx.send(Engine::Text {
@@ -1277,7 +1320,12 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                         // urwana komenda: strona jeszcze pisala (przerwa w strumieniu, karta w tle) -
                         // odczytaj odpowiedz jeszcze raz, zamiast wykonywac polowe komendy
                         let runs = !req.dry && req.agent != "plan";
-                        if runs && rereads < MAX_REREADS && bash_blocks(&r.text).iter().any(|c| incomplete_cmd(c)) {
+                        if runs && bash_blocks(&r.text).iter().any(|c| incomplete_cmd(c)) {
+                            if rereads >= MAX_REREADS {
+                                b.cancel(id);
+                                let _ = tx.send(Engine::Error("Komenda nadal jest niepełna. Nie została wykonana.".into()));
+                                return (1, last_text);
+                            }
                             rereads += 1;
                             let _ = tx.send(Engine::Status(format!(
                                 "komenda wyglada na urwana - czekam, az {} skonczy pisac ({rereads}/{MAX_REREADS})",
@@ -1357,15 +1405,17 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
             let tid = format!("{px}ds{step}-{i}");
             let input = json!({ "command": c });
             if req.approve {
-                let _ = tx.send(Engine::Status("czekam na zatwierdzenie komendy".into()));
-                let _ = tx.send(Engine::Tool {
-                    id: tid.clone(),
-                    name: "bash".into(),
-                    status: "pending".into(),
-                    input: input.clone(),
-                    output: "czeka na zatwierdzenie".into(),
+                let decision = await_approval_locked(h, c, || {
+                    let _ = tx.send(Engine::Status("czekam na zatwierdzenie komendy".into()));
+                    let _ = tx.send(Engine::Tool {
+                        id: tid.clone(),
+                        name: "bash".into(),
+                        status: "pending".into(),
+                        input: input.clone(),
+                        output: "czeka na zatwierdzenie".into(),
+                    });
                 });
-                match await_approval_locked(approval, cancel) {
+                match decision {
                     None => return (0, last_text),
                     Some(true) => {}
                     Some(false) => {
@@ -1403,7 +1453,12 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                         output: partial,
                     });
                 };
-                run_cmd(c, &mut cwd, cancel, skip, &mut live)
+                let key = COMMAND_ID.fetch_add(1, Ordering::Relaxed);
+                let local = Arc::new(AtomicBool::new(false));
+                h.commands.lock().unwrap().insert(key, (c.clone(), local.clone()));
+                let result = run_cmd_inner(c, &mut cwd, cancel, skip, &local, &mut live);
+                h.commands.lock().unwrap().remove(&key);
+                result
             };
             let _ = tx.send(Engine::Tool {
                 id: tid,
@@ -1495,15 +1550,14 @@ mod tests {
     }
 
     fn post(path: &str, origin: Option<&str>, body: &str) -> (u16, String) {
-        let mut s = TcpStream::connect(("127.0.0.1", PORT)).unwrap();
+        let mut response = Vec::new();
         let o = origin.map(|o| format!("Origin: {o}\r\n")).unwrap_or_default();
         let req = format!(
             "POST {path} HTTP/1.1\r\nHost: x\r\n{o}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         );
-        s.write_all(req.as_bytes()).unwrap();
-        let mut resp = String::new();
-        s.read_to_string(&mut resp).unwrap();
+        handle_http(bridge(), req.as_bytes(), &mut response);
+        let resp = String::from_utf8(response).unwrap();
         let code = resp.split_whitespace().nth(1).unwrap().parse().unwrap();
         (code, resp.split("\r\n\r\n").nth(1).unwrap_or("").to_string())
     }
@@ -1601,6 +1655,37 @@ mod tests {
     }
 
     #[test]
+    fn compact_carries_summary_into_next_turn() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let bridge = bridge();
+        bridge.touch("deepseek:main");
+        let o = crate::RunOpts { max_agents: 1, ..Default::default() };
+        let mut c = crate::Conv::new(1, "/tmp", "deepseek", "", "", "build");
+        let finish = |c: &mut crate::Conv| {
+            let start = Instant::now();
+            while c.busy {
+                assert!(start.elapsed() < Duration::from_secs(8));
+                c.drain(&o);
+                thread::sleep(Duration::from_millis(15));
+            }
+            assert!(c.err_banner.is_none());
+        };
+        let tab = fake_extension(vec!["Pierwsza odpowiedź", "Podsumowanie testowe", "Gotowe"]);
+        c.submit("test".into(), "test".into(), &o);
+        finish(&mut c);
+        c.start_compact(&o);
+        finish(&mut c);
+        assert_eq!(c.carry.as_deref(), Some("Podsumowanie testowe"));
+        c.submit("dalej".into(), "dalej".into(), &o);
+        finish(&mut c);
+        let got = tab.join().unwrap();
+        assert!(got[1].contains("KOMPAKTOWANIE ROZMOWY"));
+        assert!(got[2].contains("Podsumowanie testowe") && got[2].contains("dalej"));
+        assert!(!c.messages.iter().any(|m| m.content.contains("PROTOKOL NARZEDZI")));
+        c.close();
+    }
+
+    #[test]
     fn build_executes_and_sends_result_back() {
         let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let (got, evs) = run_agent(
@@ -1634,6 +1719,14 @@ mod tests {
         assert!(got[3].starts_with("[WYNIK]"), "{}", got[3]);
         assert_eq!(std::fs::read_to_string(marker).unwrap(), "zażółć gęślą jaźń — \"ok\"\n");
         let _ = std::fs::remove_file(marker);
+    }
+
+    #[test]
+    fn rejects_incomplete_after_last_retry() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let (_, evs) = run_agent("build", vec!["```bash\necho 'test\n```"; MAX_REREADS+1]);
+        assert!(evs.iter().any(|e|matches!(e, Engine::Error(s) if s.contains("niepełna"))));
+        assert!(!evs.iter().any(|e|matches!(e, Engine::Tool { .. })));
     }
 
     #[test]
@@ -1809,7 +1902,7 @@ mod tests {
                         } else {
                             "Wynik B gotowy".to_string()
                         };
-                        let r = json!({"id": job["id"], "text": reply, "done": true}).to_string();
+                        let r = json!({"chan":chan, "id": job["id"], "text": reply, "done": true}).to_string();
                         post("/reply", Some("moz-extension://t"), &r);
                         // subagent A dostaje wynik komendy i konczy podsumowaniem
                         if text.contains("ZADANIE:\nA") {
@@ -1820,7 +1913,7 @@ mod tests {
                                     break v["job"].clone();
                                 }
                             };
-                            let r = json!({"id": job2["id"], "text": "Wynik A gotowy", "done": true}).to_string();
+                            let r = json!({"chan":chan, "id": job2["id"], "text": "Wynik A gotowy", "done": true}).to_string();
                             post("/reply", Some("moz-extension://t"), &r);
                         }
                         text
@@ -1911,7 +2004,7 @@ mod tests {
                             let t = v["job"]["text"].as_str().unwrap();
                             let task = t.split("ZADANIE:\n").nth(1).unwrap_or("?").lines().next().unwrap().to_string();
                             thread::sleep(Duration::from_millis(150));
-                            let r = json!({"id": v["job"]["id"], "text": format!("R:{task}"), "done": true}).to_string();
+                            let r = json!({"chan":chan, "id": v["job"]["id"], "text": format!("R:{task}"), "done": true}).to_string();
                             post("/reply", Some("moz-extension://t"), &r);
                         }
                     }));
@@ -1981,7 +2074,9 @@ mod tests {
         assert_eq!(gap(&b, "deepseek"), BASE_GAP_MS * 4);
         assert_eq!(gap(&b, "qwen"), BASE_GAP_MS, "limit jednej strony nie zwalnia innych");
         for _ in 0..40 {
-            b.post_reply("deepseek:sub1", 1, "x".into(), true, None, None);
+            let id = b.submit("deepseek:sub1", "test".into(), true, None, vec![], None);
+            assert_eq!(b.poll("deepseek:sub1").0.unwrap().id, id);
+            assert!(!b.post_reply("deepseek:sub1", id, "x".into(), true, None, None));
         }
         assert_eq!(gap(&b, "deepseek"), BASE_GAP_MS, "tempo wraca po udanych odpowiedziach");
         for _ in 0..20 {
@@ -2212,7 +2307,7 @@ mod tests {
                     }
                     assert_eq!(v["job"]["site"].as_str(), Some(chan_site(&ch)));
                     let text = v["job"]["text"].as_str().unwrap().to_string();
-                    let b = json!({"id": v["job"]["id"], "text": reply(&ch, &text), "done": true}).to_string();
+                    let b = json!({"chan":ch, "id": v["job"]["id"], "text": reply(&ch, &text), "done": true}).to_string();
                     got.lock().unwrap().push((ch.clone(), text));
                     post("/reply", Some("moz-extension://t"), &b);
                 }
@@ -2318,5 +2413,71 @@ mod tests {
         assert_eq!(last["t1"].status, "completed");
         assert!(matches!(evs.last(), Some(Engine::Done(0))));
         assert!(evs.iter().any(|e| matches!(e, Engine::Text { text, .. } if text.contains("Gotowe"))));
+    }
+}
+
+#[cfg(test)]
+mod desktop_tests {
+    use super::*;
+    #[test]
+    fn all_sites_round_trip() {
+        let b=Arc::new(Bridge::default());
+        for site in SITES {
+            let chan=format!("{}:main",site.key);
+            let url=format!("{}sample",site.chat_prefixes[0]);
+            assert!(valid_chat_url_of(site.key,&url));
+            assert!(valid_chan(&chan));
+            let id=b.submit(&chan,"ping".into(),false,Some(url.clone()),vec![],Some(false));
+            let (job,_,_)=b.poll(&chan);
+            let j=job.unwrap();
+            assert_eq!(j.id,id);
+            assert!(b.post_reply("invalid:main",id,"obca odpowiedź".into(),true,None,None));
+            assert_eq!(j.goto,Some(url.clone()));
+            assert!(!b.post_reply(&chan,id,"po".into(),false,None,None));
+            let first=b.wait_reply(id,0).unwrap();
+            assert!(!first.done);
+            assert!(!b.post_reply(&chan,id,"pong".into(),true,None,Some(url)));
+            let last=b.wait_reply(id,first.rev).unwrap();
+            assert!(last.done && last.text=="pong");
+            b.cancel(id);
+        }
+    }
+
+    #[test]
+    fn approvals_are_scoped_and_serialized() {
+        let handle = RunHandle::default();
+        let (tx, rx) = channel();
+        let mut threads = Vec::new();
+        for name in ["echo A", "echo B"] {
+            let h = handle.child();
+            let tx = tx.clone();
+            threads.push(thread::spawn(move || {
+                let allowed = await_approval_locked(&h, name, || tx.send(name).unwrap());
+                (name, allowed)
+            }));
+        }
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let command = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            let (id, shown) = handle.waiting.lock().unwrap().clone().unwrap();
+            assert_eq!(shown, command);
+            assert!(rx.try_recv().is_err());
+            ids.push(id);
+            handle.approval.store(if shown=="echo A" {1} else {2}, Ordering::SeqCst);
+        }
+        assert_ne!(ids[0], ids[1]);
+        for t in threads {
+            let (name,allowed)=t.join().unwrap();
+            assert_eq!(allowed,Some(name=="echo A"));
+        }
+    }
+
+    #[test]
+    fn actual_timeout_preserves_partial_output() {
+        let start=Instant::now();
+        let (rc,out)=run_cmd("echo start; sleep 90",&mut PathBuf::from("/tmp"),&AtomicBool::new(false),&AtomicBool::new(false),&mut |_|{});
+        assert_eq!(rc,124);
+        assert!(out.contains("start") && out.contains("TIMEOUT"));
+        assert!((60..75).contains(&start.elapsed().as_secs()));
     }
 }

@@ -164,8 +164,11 @@ pub struct RunHandle {
     pub cancel: Arc<AtomicBool>,
     /// Zabij tylko biezaca komende (silnik DeepSeek) i kontynuuj petle agenta.
     pub skip: Arc<AtomicBool>,
-    /// Decyzja uzytkownika o komendzie czekajacej na zatwierdzenie (silnik DeepSeek):
-    /// 0 = brak decyzji, 1 = uruchom, 2 = odrzuc.
+    /// Jedno pytanie o zgodę na rozmowę, również przy kilku subagentach.
+    pub gate: Arc<std::sync::Mutex<()>>,
+    pub waiting: Arc<std::sync::Mutex<Option<(u64, String)>>>,
+    pub commands: Arc<std::sync::Mutex<std::collections::BTreeMap<u64, (String, Arc<AtomicBool>)>>>,
+    /// 0 = brak decyzji, 1 = uruchom, 2 = odrzuć.
     pub approval: Arc<std::sync::atomic::AtomicU8>,
 }
 
@@ -287,6 +290,7 @@ pub fn run_blocking(req: RunRequest, tx: &Sender<Engine>, handle: &RunHandle) ->
         cmd.arg("--").arg(&req.text);
         // opencode bierze katalog projektu z PWD (dziedziczonego po OctoCode), nie z cwd procesu
         cmd.current_dir(&req.cwd).env("PWD", &req.cwd);
+        cmd.stdin(Stdio::null());
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
         // Upewnij sie, ze opencode nie probuje trybu interaktywnego.
@@ -523,7 +527,7 @@ pub struct HistMsg {
 #[derive(Debug, Clone)]
 pub enum Meta {
     Models(Vec<String>),
-    Sessions(Vec<SessionInfo>),
+    Sessions(PathBuf, Vec<SessionInfo>),
     /// Mapa "provider/model" -> pokretla modelu (efort, myslenie, budzet, kontekst).
     Caps(HashMap<String, ModelCaps>),
     /// Historia sesji dla rozmowy o danym uid.
@@ -691,12 +695,16 @@ pub fn fetch_meta(cwd: PathBuf, tx: Sender<Meta>) {
         let bin = opencode_bin();
         if let Ok(out) = Command::new(&bin)
             .arg("session")
-            .arg("list")
+            .args(["list","--format","json"])
             .current_dir(&cwd_sess)
             .env("PWD", &cwd_sess)
             .output()
         {
             let s = String::from_utf8_lossy(&out.stdout);
+            if let Some(v) = session_json(&s) {
+                let _ = tx_sess.send(Meta::Sessions(cwd_sess, v));
+                return;
+            }
             let mut v = Vec::new();
             for line in s.lines() {
                 let line = line.trim_end();
@@ -711,7 +719,7 @@ pub fn fetch_meta(cwd: PathBuf, tx: Sender<Meta>) {
                     v.push(SessionInfo { id, title, date });
                 }
             }
-            let _ = tx_sess.send(Meta::Sessions(v));
+            let _ = tx_sess.send(Meta::Sessions(cwd_sess, v));
         }
     });
     // Modele - osobny watek (najwolniejsze, nie blokuje sesji).
@@ -738,11 +746,12 @@ pub fn fetch_history(id: String, cwd: PathBuf, tx: Sender<Meta>, uid: u64) {
         // Eksport do pliku, nie do potoku: przy duzych sesjach opencode konczy
         // proces zanim oprozni bufor potoku i JSON jest uciety.
         let tmp = std::env::temp_dir().join(format!(
-            "octocode-export-{}-{}.json",
-            std::process::id(),
-            id
+            "octocode-export-{}-{}-{}.json",
+            std::process::id(), uid,
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()
         ));
-        let file = match std::fs::File::create(&tmp) {
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = match std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp) {
             Ok(f) => f,
             Err(e) => {
                 let _ = tx.send(Meta::HistoryError(uid, format!("export nieudany: {e}")));
@@ -781,17 +790,29 @@ pub fn fetch_history(id: String, cwd: PathBuf, tx: Sender<Meta>, uid: u64) {
     });
 }
 
+fn session_json(s: &str) -> Option<Vec<SessionInfo>> {
+    let v: serde_json::Value = serde_json::from_str(s).ok()?;
+    Some(v.as_array().or_else(|| v["sessions"].as_array())?.iter().filter_map(|m| {
+        let id = m["id"].as_str().or_else(|| m["sessionID"].as_str())?;
+        if !id.starts_with("ses") { return None; }
+        Some(SessionInfo {
+            id: id.into(), title: m["title"].as_str().unwrap_or_default().into(),
+            date: m["updated"].as_str().unwrap_or_default().into()
+        })
+    }).collect())
+}
+
 fn parse_history(s: &str) -> Option<Vec<HistMsg>> {
     let v: serde_json::Value = serde_json::from_str(s).ok()?;
     let msgs = v.get("messages")?.as_array()?;
     let mut out = Vec::new();
     for m in msgs {
-        let typ = m.get("type").and_then(|x| x.as_str()).unwrap_or("");
+        let typ = m["info"]["role"].as_str().or_else(|| m["role"].as_str()).or_else(|| m["type"].as_str()).unwrap_or("");
         let is_user = typ == "user";
         let mut text = String::new();
         let mut tools = Vec::new();
         let mut reasoning = String::new();
-        if let Some(content) = m.get("content").and_then(|c| c.as_array()) {
+        if let Some(content) = m["parts"].as_array().or_else(|| m["content"].as_array()) {
             for p in content {
                 let pt = p.get("type").and_then(|x| x.as_str()).unwrap_or("");
                 if pt == "text" {
@@ -951,5 +972,19 @@ mod tests {
             }
             e => panic!("{e:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod desktop_tests {
+    use super::*;
+    #[test]
+    fn new_session_and_export_formats(){
+        let list = session_json(r#"[{"id":"ses_1","title":"A B"},{"id":"other"}]"#).unwrap();
+        assert_eq!(list.len(),1);
+        assert_eq!(list[0].title,"A B");
+        let msgs = parse_history(r#"{"messages":[{"info":{"role":"user"},"parts":[{"type":"text","text":"hello"}]},{"type":"assistant","content":[{"type":"text","text":"ok"}]}]}"#).unwrap();
+        assert_eq!(msgs.len(),2);
+        assert!(msgs[0].is_user && !msgs[1].is_user);
     }
 }
