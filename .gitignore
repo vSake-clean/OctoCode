@@ -1,2 +1,5 @@
 /target
 extension/*.xpi
+
+/node_modules
+/dist
