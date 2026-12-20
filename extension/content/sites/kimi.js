@@ -28,6 +28,9 @@
       ".send-button-container [class*='stop']",
     ].join(", ")),
 
+    // niezalogowany: wyslanie otwiera okno logowania (.login-modal-next-mask, sprawdzone w DOM)
+    loginWall: () => OCTO.visible(document.querySelector(".login-modal-next-mask, [class*='login-modal'][class*='mask']")),
+
     // komunikat o limicie jest segmentem czatu: liczy sie tylko w ostatniej odpowiedzi
     rateLimited() {
       const items = OCTO.$$(".chat-content-item-assistant");
