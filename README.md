@@ -4,18 +4,32 @@
 
 OctoCode łączy lokalne OpenCode z siedmioma czatami w Firefoksie. Domyślny interfejs działa w Electronie i React. Proces Rust obsługuje rozmowy, pliki, komendy i subagentów.
 
-![OctoCode 3 w Electronie z listą rozmów, czatem i zmianami Git](docs/electron.png)
+![OctoCode z historią sesji po lewej, wynikiem npm test w rozmowie i zmianami w dwóch plikach po prawej](docs/screenshots/chat.png)
 
 <details>
-<summary>Wąskie okno z podpowiedziami komend</summary>
+<summary><strong>Więcej zrzutów ekranu</strong> · Nowe zadanie, ustawienia i wąskie okno</summary>
 
-<img src="docs/electron-waskie.png" width="360" alt="Wąskie okno">
+### Nowe zadanie
+
+Wybierz planowanie, przejdź do pisania kodu lub dołącz pliki do rozmowy.
+
+![Ekran nowego zadania z maskotką Octo i przyciskami Zaplanuj, Programuj oraz Dodaj pliki](docs/screenshots/start.png)
+
+### Ustawienia
+
+Wybierz katalog projektu i model OpenCode. Możesz też włączyć pytanie o zgodę przed wykonaniem poleceń z czatów WWW.
+
+![Ustawienia katalogu, modelu, potwierdzania poleceń i agentów](docs/screenshots/settings.png)
+
+### Wąskie okno
+
+Gdy boczne panele się chowają, rozmowa zajmuje całą szerokość okna. Wpisz `/lo`, żeby zobaczyć polecenia uruchamiania i zatrzymywania pętli.
+
+<img src="docs/screenshots/narrow.png" width="370" alt="Wąski widok rozmowy z podpowiedziami /loop i /loop stop">
 
 </details>
 
-Zrzuty z 17 grudnia 2026 pokazują przykładowy projekt przed dodaniem animowanej ośmiorniczki.
-
-[Podglądy HTML](docs/podglad.html) · [Wąski podgląd HTML](docs/podglad-waski.html)
+_Zrzuty pokazują interfejs React z przykładowym projektem Atlas._
 
 ## Start
 

@@ -4,18 +4,32 @@
 
 OctoCode connects local OpenCode with seven chats in Firefox. The default interface uses Electron, React and TypeScript. A Rust process handles conversations, files, shell commands and subagents.
 
-![OctoCode 3 running in Electron with a session list, chat and Git changes](docs/electron.png)
+![OctoCode with the session history on the left, npm test output in the chat and Git changes to two files on the right](docs/screenshots/chat.png)
 
 <details>
-<summary>Narrow window with command suggestions</summary>
+<summary><strong>More screenshots</strong> · New task, settings and narrow window</summary>
 
-<img src="docs/electron-waskie.png" width="360" alt="Narrow window">
+### New task
+
+Start with a plan, switch to coding or attach files to the conversation.
+
+![New task screen with Octo and shortcuts for planning, coding and adding files](docs/screenshots/start.png)
+
+### Settings
+
+Choose the project directory and OpenCode model. You can also require confirmation before running commands from browser chats.
+
+![Settings for the working directory, model, command approval and agents](docs/screenshots/settings.png)
+
+### Narrow window
+
+The side panels collapse to give the conversation the full window width. Type `/lo` to see commands for starting and stopping a loop.
+
+<img src="docs/screenshots/narrow.png" width="370" alt="Narrow chat view with /loop and /loop stop suggestions">
 
 </details>
 
-The screenshots show a sample project on December 17, 2026, before the animated octopus was added.
-
-[Desktop HTML preview](docs/podglad.html) · [Narrow HTML preview](docs/podglad-waski.html)
+_The screenshots show the Polish React interface with the sample project Atlas._
 
 ## Getting started
 
