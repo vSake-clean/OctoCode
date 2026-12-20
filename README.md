@@ -1,4 +1,4 @@
-# OctoCode 3 dla Linuksa
+# OctoCode
 
 **Polski** · [English](README.en.md) · [Wyniki testów](docs/TESTY.md)
 
@@ -40,7 +40,7 @@ W katalogu projektu uruchom `./run.sh`. Za pierwszym razem skrypt instaluje zale
 | `./run.sh` | Buduje aplikację i otwiera okno Electron |
 | `./run.sh --legacy` | Uruchamia dotychczasowe egui |
 | `./build.sh` | Buduje obie części bez otwierania okna |
-| `./install-desktop.sh` | Dodaje osobny skrót OctoCode Electron w menu i na pulpicie |
+| `./install-desktop.sh` | Dodaje skrót OctoCode w menu i na pulpicie |
 | `./test.sh` | Buduje, sprawdza paczkę rozszerzenia i uruchamia testy Rust, Node i React |
 | `npm run screenshots` | W sesji graficznej otwiera projekt testowy i zapisuje obrazy PNG w `docs/` |
 

@@ -1,4 +1,4 @@
-# OctoCode 3 for Linux
+# OctoCode
 
 [Polski](README.md) · **English** · [Test report in Polish](docs/TESTY.md)
 
@@ -40,7 +40,7 @@ Run `./run.sh` from the project directory. The first run installs npm packages, 
 | `./run.sh` | Build and launch Electron |
 | `./run.sh --legacy` | Launch the existing egui interface |
 | `./build.sh` | Build both parts without opening a window |
-| `./install-desktop.sh` | Add a separate OctoCode Electron menu and desktop shortcut |
+| `./install-desktop.sh` | Add the OctoCode shortcut to the menu and desktop |
 | `./test.sh` | Build, check the extension package and run Rust, Node and React tests |
 | `npm run screenshots` | Use a graphical session to capture the sample project as PNGs in `docs/` |
 

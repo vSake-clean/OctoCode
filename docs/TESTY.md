@@ -1,4 +1,4 @@
-# OctoCode 3 na Linuksie · weryfikacja z 20 grudnia 2026
+# OctoCode na Linuksie · weryfikacja z 20 grudnia 2026
 
 **Wynik lokalny** — 92 testy zaliczone. 17 grudnia uruchomiono okno Electron w Xvfb i zapisano dwa zrzuty. 20 grudnia po zmianach w interfejsie i rozszerzeniu ponownie sprawdzono kompilację i testy automatyczne. Środowisko testowe zablokowało powtórny start okna. Rozmowy z usługami zewnętrznymi wymagają odrębnej weryfikacji.
 
@@ -58,7 +58,7 @@ Dla Continue sprawdzono przyciski polskie i angielskie, pominięcie logowania, o
 | Widok rozmowy, sesje, statusy, ikony SVG, podpowiedzi | działa | Statyczny render React z rozmową, krokami narzędzi, zgodą i odpowiedzią zawierającą znaczniki HTML. Sprawdzono SVG i atrybuty title przycisków widoku testowego. |
 | Panel „Zmiany” i gałąź Git | działa | Test w repozytorium z indeksem, zmianami poza indeksem, nowym plikiem i spacją w nazwie oraz poza repozytorium. Liczba zmian jest wspólna dla sesji bieżącego katalogu. Podgląd obejmuje do 60 plików. |
 | Wąskie okno, zwijanie paneli, wyszukiwanie i najechanie myszą | częściowo | W Xvfb potwierdzono dwa rozmiary okna, automatyczne ukrywanie paneli i podpowiedzi po wpisaniu `/lo`. Testy statyczne powtórzono 20 grudnia. Nie sprawdzono ręcznego zwijania, wyszukiwania ani dymków. |
-| Ikona oraz skróty w menu i na pulpicie | działa | Wpisy na pulpicie przeszły `desktop-file-validate`. OctoCode Electron uruchamia `run.sh`, a klasyczny OctoCode używa `--legacy`. |
+| Ikona oraz skróty w menu i na pulpicie | działa | Wpisy na pulpicie przeszły `desktop-file-validate`. Skrót OctoCode uruchamia `run.sh`, a skrót do klasycznego interfejsu używa `--legacy`. |
 | Paczka rozszerzenia | działa | Sprawdzenie składni JavaScript, zbudowanie XPI i kontrola archiwum przez `unzip -tq`. Rozszerzenie jest niepodpisane. |
 | Zrzuty okna Electron | 17 grudnia | [Pełne okno](electron.png) i [wąskie okno](electron-waskie.png) z projektu testowego. Zrzuty poprzedzają zmiany w wyglądzie i animację maskotki. |
 

@@ -14,4 +14,4 @@ if [[ ! -f dist/index.html ]] || [[ -n $(find desktop index.html tsconfig.json p
   npm run build
 fi
 if [[ ${1:-} == --build ]]; then exit 0; fi
-exec node_modules/electron/dist/electron --class=OctoCode-Electron .
+exec node_modules/electron/dist/electron --class=OctoCode .
