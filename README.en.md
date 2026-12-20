@@ -1,97 +1,51 @@
-# 🐙 OctoCode
+# OctoCode 3 for Linux
 
-[Polski](README.md) | **English**
+[Polski](README.md) · **English** · [Test report in Polish](docs/TESTY.md)
 
-A purple octopus: a desktop front-end for **opencode** and browser AI chats
-(**DeepSeek, Qwen, Z.ai, ChatGPT, Kimi**), written in **Rust** (egui/eframe).
-Laid out like Claude Code desktop: a collapsible sidebar, a top bar, a chat without bubbles,
-compact tool rows and a large input box with chips.
+OctoCode connects local OpenCode sessions and seven browser chats. Electron hosts the Polish React and TypeScript interface. A separate Rust process handles storage, commands, loops, conversations and delegation. The Electron version is under verification. The existing egui interface is still available.
 
-![OctoCode](docs/screenshot.png)
+[Static desktop preview](docs/podglad.html) · [Narrow preview with slash suggestions](docs/podglad-waski.html)
 
-## Features
+## Getting started
 
-- **6 engines**: `opencode` (CLI, any model) plus DeepSeek, Qwen, Z.ai, ChatGPT and Kimi through a Firefox extension.
-- **Several conversations at once**: each one keeps working in the background, shown by a pulsing dot in the sidebar.
-- **Message queue**: pressing Enter while the agent works adds the message to a queue.
-- **Work modes**: solo, planner → executor (→ reviewer), and an orchestrator with subagents on any engine.
-- **Task tree**: who called whom, with status and duration.
-- **Automatic model or engine switching** after errors or when the AI gets stuck in a loop.
-- **Model knobs**: effort, thinking on/off and budget, shown only when the model supports them.
-- **Custom instructions** (`OCTO.md`) and **custom `/` commands** from Markdown files.
-- **Obsidian vault**: agents search it for knowledge and create and edit notes.
-- `/loop`, attachments, `/compact`, command approval, prompt history.
+Run `./run.sh` from the project directory. The first run installs npm packages, compiles Rust, checks TypeScript and bundles the renderer with Vite. It reuses existing build outputs on subsequent runs. Use Linux with X11 or Wayland, stable Rust and Cargo, Node.js 20.19+ or 22.12+, npm, Git and system libraries for Electron and egui. A clean install requires access to the registries and Electron downloads.
 
-## Requirements and running
+| Command | Purpose |
+| --- | --- |
+| `./run.sh` | Build and launch Electron |
+| `./run.sh --legacy` | Launch the existing egui interface |
+| `./build.sh` | Build both parts without opening a window |
+| `./install-desktop.sh` | Add a separate OctoCode (Electron) menu and desktop shortcut |
+| `./test.sh` | Build, check the extension package and run Rust, Node and React tests |
+| `npm run screenshots` | Use a graphical session to capture the sample project as PNGs in `docs/` |
 
-- Rust (cargo), Linux with X11 or Wayland.
-- `opencode` (found in `~/.opencode/bin/opencode` or on PATH; override with `OCTOCODE_OPENCODE`).
-- For web engines: Firefox with the OctoCode Web Agent extension (see below) and logged-in accounts on the sites.
+Close one version before opening the other. They share conversation files and a bridge port. New profiles start in plan mode with web command approval enabled. Existing profiles keep their saved settings.
 
-```bash
-./build.sh          # build (release)
-./run.sh            # run (builds if needed)
-```
+## Window
 
-`./install-desktop.sh` installs the icon (the mascot from `assets/`), a menu entry and a desktop shortcut.
+The sidebar lists open tasks and history. The `ds ·` prefix means DeepSeek. Sessions in the active directory share its Git change count. Expand tool rows in the conversation to inspect input and logs. The collapsible right panel compares the working tree with HEAD and includes untracked files. Previews are limited to 60 files and long diffs are truncated. Changes appear in a drawer below 1040 px. The sidebar becomes a drawer below 740 px. Hover over SVG buttons for a description.
 
 ## Engines
 
-Pick the engine with the `silnik:` chip under the input box or with `/silnik <name>`.
+Use the engine chip or `/silnik <name>`. Shortcuts include `/opencode`, `/deepseek`, `/claude`, `/gemini`, `/chatgpt`, `/qwen`, `/zai` and `/kimi`.
 
-### opencode (CLI)
+### OpenCode
 
-OctoCode does not use the opencode HTTP API. It drives the CLI:
+Install the CLI at `~/.opencode/bin/opencode`, add it to PATH or set `OCTOCODE_OPENCODE`. OctoCode uses `opencode run --format json --auto`, selects a model with `-m` and resumes a session with `-s`. OpenCode manages its own permissions and tool timeouts. The `/approve` command applies to shell commands from web chats.
 
-```
-opencode run --format json --auto [-s <session>] [-m <provider/model#variant>] "<message>"
-```
+### Firefox
 
-The NDJSON stream is rendered live: steps, tools, text, thinking and tokens.
-Conversations continue with `-s <id>`, so opencode keeps the history.
-The project directory is passed to opencode through `PWD` (opencode reads it from there, not from the process directory).
+Open `about:debugging#/runtime/this-firefox`, choose Load Temporary Add-on and select `extension/manifest.json`. Sign in to your chosen services in that profile. Reload temporary extensions after restarting Firefox. Run `extension/build.sh` to package the unsigned XPI. See the [extension notes](extension/README.md).
 
-### Browser chats (DeepSeek, Qwen, Z.ai, ChatGPT, Kimi)
+Claude and Gemini use browser tabs. Select the model on the site. Thinking controls are available for DeepSeek, Qwen, Z.ai, ChatGPT and Kimi. DeepSeek, Claude and Gemini support the Continue button near the latest response, up to eight times. Selectors need verification when sites change.
 
-You type in OctoCode; the extension types the message into the site's chat and sends the reply back.
-OctoCode listens on `127.0.0.1:8767` and only accepts requests carrying the extension's Origin (instead of a token).
+The selected provider receives your messages, files, project instructions and tool results. The nyx agent reads `~/.config/opencode/agents/nyx.md` and includes it in the browser chat. OctoCode omits these instructions from its user message display. Keep secrets out of the file. Use trusted projects and check each service's rules.
 
-- **build / nyx**: ```bash blocks from the reply run in the working directory and the output goes back to the chat as `[WYNIK]`.
-  The loop continues while the agent keeps sending commands, or until Stop.
-- **plan**: nothing runs; commands only show up as tool rows.
-- A command cut off halfway (unclosed quote, bracket or heredoc, because the page was still writing) is not run: OctoCode asks the tab to read the reply again (up to 8 times). A reply ending with a code block must stay unchanged for 8 s before it counts as finished.
-- When the page shows a login dialog after sending (e.g. Kimi under another domain), OctoCode stops right away with an error naming the domain.
-- Each command has a 60 s limit; after that it is killed and the chat gets `[TIMEOUT]` with partial output. The `pomin komende` chip kills only the current command.
-- The agent prompt goes in the first message and is re-sent after about 40,000 characters (sites trim the start of long chats).
-- The first conversation on a site uses the main tab; further ones get their own tabs.
-- The extension opens tabs itself, even when no chat tab is open in Firefox. A conversation tab becomes active; subagent tabs open in the background.
-- New tabs open on the domain you are logged in on (e.g. `www.kimi.ai` instead of `www.kimi.com`). OctoCode learns it from your open tab or from a successful reply and stores it in `~/.local/share/octocode/sites.json`.
-- When a tab cannot find the input box (not logged in, a consent popup), OctoCode says so in the status bar and stops with an error after 2 minutes.
-- The `myslenie` chip turns on the site's reasoning mode (e.g. DeepThink) where the site has one.
+Plan displays proposed commands. In build and nyx, use `/approve on` to review each command. Choose Uruchom to run it or Odrzuć to reject it. Pomiń komendę stops the selected process. The 60-second timeout preserves partial output.
 
-**Installing the extension** (sources in `extension/`):
+## Conversations
 
-```bash
-extension/build.sh
-firefox-esr extension/octocode-web-agent.xpi
-```
-
-Firefox asks whether to install it; confirm. The new version replaces the old "DeepSeek Agent" because it keeps the same ID.
-The extension is unsigned, so Firefox needs `xpinstall.signatures.required=false` (ESR/Developer Edition).
-Each site's selectors live in their own file, `extension/content/sites/<site>.js`; when a site changes its markup, only that file needs fixing.
-
-> Automating web chats may violate these services' terms. Use at your own risk.
-
-## Conversations, queue, sidebar
-
-- **New chat**: Ctrl+N. Conversations opened in this session are listed under "Otwarte". A pulsing dot means background work; a green dot means a finished reply you have not seen yet.
-  The top bar shows "● N w tle" (click it to jump to that conversation).
-- Switch by clicking in the sidebar or with Ctrl+PageUp/PageDown. Ctrl+W closes a conversation.
-- **Queue**: Enter while the agent works adds the message to the queue. Chips above the input send it right away (interrupting the current reply), edit it or remove it.
-  Stop/Esc pauses the queue and the "wznów kolejkę" chip resumes it. `/` commands run immediately and never go to the queue.
-- Conversations save themselves to `~/.local/share/octocode/chats/<id>.json`: engine, model, effort, opencode session, web chat URL and task tree.
-  Older `deepseek/ds_*.json` files still load. Right-click in the sidebar to rename or delete (the chat on the site stays).
-- **Ctrl+B** or the icon in the top bar collapses the sidebar. **Ctrl+K** jumps to session search.
+Ctrl+N starts a task. Enter queues messages during a response. Edit, remove or send a queued item immediately. Esc stops the current run and pauses the queue. Use the pencil or `/rename <name>` to rename a conversation. The trash button asks for confirmation before removing the local record. For CLI-only sessions it deletes the session in OpenCode. The chat on the website remains available.
 
 ## Work modes and subagents
 
@@ -121,7 +75,7 @@ Is this function name readable?
 - For opencode, OctoCode checks the final text of the turn, runs the blocks and sends the report as the next message in the same session.
 - `/swarm <goal>` tells the agent to split the project into roles and delegate them in parallel.
 
-The **task tree** ("Zadania" in the sidebar) shows turns, planner, executor, reviewer, subagents and engine switches, with status, engine and time.
+The **task tree** ("Zadania" above the composer) shows turns, planner, executor, reviewer, subagents and engine switches, with status, engine and time.
 Clicking a node scrolls the chat to the matching row and expands it. The tree is saved with the conversation.
 
 ## Automatic model or engine switching
@@ -170,7 +124,7 @@ When the vault is on (default `~/Projekty/Obsidian`), every agent gets rules for
 - edits add to a note instead of overwriting it;
 - leave `.obsidian/` alone and never delete notes without asking.
 
-`/sejf [on|off|path]` toggles the vault or changes its path. The sidebar footer shows "sejf: name".
+`/sejf [on|off|path]` toggles the vault or changes its path. Vault settings are under Instrukcje i Obsidian.
 
 ## Model knobs (opencode)
 
@@ -234,4 +188,4 @@ Images, PDFs and Office files up to 8 MB are uploaded to the site's chat by the 
 - Conversations: `~/.local/share/octocode/chats/` (`OCTOCODE_CHATS_DIR`), older DeepSeek ones: `deepseek/` (`OCTOCODE_DS_DIR`).
 - Instructions and commands: `~/.config/octocode/` (`OCTOCODE_CONFIG_DIR`).
 - `OCTOCODE_PORT` changes the bridge port (default 8767; the extension only knows 8767).
-- `OCTO_OPEN=<conversation or session id>` opens a conversation at startup, and `OCTO_INPUT='/lo'` fills the input (screenshots under Xvfb with `WINIT_UNIX_BACKEND=x11`).
+- `OCTO_OPEN=<conversation or session id>` opens a conversation at startup, and `OCTO_INPUT='/lo'` fills the input.

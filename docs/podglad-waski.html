@@ -1,0 +1,890 @@
+<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OctoCode – podgląd statyczny</title><style>:root {
+  color-scheme: dark;
+  --bg: #141419;
+  --side: #101014;
+  --box: #1c1c23;
+  --line: #2c2c36;
+  --muted: #a3a2b3;
+  --purple: #b99aff;
+  --green: #73d8a8;
+  --red: #ff959f;
+  --mono: 'JetBrains Mono','DejaVu Sans Mono',monospace;
+  font: 14px/1.5 Inter,'Noto Sans',system-ui,sans-serif;
+  color: #eeeef5;
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: #393844 transparent;
+}
+
+body,p,h1,h3,h4,pre {
+  margin: 0;
+}
+
+button,input,textarea,select {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+}
+
+button,summary,.chip,select {
+  cursor: pointer;
+  user-select: none;
+}
+
+button,.chip,.row,header,footer,.line,summary,.branch,.foot,.by,h4,.bar,.finder,.summary,.check,.session small,.tasklist button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+button,.chip {
+  border-radius: 8px;
+  padding: 7px;
+  line-height: 1.35;
+  justify-content: center;
+  transition: background .12s,color .12s;
+  color: #b8b7c8;
+}
+
+button:hover,.chip:hover,summary:hover {
+  background: #ffffff0d;
+  color: white;
+}
+
+button:disabled {
+  opacity: .42;
+  cursor: default;
+}
+
+button:focus-visible,summary:focus-visible,.chip:focus-within {
+  outline: 2px solid var(--purple);
+  outline-offset: -2px;
+}
+
+button.primary {
+  color: white;
+  background: #8050e7;
+  padding: 9px 13px;
+  font-weight: 600;
+}
+
+button.primary:hover {
+  background: #915ffa;
+}
+
+svg,kbd {
+  flex-shrink: 0;
+}
+
+i {
+  flex: 1;
+}
+
+kbd {
+  font: 11px system-ui;
+  opacity: .7;
+  border: 1px solid #ffffff36;
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+h1 {
+  font-size: clamp(22px,2vw,29px);
+  font-weight: 620;
+  letter-spacing: -.7px;
+  line-height: 1.3;
+  color: #f5f3ff;
+}
+
+h3 {
+  font-size: 16px;
+  margin-top: 8px;
+}
+
+h4 {
+  letter-spacing: 1.3px;
+  font-size: 10px;
+  font-weight: 650;
+  color: #9694a7;
+  text-transform: uppercase;
+  padding: 18px 10px 8px;
+}
+
+p,.foot,.branch,small,.summary {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+pre,code {
+  font: 12px/1.65 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+code {
+  color: #dacbff;
+  background: #a888ff15;
+  border-radius: 4px;
+  padding: 2px 4px;
+}
+
+summary {
+  list-style: none;
+  padding: 9px 12px;
+  color: #ceceda;
+  font-size: 12px;
+}
+
+details[open]>summary>svg:first-child {
+  transform: rotate(90deg);
+}
+
+.ell,.chip span,.tool summary span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wrap,.bar {
+  flex-wrap: wrap;
+}
+
+.scroll {
+  overflow: auto;
+  min-height: 0;
+  min-width: 0;
+  overscroll-behavior: contain;
+}
+
+.layout,aside,main,.modal {
+  display: flex;
+  overflow: hidden;
+}
+
+.layout {
+  height: 100dvh;
+}
+
+aside,main,.modal {
+  flex-direction: column;
+  min-width: 0;
+}
+
+aside {
+  background: var(--side);
+  width: clamp(225px,19vw,286px);
+  flex: none;
+}
+
+.left {
+  border-right: 1px solid var(--line);
+  padding: 0 12px;
+}
+
+main {
+  flex: 1;
+}
+
+header {
+  height: 55px;
+  flex-shrink: 0;
+  padding: 0 15px;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+header b {
+  font-weight: 600;
+}
+
+.left header {
+  padding: 0 3px;
+  border: 0;
+  height: 65px;
+  font-size: 17px;
+  letter-spacing: -.4px;
+}
+
+.left img {
+  width: 37px;
+  border-radius: 8px;
+}
+
+.new {
+  margin-bottom: 12px;
+}
+
+.finder,.fields input:not([type=checkbox]),.fields textarea {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #19191f;
+  color: #dddde8;
+  font-size: 13px;
+}
+
+.finder input,.fields input:not([type=checkbox]),.fields textarea {
+  width: 100%;
+}
+
+.finder:focus-within,.fields input:focus,.fields textarea:focus {
+  border-color: #986fea;
+}
+
+.finder {
+  gap: 5px;
+  color: var(--muted);
+}
+
+.finder button {
+  padding: 0;
+}
+
+.sessions,.right>.scroll,.feed {
+  flex: 1;
+}
+
+.sessions p {
+  padding: 16px;
+}
+
+.session {
+  width: 100%;
+  justify-content: start;
+  padding: 10px;
+  font-weight: 450;
+  font-size: 13px;
+  gap: 7px;
+  color: #c1c0cc;
+  text-align: left;
+}
+
+.session>svg {
+  color: #9995ac;
+}
+
+.session.active {
+  color: #eee7ff;
+  background: #9a68ff21;
+  box-shadow: inset 2px 0 #9e74ff;
+}
+
+.session small {
+  margin-left: auto;
+  gap: 3px;
+  color: var(--purple);
+}
+
+.session em {
+  font: 12px var(--mono);
+  color: var(--purple);
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  display: inline-block;
+  flex: none;
+  border-radius: 50%;
+  background: #688c80;
+}
+
+.dot.ready,.dot.completed {
+  background: var(--green);
+}
+
+.dot.running,.dot.loop {
+  background: var(--purple);
+  box-shadow: 0 0 0 4px #a37afa20;
+  animation: breathe 1.6s ease infinite;
+}
+
+.dot.approval,.dot.pending {
+  background: #eebd79;
+}
+
+.dot.error {
+  background: var(--red);
+}
+
+@keyframes breathe {
+  50% {
+    opacity: .5;
+  }
+}
+
+.left footer {
+  flex-wrap: wrap;
+  gap: 1px;
+  border-top: 1px solid var(--line);
+  padding: 10px 0 16px;
+}
+
+.left footer button:first-child {
+  flex: 1;
+  justify-content: start;
+  color: #e3e3ed;
+}
+
+.branch {
+  width: 100%;
+  padding: 0 9px;
+  color: #9e9daf;
+}
+
+.feed,.bottom {
+  width: min(100%,940px);
+  margin: 0 auto;
+  padding-inline: clamp(16px,3vw,54px);
+}
+
+.feed {
+  padding-block: 26px 8px;
+}
+
+.empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  text-align: center;
+  gap: 13px;
+  padding: 22px;
+  height: 100%;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.empty img {
+  width: 94px;
+}
+
+.hero {
+  padding-bottom: 8vh;
+}
+
+.hero img {
+  border-radius: 24px;
+  box-shadow: 0 0 100px #8155dc20;
+}
+
+.hero p {
+  font-size: 14px;
+}
+
+.hero .row {
+  justify-content: center;
+  margin-top: 10px;
+}
+
+.hero button,.attachments button,.enabled {
+  background: #8c6bdd10;
+  border: 1px solid #393244;
+  font-size: 12px;
+  padding: 8px 11px;
+}
+
+.hero button:hover,.enabled {
+  color: var(--purple);
+  background: #8c6bdd25;
+}
+
+article {
+  padding: 0 0 25px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+article+article {
+  border-top: 1px solid #ffffff0a;
+  padding-top: 20px;
+}
+
+.by {
+  font-size: 13px;
+  font-weight: 620;
+  margin-bottom: 8px;
+}
+
+.by>svg,.live,.running {
+  color: var(--purple);
+}
+
+.by button {
+  opacity: .4;
+  margin-left: auto;
+}
+
+.by button:hover {
+  opacity: 1;
+}
+
+.md {
+  white-space: pre-wrap;
+  line-height: 1.65;
+  color: #e3e3ee;
+}
+
+.thought {
+  color: var(--muted);
+  border-left: 2px solid var(--line);
+  margin: 8px 0;
+}
+
+.thought .md {
+  padding: 5px 12px;
+  color: inherit;
+  font-size: 13px;
+}
+
+.tool,.code,.approval {
+  background: var(--side);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  margin: 6px 0 12px;
+}
+
+.tool summary span {
+  flex: 1;
+  font: 12px var(--mono);
+  color: var(--muted);
+}
+
+.tool pre,.code pre,.approval pre {
+  padding: 10px 13px;
+  overflow: auto;
+  max-height: 34vh;
+}
+
+.tool .log {
+  color: #c3c4d2;
+  border-top: 1px solid var(--line);
+}
+
+.code header {
+  height: 36px;
+  background: var(--box);
+  justify-content: space-between;
+  color: var(--muted);
+  font: 12px var(--mono);
+}
+
+.table {
+  overflow: auto;
+}
+
+table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+td {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+}
+
+tr:first-child {
+  background: var(--box);
+  font-weight: 650;
+}
+
+.line,.foot,.tree button,.extras button {
+  font-size: 12px;
+}
+
+.line {
+  padding: 4px 10px;
+  overflow-wrap: anywhere;
+}
+
+.bottom {
+  padding-top: 6px;
+  max-height: 73vh;
+}
+
+.foot {
+  height: 33px;
+  padding: 0 4px;
+  gap: 9px;
+  font-size: 11px;
+}
+
+.foot span:last-child {
+  max-width: 49%;
+}
+
+.error,.stop,.minus {
+  color: var(--red);
+}
+
+.plus,.completed {
+  color: var(--green);
+}
+
+.approval {
+  border-color: #957149;
+  padding: 9px 13px;
+  font-size: 13px;
+  overflow: auto;
+  max-height: 25vh;
+}
+
+.approval pre {
+  padding-left: 0;
+  max-height: 12vh;
+}
+
+.extras {
+  max-height: 15vh;
+}
+
+.extras .line {
+  padding: 0 4px;
+}
+
+.tree {
+  position: relative;
+}
+
+.tasklist,.suggest {
+  position: absolute;
+  background: #202027;
+  border: 1px solid #393843;
+  box-shadow: 0 12px 40px #0006;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  border-radius: 12px;
+  max-height: 32vh;
+  z-index: 3;
+  font-size: 12px;
+  padding: 5px;
+}
+
+.tasklist button {
+  width: 100%;
+  text-align: left;
+  justify-content: start;
+  padding: 7px;
+  overflow-wrap: anywhere;
+}
+
+.tasklist .child {
+  padding-left: 28px;
+}
+
+.composer {
+  position: relative;
+  border-radius: 17px;
+  background: #202027;
+  border: 1px solid #393843;
+  box-shadow: 0 6px 25px #0002;
+}
+
+.composer:focus-within {
+  border-color: #8e6aca;
+  box-shadow: 0 0 0 3px #8f67ff0d;
+}
+
+.composer textarea {
+  width: 100%;
+  padding: 16px 17px 10px;
+  resize: none;
+  display: block;
+  field-sizing: content;
+  min-height: 80px;
+  max-height: 19vh;
+}
+
+.attachments {
+  padding: 10px 12px 0;
+  max-height: 12vh;
+  overflow: auto;
+}
+
+.attachments button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.suggest button {
+  justify-content: start;
+  width: 100%;
+  padding: 10px;
+  gap: 12px;
+}
+
+.suggest .selected {
+  background: #9e78ff30;
+  color: white;
+}
+
+.suggest b {
+  font: 13px var(--mono);
+  color: #ccafff;
+}
+
+.bar {
+  gap: 5px;
+  padding: 8px 10px;
+}
+
+.chip,.bar button {
+  font-size: 12px;
+  padding: 7px;
+  gap: 5px;
+  max-width: 100%;
+  height: 31px;
+}
+
+.chip {
+  background: #2c2c36;
+  position: relative;
+}
+
+.chip span {
+  max-width: 133px;
+}
+
+.chip select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+
+option {
+  background: #202027;
+}
+
+.bar .send {
+  width: 33px;
+  height: 33px;
+  border-radius: 10px;
+}
+
+.stop {
+  background: #f076871c;
+}
+
+.right {
+  width: clamp(300px,26vw,520px);
+  border-left: 1px solid var(--line);
+}
+
+.right header,.summary {
+  gap: 10px;
+}
+
+.count {
+  background: #282832;
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+}
+
+.summary {
+  padding: 11px 16px;
+}
+
+.patch {
+  border-top: 1px solid var(--line);
+}
+
+.patch summary {
+  padding: 12px;
+}
+
+.file {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.patch b {
+  font: 11px var(--mono);
+}
+
+.patch pre {
+  background: #17171e;
+  font-size: 11.5px;
+  overflow: auto;
+  max-height: 55vh;
+}
+
+.patch pre div {
+  padding: 1px 12px;
+}
+
+.add {
+  color: #98e9bb;
+  background: #19302a;
+}
+
+.del {
+  color: #ffabb2;
+  background: #381e28;
+}
+
+.hunk {
+  color: #bba4ef;
+  background: #292237;
+}
+
+.shade,.drop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #08080d99;
+  z-index: 10;
+}
+
+.drop {
+  pointer-events: none;
+  align-content: center;
+  gap: 12px;
+  border: 3px dashed var(--purple);
+  background: #1d162df5;
+}
+
+.modal {
+  background: var(--box);
+  border: 1px solid #383842;
+  box-shadow: 0 20px 70px #0009;
+  border-radius: 16px;
+  width: min(92vw,520px);
+  max-height: 88vh;
+}
+
+.modal footer {
+  padding: 14px;
+  justify-content: end;
+  border-top: 1px solid var(--line);
+}
+
+.fields {
+  padding: 8px 20px 20px;
+  font-size: 13px;
+}
+
+.fields label,.fields details {
+  display: block;
+  margin: 12px 0;
+}
+
+.fields label.check {
+  display: flex;
+  align-items: center;
+}
+
+.fields input:not([type=checkbox]),.fields textarea {
+  margin-top: 5px;
+  display: block;
+}
+
+.fields summary {
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  padding: 12px 4px;
+}
+
+.fields summary::before {
+  content: '+';
+  color: var(--purple);
+}
+
+.fields details[open] summary::before {
+  content: '−';
+}
+
+input {
+  accent-color: #9567ff;
+}
+
+@media (max-width:1039px) {
+  .right {
+    position: fixed;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 5;
+    width: min(94vw,420px);
+    box-shadow: -12px 0 40px #0008;
+  }
+}
+
+@media (max-width:739px) {
+  .left {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 5;
+    width: min(85vw,300px);
+    box-shadow: 14px 0 44px #0009;
+  }
+  .feed,.bottom {
+    padding-inline: 13px;
+  }
+  main>header {
+    gap: 2px;
+    padding: 0 8px;
+  }
+  .bar {
+    gap: 4px;
+  }
+  .chip span {
+    max-width: 95px;
+  }
+  .hero {
+    padding: 10px;
+  }
+  .hero img {
+    width: 66px;
+  }
+  .hero .row {
+    gap: 5px;
+  }
+  .hero button {
+    padding: 6px;
+  }
+}
+
+@media (max-height:620px) {
+  .composer textarea {
+    min-height: 48px;
+    padding-block: 9px;
+  }
+  .hero img,.hero .row {
+    display: none;
+  }
+  .approval {
+    max-height: 22vh;
+  }
+  .bottom {
+    max-height: 79vh;
+  }
+}
+
+@media (prefers-reduced-motion:reduce) {
+  * {
+    animation: none;
+    transition: none;
+  }
+}
+body{max-width:500px;margin:auto}.layout{pointer-events:none}</style><body><div class="layout"><main><header><button type="button" class="" title="Pokaż sesje (Ctrl+B)" aria-label="Pokaż sesje (Ctrl+B)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18"></path></svg></button><button type="button" class="" title="Nowe zadanie (Ctrl+N)" aria-label="Nowe zadanie (Ctrl+N)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg></button><b class="ell">Wydłuż czas przechowywania danych do pięciu minut.</b><i></i><button type="button" class="" title="Zmień nazwę rozmowy" aria-label="Zmień nazwę rozmowy"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"></path><path d="m15 5 4 4"></path></svg></button><button type="button" class="" title="Eksportuj rozmowę do Markdown" aria-label="Eksportuj rozmowę do Markdown"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M12 15V3"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m7 10 5 5 5-5"></path></svg></button><button type="button" class="" title="Usuń zapisaną rozmowę" aria-label="Usuń zapisaną rozmowę"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path><path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg></button><button type="button" class="" title="Ustawienia" aria-label="Ustawienia"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"></path><circle cx="12" cy="12" r="3"></circle></svg></button><button type="button" class="" title="Pokaż zmiany" aria-label="Pokaż zmiany"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M15 3v18"></path></svg>2</button></header><div class="scroll feed"><article><div class="by"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>Ty<button type="button" class="" title="Kopiuj tekst" aria-label="Kopiuj tekst"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></div><div class="md">Wydłuż czas przechowywania danych do pięciu minut.</div></article><article><div class="by"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg>DeepSeek<button type="button" class="" title="Kopiuj tekst" aria-label="Kopiuj tekst"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></div><details id="task-1" class="tool"><summary title="Pokaż lub ukryj szczegóły narzędzia"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"></path><path d="M14 2v5a1 1 0 0 0 1 1h5"></path><path d="M10 12.5 8 15l2 2.5"></path><path d="m14 12.5 2 2.5-2 2.5"></path></svg><b>read</b><span>cache.ts</span><small class="completed">Gotowe</small></summary><pre>{
+  &quot;filePath&quot;: &quot;cache.ts&quot;
+}</pre><pre class="log">export const ttl = 60</pre></details><details id="task-2" class="tool"><summary title="Pokaż lub ukryj szczegóły narzędzia"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M12 19h8"></path><path d="m4 17 6-6-6-6"></path></svg><b>bash</b><span>npm test</span><small class="completed">Gotowe</small></summary><pre>npm test</pre><pre class="log">2 testy zakończone poprawnie</pre></details><div class="md">Zmieniłem <strong>czas przechowywania</strong> na 300 sekund i dodałem test dla nowego ustawienia.</div></article></div><div class="bottom"><div class="extras scroll"></div><section class="composer"><div class="suggest scroll"><button class="selected" title="Powtarzaj zadanie w stałych odstępach lub według decyzji agenta"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"></path></svg><b>/loop</b><span class="ell">[30s|5m|1h] &lt;prompt&gt;</span></button><button class="" title="Zatrzymaj pętlę"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"></path></svg><b>/loop stop</b><span class="ell">Zatrzymaj pętlę</span></button></div><textarea rows="2" placeholder="Wpisz wiadomość lub /komendę…" aria-label="Wiadomość">/lo</textarea><div class="bar"><button type="button" class="" title="Załącz plik" aria-label="Załącz plik"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"></path></svg></button><label class="chip" title="Silnik"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"></path><path d="M2 12h20"></path></svg><span>DeepSeek</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg><select aria-label="Silnik"><option value="opencode">OpenCode</option><option value="deepseek" selected="">DeepSeek</option><option value="qwen">Qwen</option><option value="zai">Z.ai</option><option value="chatgpt">ChatGPT</option><option value="claude">Claude</option><option value="gemini">Gemini</option><option value="kimi">Kimi</option></select></label><label class="chip" title="DeepThink"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M12 18V5"></path><path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"></path><path d="M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5"></path><path d="M17.997 5.125a4 4 0 0 1 2.526 5.77"></path><path d="M18 18a4 4 0 0 0 2-7.464"></path><path d="M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517"></path><path d="M6 18a4 4 0 0 1-2-7.464"></path><path d="M6.003 5.125a4 4 0 0 0-2.526 5.77"></path></svg><span>DeepThink</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg><select aria-label="DeepThink"><option value="null" selected="">DeepThink</option><option value="true">Włączone</option><option value="false">Wyłączone</option></select></label><label class="chip" title="Agent (Tab)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg><span>build</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg><select aria-label="Agent (Tab)"><option value="plan">plan</option><option value="build" selected="">build</option><option value="nyx">nyx</option></select></label><label class="chip" title="Tryb pracy"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><rect width="8" height="8" x="3" y="3" rx="2"></rect><path d="M7 11v4a2 2 0 0 0 2 2h4"></path><rect width="8" height="8" x="13" y="13" rx="2"></rect></svg><span>Solo</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg><select aria-label="Tryb pracy"><option value="solo" selected="">Solo</option><option value="plan">Planer</option><option value="orkiestra">Orkiestra</option></select></label><button type="button" class="enabled" title="Wyłącz pytania o zgodę" aria-label="Wyłącz pytania o zgodę"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="m9 12 2 2 4-4"></path></svg></button><button type="button" class="" title="Ustaw pętlę" aria-label="Ustaw pętlę"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="m2 9 3-3 3 3"></path><path d="M13 18H7a2 2 0 0 1-2-2V6"></path><path d="m22 15-3 3-3-3"></path><path d="M11 6h6a2 2 0 0 1 2 2v10"></path></svg></button><i></i><button type="button" class="primary send" title="Wyślij (Enter)" aria-label="Wyślij (Enter)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="m5 12 7-7 7 7"></path><path d="M12 19V5"></path></svg></button></div></section><div class="foot"><span class="dot ready"></span><span class="ell" title="rozmowa wczytana">rozmowa wczytana</span><i></i><span class="ell" title="Czekam na rozszerzenie Firefoksa">Czekam na rozszerzenie Firefoksa</span></div></div></main></div></body></html>
