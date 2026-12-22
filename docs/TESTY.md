@@ -69,4 +69,4 @@ Dla Continue sprawdzono przyciski polskie i angielskie, pominięcie logowania, o
 3. Dla każdej usługi użyj pustego projektu testowego i agenta plan. Sprawdź pierwszą i kolejną wiadomość oraz otwarcie rozmowy po restarcie. Dla czatów WWW wczytaj [rozszerzenie](../extension/README.md) w Firefoksie. Porównaj stan karty, tekst strumienia i odpowiedź końcową.
 4. W testowym katalogu sprawdź tryb build z `/approve on` i nieszkodliwym poleceniem `pwd`. Sprawdź odrzucenie i akceptację w osobnych turach. Przy dłuższej odpowiedzi zweryfikuj zachowanie Continue.
 
-[Podgląd szeroki](podglad.html) · [Podgląd wąski](podglad-waski.html) · [Instrukcja uruchomienia](../README.md)
+[Podgląd szeroki](podglad.html) · [Podgląd wąski](podglad-waski.html) · [Instrukcja uruchomienia](../README.pl.md)

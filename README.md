@@ -1,218 +1,219 @@
 # OctoCode
 
-**Polski** · [English](README.en.md) · [Wyniki testów](docs/TESTY.md)
+**English** · [Polski](README.pl.md) · [Test report in Polish](docs/TESTY.md)
 
-OctoCode łączy lokalne OpenCode z siedmioma czatami w Firefoksie. Domyślny interfejs działa w Electronie i React. Proces Rust obsługuje rozmowy, pliki, komendy i subagentów.
+OctoCode connects local OpenCode with seven chats in Firefox. The default interface uses Electron, React and TypeScript. A Rust process handles conversations, files, shell commands and subagents.
 
-![OctoCode z historią sesji po lewej, wynikiem npm test w rozmowie i zmianami w dwóch plikach po prawej](docs/screenshots/chat.png)
+![OctoCode with the session history on the left, npm test output in the chat and Git changes to two files on the right](docs/screenshots/chat.png)
 
-<details>
-<summary><strong>Więcej zrzutów ekranu</strong> · Nowe zadanie, ustawienia i wąskie okno</summary>
+## Install
 
-### Nowe zadanie
+```bash
+curl -fsSL https://raw.githubusercontent.com/vSake-clean/OctoCode/main/install.sh | bash
+```
 
-Wybierz planowanie, przejdź do pisania kodu lub dołącz pliki do rozmowy.
+The script checks requirements, downloads the source to `~/OctoCode`, builds it and adds a shortcut to the menu and desktop. It does not use sudo. Run it again to update. Set `OCTOCODE_DIR` to choose another folder.
 
-![Ekran nowego zadania z maskotką Octo i przyciskami Zaplanuj, Programuj oraz Dodaj pliki](docs/screenshots/start.png)
+You need Linux with X11 or Wayland, Git, a C compiler, Rust with Cargo and Node.js 20.19+ or 22.12+. The interface is in Polish.
 
-### Ustawienia
+Or build and launch it by hand:
 
-Wybierz katalog projektu i model OpenCode. Możesz też włączyć pytanie o zgodę przed wykonaniem poleceń z czatów WWW.
+```bash
+git clone https://github.com/vSake-clean/OctoCode.git && cd OctoCode && ./run.sh
+```
 
-![Ustawienia katalogu, modelu, potwierdzania poleceń i agentów](docs/screenshots/settings.png)
+## Screenshots
 
-### Wąskie okno
-
-Gdy boczne panele się chowają, rozmowa zajmuje całą szerokość okna. Wpisz `/lo`, żeby zobaczyć polecenia uruchamiania i zatrzymywania pętli.
-
-<img src="docs/screenshots/narrow.png" width="370" alt="Wąski widok rozmowy z podpowiedziami /loop i /loop stop">
-
-</details>
-
-_Zrzuty pokazują interfejs React z przykładowym projektem Atlas._
-
-## Start
-
-W katalogu projektu uruchom `./run.sh`. Za pierwszym razem skrypt instaluje zależności npm, buduje Rust, sprawdza typy i tworzy paczkę Vite. Potem korzysta z istniejących plików. Potrzebujesz Linuksa z X11 lub Waylandem, stabilnego Rusta z Cargo, Node.js 20.19+ lub 22.12+, npm, Git oraz bibliotek systemowych wymaganych przez Electron i egui. Czysta instalacja wymaga dostępu do rejestrów i dystrybucji Electrona.
-
-| Polecenie | Wynik |
+| New task | Settings |
 | --- | --- |
-| `./run.sh` | Buduje aplikację i otwiera okno Electron |
-| `./run.sh --legacy` | Uruchamia dotychczasowe egui |
-| `./build.sh` | Buduje obie części bez otwierania okna |
-| `./install-desktop.sh` | Dodaje skrót OctoCode w menu i na pulpicie |
-| `./test.sh` | Buduje, sprawdza paczkę rozszerzenia i uruchamia testy Rust, Node i React |
-| `npm run screenshots` | W sesji graficznej otwiera projekt testowy i zapisuje obrazy PNG w `docs/` |
+| ![New task](docs/screenshots/start.png) | ![Settings](docs/screenshots/settings.png) |
 
-Obie wersje korzystają z tych samych rozmów i portu mostu. Zamknij poprzednią przed zmianą interfejsu. Przy pierwszym starcie bez zapisanego stanu wybrany jest agent plan i pytanie o zgodę na polecenia WWW. W istniejącym profilu obowiązują zapisane ustawienia.
+<img src="docs/screenshots/narrow.png" width="370" alt="Narrow window">
 
-## Okno
+_The screenshots show the Polish React interface with the sample project Atlas._
 
-Po lewej są otwarte zadania i historia. Znacznik `ds ·` oznacza DeepSeek. Licznik przy sesjach z aktywnego katalogu pokazuje wspólny stan Git tego projektu. W środku rozwiń wiersz narzędzia, żeby zobaczyć jego wejście i log. Z prawej panel „Zmiany” pokazuje różnicę względem HEAD oraz nowe pliki. Podgląd obejmuje do 60 plików i skraca długie różnice. Przy szerokości poniżej 1040 px zmiany wysuwają się z prawej, a poniżej 740 px lista sesji z lewej. Najedź na ikonę SVG, aby zobaczyć opis.
+## Getting started
 
-## Silniki
+Run `./run.sh` from the project directory. The first run installs npm packages, compiles Rust, checks TypeScript and bundles the renderer with Vite. It reuses existing build outputs on subsequent runs. Use Linux with X11 or Wayland, stable Rust and Cargo, Node.js 20.19+ or 22.12+, npm, Git and system libraries for Electron and egui. A clean install requires access to the registries and Electron downloads.
 
-Wybierz silnik pod polem wiadomości albo wpisz `/silnik <nazwa>`. Bezpośrednie skróty to `/opencode`, `/deepseek`, `/claude`, `/gemini`, `/chatgpt`, `/qwen`, `/zai` i `/kimi`.
+| Command | Purpose |
+| --- | --- |
+| `./run.sh` | Build and launch Electron |
+| `./run.sh --legacy` | Launch the existing egui interface |
+| `./build.sh` | Build both parts without opening a window |
+| `./install-desktop.sh` | Add the OctoCode shortcut to the menu and desktop |
+| `./test.sh` | Build, check the extension package and run Rust, Node and React tests |
+| `npm run screenshots` | Use a graphical session to capture the sample project as PNGs in `docs/` |
+
+Close one version before opening the other. They share conversation files and a bridge port. New profiles start in plan mode with web command approval enabled. Existing profiles keep their saved settings.
+
+## Window
+
+The sidebar lists open tasks and history. The `ds ·` prefix means DeepSeek. Sessions in the active directory share its Git change count. Expand tool rows in the conversation to inspect input and logs. The collapsible right panel compares the working tree with HEAD and includes untracked files. Previews are limited to 60 files and long diffs are truncated. Changes appear in a drawer below 1040 px. The sidebar becomes a drawer below 740 px. Hover over SVG buttons for a description.
+
+## Engines
+
+Use the engine chip or `/silnik <name>`. Shortcuts include `/opencode`, `/deepseek`, `/claude`, `/gemini`, `/chatgpt`, `/qwen`, `/zai` and `/kimi`.
 
 ### OpenCode
 
-Zainstaluj CLI pod `~/.opencode/bin/opencode`, dodaj je do PATH lub ustaw `OCTOCODE_OPENCODE`. OctoCode używa `opencode run --format json --auto`, modelu z `-m` i kontynuacji z `-s`. Uprawnienia i czas działania narzędzi OpenCode kontroluje CLI. Opcja `/approve` dotyczy poleceń powłoki z czatów WWW.
+Install the CLI at `~/.opencode/bin/opencode`, add it to PATH or set `OCTOCODE_OPENCODE`. OctoCode uses `opencode run --format json --auto`, selects a model with `-m` and resumes a session with `-s`. OpenCode manages its own permissions and tool timeouts. The `/approve` command applies to shell commands from web chats.
 
 ### Firefox
 
-W `about:debugging#/runtime/this-firefox` wybierz tymczasowe wczytanie dodatku i otwórz `extension/manifest.json`. Zaloguj się do wybranych usług w tym samym profilu. Rozszerzenie wymaga ponownego wczytania po restarcie Firefoksa. `extension/build.sh` pakuje źródła do niepodpisanego XPI. Szczegóły są w [opisie rozszerzenia](extension/README.md).
+Open `about:debugging#/runtime/this-firefox`, choose Load Temporary Add-on and select `extension/manifest.json`. Sign in to your chosen services in that profile. Reload temporary extensions after restarting Firefox. Run `extension/build.sh` to package the unsigned XPI. See the [extension notes](extension/README.md).
 
-Claude i Gemini działają przez karty przeglądarki. Model wybierasz na stronie. Przełącznik myślenia jest dostępny dla DeepSeek, Qwen, Z.ai, ChatGPT i Kimi. DeepSeek, Claude i Gemini mają obsługę przycisku Continue przy najnowszej odpowiedzi, z limitem ośmiu kontynuacji. Selektory stron wymagają weryfikacji po zmianach w serwisach.
+Claude and Gemini use browser tabs. Select the model on the site. Thinking controls are available for DeepSeek, Qwen, Z.ai, ChatGPT and Kimi. DeepSeek, Claude and Gemini support the Continue button near the latest response, up to eight times. Selectors need verification when sites change.
 
-Wiadomości, załączniki, instrukcje projektu i wyniki narzędzi docierają do wybranej usługi. Instrukcja nyx jest pobierana z `~/.config/opencode/agents/nyx.md` i trafia do czatu WWW. OctoCode nie pokazuje jej jako wiadomości użytkownika. Nie umieszczaj w niej sekretów. Korzystaj z zaufanych projektów i sprawdź zasady wybranej usługi.
+The selected provider receives your messages, files, project instructions and tool results. The nyx agent reads `~/.config/opencode/agents/nyx.md` and includes it in the browser chat. OctoCode omits these instructions from its user message display. Keep secrets out of the file. Use trusted projects and check each service's rules.
 
-W trybie plan polecenia są tylko wyświetlane. W build i nyx ustaw `/approve on`, aby wybrać „Uruchom” albo „Odrzuć” dla każdej komendy. „Pomiń komendę” kończy wybrany proces. Po 60 sekundach OctoCode przerywa polecenie i zachowuje częściowy wynik.
+Plan displays proposed commands. In build and nyx, use `/approve on` to review each command. Choose Uruchom to run it or Odrzuć to reject it. Pomiń komendę stops the selected process. The 60-second timeout preserves partial output.
 
-Jeśli OctoCode po ośmiu próbach odczytu nadal wykrywa niedokończoną komendę, przerywa krok i pomija wszystkie polecenia z tej odpowiedzi.
+If a command still appears incomplete after eight rereads, OctoCode stops the step and skips every command in that reply.
 
-## Rozmowy
+## Conversations
 
-Ctrl+N tworzy zadanie. Enter w trakcie odpowiedzi dodaje wiadomość do kolejki. Możesz ją edytować, usunąć albo wysłać od razu. Esc zatrzymuje przebieg i wstrzymuje kolejkę. Nazwę zmienisz ołówkiem lub przez `/rename <nazwa>`. Kosz usuwa lokalny zapis rozmowy po potwierdzeniu. Dla sesji pochodzącej wyłącznie z CLI usuwa ją z OpenCode. Czat na stronie WWW pozostaje.
+Ctrl+N starts a task. Enter queues messages during a response. Edit, remove or send a queued item immediately. Esc stops the current run and pauses the queue. Use the pencil or `/rename <name>` to rename a conversation. The trash button asks for confirmation before removing the local record. For CLI-only sessions it deletes the session in OpenCode. The chat on the website remains available.
 
-## Tryby pracy i subagenci
+## Work modes and subagents
 
-Tryb wybierasz chipem `tryb:` albo komendą `/tryb [solo|plan|orkiestra]`. Silniki dla ról ustawiasz w ⚙ → Orkiestracja.
+Pick a mode with the `tryb:` chip or `/tryb [solo|plan|orkiestra]`. Engines for each role are set in ⚙ → Orkiestracja.
 
-- **solo**: jeden silnik, jak zwykle. Agent sam może zlecać subagentów.
-- **planer → wykonawca (→ recenzent)**: planer (agent plan) pisze plan, wykonawca (agent build) go realizuje, a opcjonalny recenzent sprawdza wynik i odsyła poprawki (maks. N rund).
-- **orkiestrator**: dostaje listę włączonych silników i to, do czego się nadają, rozbija cel na zadania i deleguje je.
+- **solo**: one engine, as usual. The agent can still hand work to subagents.
+- **planner → executor (→ reviewer)**: the planner (plan agent) writes a plan, the executor (build agent) carries it out, and an optional reviewer checks the result and sends fixes back (up to N rounds).
+- **orchestrator**: gets the list of enabled engines and what each is good at, splits the goal into tasks and delegates them.
 
-Każdy silnik może zlecać pracę każdemu:
+Any engine can delegate to any other:
 
 ````
 ```subagent qwen
-Zbadaj temat A i podaj 2 fakty.
+Research topic A and give 2 facts.
 ```
 ```subagent opencode/big-pickle#high
-Napisz testy do src/web.rs.
+Write tests for src/web.rs.
 ```
 ```ask chatgpt
-Czy ta nazwa funkcji jest czytelna?
+Is this function name readable?
 ```
 ````
 
-- ```subagent [silnik]: samodzielne zadanie z narzędziami. Bez silnika używany jest domyślny silnik subagentów. Wynik wraca jako `[WYNIK SUBAGENTA]`.
-- ```ask <silnik>: szybkie pytanie o drugą opinię, bez wykonywania komend. Odpowiedź wraca jako `[ODPOWIEDZ <silnik>]`.
-- Subagenci web dostają osobne karty (otwierane w tle). Naraz działa do `/agents <1-50>` subagentów (domyślnie 5), a reszta czeka.
-- Dla opencode OctoCode sprawdza końcowy tekst tury, uruchamia bloki i wysyła raport jako kolejną wiadomość w tej samej sesji.
-- `/swarm <cel>` każe agentowi rozbić projekt na role i zlecić je równolegle.
+- ```subagent [engine]: a self-contained task with tools. Without an engine the default subagent engine is used. The result comes back as `[WYNIK SUBAGENTA]`.
+- ```ask <engine>: a quick second opinion, without running commands. The answer comes back as `[ODPOWIEDZ <engine>]`.
+- Web subagents get their own tabs (opened in the background). Up to `/agents <1-50>` subagents run at once (default 5); the rest wait.
+- For opencode, OctoCode checks the final text of the turn, runs the blocks and sends the report as the next message in the same session.
+- `/swarm <goal>` tells the agent to split the project into roles and delegate them in parallel.
 
-**Drzewo zadań** (przycisk „Zadania” nad polem wpisywania) pokazuje tury, planera, wykonawcę, recenzenta, subagentów i zmiany silnika: status, silnik i czas.
-Klik w węzeł przewija czat do odpowiedniego wiersza i go rozwija. Drzewo zapisuje się razem z rozmową.
+The **task tree** ("Zadania" above the composer) shows turns, planner, executor, reviewer, subagents and engine switches, with status, engine and time.
+Clicking a node scrolls the chat to the matching row and expands it. The tree is saved with the conversation.
 
-## Automatyczna zmiana modelu lub silnika
+## Automatic model or engine switching
 
-W ⚙ → Zmiana silnika po błędach ustawiasz łańcuch zapasowy (np. `opencode/big-pickle` → `opencode/deepseek-v4.1-flash-free` → `qwen`) i progi:
+In ⚙ → Zmiana silnika po błędach you set a fallback chain (e.g. `opencode/big-pickle` → `opencode/deepseek-v4.1-flash-free` → `qwen`) and thresholds:
 
-- **błąd silnika** (limit darmowego modelu, 429, brak dostępu, brak modelu, brak rozszerzenia): od razu następny silnik.
-  Przejściowe błędy (timeout, zerwane połączenie) są najpierw ponawiane R razy (domyślnie 2).
-- **AI się zapętla**: X nieudanych narzędzi z rzędu (domyślnie 5) albo ta sama komenda z tym samym błędem 3 razy.
-  Bieżąca odpowiedź jest przerywana, a następny silnik dostaje `[PRZEKAZANIE OD OCTOCODE]` z zadaniem i ostatnimi błędami.
+- **engine error** (free-model limit, 429, no access, unknown model, missing extension): switch to the next engine right away.
+  Transient errors (timeout, dropped connection) are first retried R times (default 2).
+- **AI stuck in a loop**: X failed tools in a row (default 5), or the same command with the same error 3 times.
+  The current reply is stopped and the next engine gets `[PRZEKAZANIE OD OCTOCODE]` with the task and the latest errors.
 
-Zmiana opencode → opencode zostaje w tej samej sesji (`-s`) z nowym `-m`. Zmiana na silnik innego rodzaju przenosi skrót rozmowy.
-W czacie pojawia się wiersz `fallback -> silnik` (po rozwinięciu widać powód), a w drzewie węzeł zmiany. Wyłączasz to komendą `/fallback off` albo w ustawieniach.
+An opencode → opencode switch stays in the same session (`-s`) with a new `-m`. Switching to a different kind of engine carries over a summary of the conversation.
+The chat shows a `fallback -> engine` row (expand it to see the reason) and the tree gets a switch node. Turn it off with `/fallback off` or in settings.
 
-## Własne instrukcje i komendy
+## Custom instructions and commands
 
-**Instrukcje** (jak CLAUDE.md):
+**Instructions** (like CLAUDE.md):
 
-- globalne: `~/.config/octocode/OCTO.md` (edytor w ⚙ → Instrukcje),
-- projektu: `<katalog roboczy>/OCTO.md`,
-- dla silników web dodatkowo `AGENTS.md` i `CLAUDE.md` z katalogu roboczego (opencode czyta je sam).
+- global: `~/.config/octocode/OCTO.md` (editor in ⚙ → Instrukcje),
+- project: `<working directory>/OCTO.md`,
+- for web engines also `AGENTS.md` and `CLAUDE.md` from the working directory (opencode reads those itself).
 
-Trafiają do promptu każdego agenta, także subagentów. `/instrukcje` pokazuje aktywne pliki, a `/init` prosi agenta o napisanie `OCTO.md` dla projektu.
+They go into every agent's prompt, subagents included. `/instrukcje` lists the active files and `/init` asks the agent to write an `OCTO.md` for the project.
 
-**Własne komendy**: pliki `*.md` w `<katalog>/.octocode/commands/`, `~/.config/octocode/commands/` i (tylko odczyt) `~/.config/opencode/commands/`.
-Nazwa pliku to nazwa komendy; komendy pojawiają się na liście `/` obok wbudowanych.
+**Custom commands**: `*.md` files in `<dir>/.octocode/commands/`, `~/.config/octocode/commands/` and (read-only) `~/.config/opencode/commands/`.
+The file name is the command name; commands show up in the `/` list next to the built-in ones.
 
 ```markdown
 ---
-description: notatka w sejfie
-engine: qwen        # opcjonalnie: silnik dla tej komendy
-agent: build        # opcjonalnie
-mode: solo          # opcjonalnie
+description: note in the vault
+engine: qwen        # optional: engine for this command
+agent: build        # optional
+mode: solo          # optional
 ---
-Utworz notatke o: $ARGUMENTS
+Create a note about: $ARGUMENTS
 ```
 
-W treści działają `$ARGUMENTS` oraz `$1`…`$9`. Gdy treść ich nie zawiera, argumenty są doklejane na końcu. `/komendy` pokazuje katalogi i listę.
+The body supports `$ARGUMENTS` and `$1`…`$9`. If it has none of them, the arguments are appended at the end. `/komendy` shows the directories and the list.
 
-## Sejf Obsidian
+## Obsidian vault
 
-Gdy sejf jest włączony (domyślnie `~/Projekty/Obsidian`), każdy agent dostaje zasady pracy z nim:
+When the vault is on (default `~/Projekty/Obsidian`), every agent gets rules for working with it:
 
-- przed odpowiedzią na pytania o wiedzę użytkownika szuka w sejfie (`grep -ril`, `find`);
-- nowe notatki mają frontmatter YAML (`tags`, `created`), `[[wikilinki]]` i `#tagi`;
-- edycja uzupełnia notatkę zamiast nadpisywać całość;
-- nie rusza `.obsidian/` i nie usuwa notatek bez pytania.
+- before answering questions about the user's knowledge, search the vault (`grep -ril`, `find`);
+- new notes get YAML frontmatter (`tags`, `created`), `[[wikilinks]]` and `#tags`;
+- edits add to a note instead of overwriting it;
+- leave `.obsidian/` alone and never delete notes without asking.
 
-`/sejf [on|off|ścieżka]` przełącza sejf albo zmienia jego ścieżkę. Ustawienia sejfu są w sekcji „Instrukcje i Obsidian”.
+`/sejf [on|off|path]` toggles the vault or changes its path. Vault settings are under Instrukcje i Obsidian.
 
-## Pokrętła modelu (opencode)
+## Model knobs (opencode)
 
-Chipy pod polem wpisywania pokazują się tylko wtedy, gdy model je obsługuje (dane z `~/.cache/opencode/models.json`):
-**effort**, **myślenie wł./wył.** i **budżet**. Ustawienie idzie jako wariant `-m provider/model#wariant`.
-Jeśli opencode odrzuci wariant, OctoCode zapomina go i wysyła wiadomość jeszcze raz bez niego.
-Pasek statusu pokazuje tokeny, koszt sesji i zajętość kontekstu.
+Chips under the input appear only when the model supports them (data from `~/.cache/opencode/models.json`):
+**effort**, **thinking on/off** and **budget**. The setting is passed as a variant, `-m provider/model#variant`.
+If opencode rejects the variant, OctoCode drops it and sends the message again without it.
+The status bar shows tokens, session cost and context usage.
 
-## Komendy `/`
+## `/` commands
 
-Wpisz `/`, a nad polem pojawi się lista (filtruje się w trakcie pisania). Strzałki wybierają, Tab lub Enter zatwierdzają, Esc zamyka.
+Type `/` and a list appears above the input (filtered as you type). Arrows select, Tab or Enter confirm, Esc closes.
 
-| komenda | działanie |
+| command | action |
 |---|---|
-| `/new` | nowy czat (Ctrl+N) |
-| `/silnik <nazwa>`, `/opencode`, `/deepseek` | zmiana silnika |
-| `/plan` `/build` `/nyx` | zmiana agenta (też Tab / Shift+Tab) |
-| `/tryb [solo\|plan\|orkiestra]` | tryb pracy |
-| `/swarm <cel>`, `/agents [1-50]` | rój subagentów, limit równoległych |
-| `/fallback [on\|off]` | automatyczna zmiana silnika |
-| `/instrukcje`, `/init` | pliki instrukcji, nowe OCTO.md |
-| `/komendy` | własne komendy |
-| `/sejf [on\|off\|ścieżka]` | sejf Obsidian |
-| `/loop [30s\|5m\|1h] <prompt>`, `/loop stop` | pętla cykliczna |
-| `/compact` | podsumuj rozmowę i kontynuuj w nowym czacie (web) |
-| `/approve [on\|off]` | każda komenda czeka na „uruchom / odrzuć” (web) |
-| `/attach <plik>` | załącznik (albo przeciągnij plik do okna) |
-| `/cwd <katalog>` | katalog roboczy |
-| `/rename`, `/export [plik.md]`, `/search <tekst>`, `/clear`, `/stop` | rozmowa |
+| `/new` | new chat (Ctrl+N) |
+| `/silnik <name>`, `/opencode`, `/deepseek` | switch engine |
+| `/plan` `/build` `/nyx` | switch agent (also Tab / Shift+Tab) |
+| `/tryb [solo\|plan\|orkiestra]` | work mode |
+| `/swarm <goal>`, `/agents [1-50]` | subagent swarm, parallel limit |
+| `/fallback [on\|off]` | automatic engine switching |
+| `/instrukcje`, `/init` | instruction files, new OCTO.md |
+| `/komendy` | custom commands |
+| `/sejf [on\|off\|path]` | Obsidian vault |
+| `/loop [30s\|5m\|1h] <prompt>`, `/loop stop` | repeating loop |
+| `/compact` | summarize and continue in a new chat (web) |
+| `/approve [on\|off]` | every command waits for "run / reject" (web) |
+| `/attach <file>` | attachment (or drag a file into the window) |
+| `/cwd <dir>` | working directory |
+| `/rename`, `/export [file.md]`, `/search <text>`, `/clear`, `/stop` | conversation |
 
-Wiadomość zaczynająca się od ścieżki (`/home/x ...`) idzie do modelu jak zwykły tekst.
+A message that starts with a path (`/home/x ...`) goes to the model as plain text.
 
-## Pętle (`/loop`)
+## Loops (`/loop`)
 
-- `/loop 5m <prompt>` powtarza prompt co 5 minut (jednostki `s`, `m`, `h`, minimum 10 s).
-- `/loop <prompt>` to tryb dynamiczny: agent sam wybiera przerwę, kończąc odpowiedź linią `[LOOP: 5m]` (od 1 min do 1 h, domyślnie 20 min) albo `[LOOP: stop]`.
-- Przebiegi się nie nakładają, a błąd pojedynczego przebiegu nie kończy pętli. Kończy ją Stop/Esc, `/loop stop`, klik w chip pętli albo `[LOOP: stop]`.
-- Kolejka wiadomości ma pierwszeństwo przed kolejnym przebiegiem pętli.
+- `/loop 5m <prompt>` repeats the prompt every 5 minutes (units `s`, `m`, `h`, minimum 10 s).
+- `/loop <prompt>` is dynamic mode: the agent picks the delay by ending its reply with `[LOOP: 5m]` (1 min to 1 h, default 20 min) or `[LOOP: stop]`.
+- Runs never overlap, and one failed run does not end the loop. Stop/Esc, `/loop stop`, clicking the loop chip or `[LOOP: stop]` end it.
+- The message queue goes before the next loop run.
 
-## Załączniki
+## Attachments
 
-Przeciągnij plik do okna albo użyj `/attach <plik>`. Pliki tekstowe do 200 KB trafiają do promptu.
-Obrazy, PDF i pliki Office do 8 MB rozszerzenie wgrywa do czatu na stronie.
+Drag a file into the window or use `/attach <file>`. Text files up to 200 KB go into the prompt.
+Images, PDFs and Office files up to 8 MB are uploaded to the site's chat by the extension.
 
-## Skróty
+## Shortcuts
 
-| skrót | działanie |
+| shortcut | action |
 |---|---|
-| Enter / Shift+Enter | wyślij (albo dodaj do kolejki) / nowa linia |
-| Esc | przerwij odpowiedź |
-| Tab / Shift+Tab | następny / poprzedni agent |
-| ↑ / ↓ w pustym polu | historia promptów (200 ostatnich) |
-| Ctrl+N, Ctrl+W | nowy czat, zamknij rozmowę |
-| Ctrl+PageUp / PageDown | poprzednia / następna rozmowa |
-| Ctrl+B | zwiń / pokaż panel boczny |
-| Ctrl+K | szukaj sesji |
+| Enter / Shift+Enter | send (or queue) / new line |
+| Esc | stop the reply |
+| Tab / Shift+Tab | next / previous agent |
+| ↑ / ↓ in an empty input | prompt history (last 200) |
+| Ctrl+N, Ctrl+W | new chat, close conversation |
+| Ctrl+PageUp / PageDown | previous / next conversation |
+| Ctrl+B | collapse / show the sidebar |
+| Ctrl+K | search sessions |
 
-## Pliki i zmienne środowiska
+## Files and environment variables
 
-- Stan (ustawienia, historia promptów): `~/.local/share/octocode/state.json`.
-- Rozmowy: `~/.local/share/octocode/chats/` (`OCTOCODE_CHATS_DIR`), starsze DeepSeek: `deepseek/` (`OCTOCODE_DS_DIR`).
-- Instrukcje i komendy: `~/.config/octocode/` (`OCTOCODE_CONFIG_DIR`).
-- `OCTOCODE_PORT` zmienia port mostu (domyślnie 8767; rozszerzenie zna tylko 8767).
-- `OCTO_OPEN=<id rozmowy lub sesji>` otwiera rozmowę po starcie, a `OCTO_INPUT='/lo'` wypełnia pole wpisywania.
+- State (settings, prompt history): `~/.local/share/octocode/state.json`.
+- Conversations: `~/.local/share/octocode/chats/` (`OCTOCODE_CHATS_DIR`), older DeepSeek ones: `deepseek/` (`OCTOCODE_DS_DIR`).
+- Instructions and commands: `~/.config/octocode/` (`OCTOCODE_CONFIG_DIR`).
+- `OCTOCODE_PORT` changes the bridge port (default 8767; the extension only knows 8767).
+- `OCTO_OPEN=<conversation or session id>` opens a conversation at startup, and `OCTO_INPUT='/lo'` fills the input.
