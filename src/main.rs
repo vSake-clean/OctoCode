@@ -13,6 +13,7 @@ mod markdown;
 mod memory;
 mod mission;
 mod orchestra;
+mod points;
 mod shots;
 mod theme;
 mod todo;

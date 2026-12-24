@@ -178,7 +178,7 @@ impl OctoApp {
                 self.cur_mut().effort = text.into();
                 self.remember_settings();
             }
-            a if a.starts_with("mission") => self.mission_act(a)?,
+            a if a.starts_with("mission") => self.mission_act(a, text)?,
             "attach" => self.add_attachment(std::path::Path::new(text)),
             "detach" => {
                 if i < self.cur().attachments.len() {

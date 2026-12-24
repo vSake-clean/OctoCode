@@ -212,6 +212,9 @@ option { background: var(--raise); color: var(--text); }
 .mission summary:hover { background: none; }
 .jobs { list-style: none; margin: 0; padding: 0 0 8px; max-height: 38vh; font-size: 13px; }
 .jobs li { display: flex; gap: 8px; padding: 5px 0; } .jobs li>div { min-width: 0; flex: 1; } .jobs small { display: block; } .jobs .now { color: var(--accent-text); } .jobs .pending>div>span { color: var(--muted); }
+.jobs .undo { flex: none; align-self: start; padding: 4px 6px; color: var(--muted); } .jobs .undo:hover { color: var(--text); }
+.sure { margin: 6px 0 8px; padding: 9px 12px; border-radius: 9px; background: var(--amber-soft); font-size: 12.5px; color: var(--text); } .sure p { margin: 0 0 8px; color: inherit; }
+.sure button,.redo button { padding: 6px 11px; font-size: 12.5px; } .sure button:not(.primary),.redo button { border: 1px solid var(--line2); color: var(--soft); } .redo { margin: 0 0 10px; }
 .jobs pre { margin-top: 5px; padding: 7px 10px; border-radius: 8px; background: var(--red-soft); max-height: 16vh; overflow: auto; font-size: 11.5px; }
 .paper .md { font-size: 13px; max-height: 46vh; overflow: auto; padding-bottom: 10px; }
 .ship { border-top: 1px solid var(--line); padding-top: 12px; } .ship p { margin: 4px 0 8px; } .notes { font-size: 12.5px; color: var(--muted); padding: 0 0 6px 24px; }

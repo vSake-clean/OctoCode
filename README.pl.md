@@ -177,6 +177,7 @@ W treści działają `$ARGUMENTS` oraz `$1`…`$9`. Gdy treść ich nie zawiera,
 - **Pomoc innych modeli**: agent zadania, np. DeepSeek, może sam zapytać inny model albo oddać mu część pracy na plikach swojego zadania. Wezwani są widoczni pod zadaniem. Najwyżej 4 rundy po 4 zlecenia, tylko silniki z listy misji.
 - **Koniec**: misja jest gotowa dopiero, gdy wszystkie komendy sprawdzające przejdą. Jeśli którejś nie uruchomiono, panel pokaże „Bez pełnego sprawdzenia”.
 - **Sterowanie**: przyciski Pauza, Raport i Zatrzymaj albo `/mission pauza`, `wznow`, `stop`, `raport`. Po zamknięciu programu misja czeka na wznowienie. Raport trafia do `.octocode/raport-misji.md`.
+- **Cofanie**: przed każdym zadaniem, które może zmieniać pliki, OctoCode zapisuje punkt przywracania. Przycisk ze strzałką przy zadaniu („Wróć do stanu sprzed tego zadania”) albo `/mission cofnij <zadanie>` przywraca zmienione i usunięte pliki, usuwa te, które powstały później, i zwraca do kolejki to zadanie oraz wszystko, co wtedy nie było skończone. Znikają też Twoje późniejsze zmiany, ale każde cofnięcie odwrócisz przyciskiem „Odwróć cofnięcie” albo `/mission przywroc`. Punkty leżą obok stanu misji, poza projektem: historia, indeks, gałęzie i stash Twojego Gita zostają bez zmian, a folder nie musi mieć Gita. Plików ignorowanych przez Git, `node_modules`, `target`, `dist`, `.venv`, `.octocode` i osobnych repozytoriów w podkatalogach cofanie nie rusza. Powyżej 200 MB albo 20 000 plików punktu nie ma, a misja idzie dalej z uwagą. Usunięcie rozmowy usuwa jej punkty.
 - **Wydanie**: misja kończy się gotową aplikacją na dysku i na życzenie paczką `tar.gz`. Znane komendy publikujące, np. `git push` i `npm publish`, są blokowane. To zabezpieczenie przed pomyłką modelu, nie piaskownica.
 
 Misja nie działa w katalogu domowym. W trybie plan tylko układa plan.
@@ -242,7 +243,7 @@ Wpisz `/`, a nad polem pojawi się lista (filtruje się w trakcie pisania). Strz
 | `/swarm <cel>`, `/agents [1-50]` | rój subagentów, limit równoległych |
 | `/fallback [on\|off]` | automatyczna zmiana silnika |
 | `/instrukcje`, `/init` | pliki instrukcji, nowe OCTO.md |
-| `/mission <cel>`, `/mission [pauza\|wznow\|stop\|raport]` | misja od celu do sprawdzonej aplikacji |
+| `/mission <cel>`, `/mission [pauza\|wznow\|stop\|raport]`, `/mission cofnij <zadanie>`, `/mission przywroc` | misja od celu do sprawdzonej aplikacji |
 | `/pamiec [wl\|wyl\|wyczysc]` | pamięć projektu |
 | `/komendy` | własne komendy |
 | `/sejf [on\|off\|ścieżka]` | sejf Obsidian |

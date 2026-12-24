@@ -374,3 +374,108 @@ fn home_and_root_are_refused() {
     assert!(allowed(&d.app()).is_ok());
     assert!(allowed(&d.0.join("brak")).is_err());
 }
+
+/// Pliki projektu bez raportow misji: (nazwa, tresc).
+fn files(app: &Path) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = std::fs::read_dir(app).unwrap().flatten().filter(|e| e.path().is_file()).map(|e| (e.file_name().to_string_lossy().into(), std::fs::read_to_string(e.path()).unwrap())).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn undo_returns_files_and_queue_and_can_be_undone() {
+    let d = Dir::new("cofanie");
+    let app = d.app();
+    std::fs::write(app.join("moje.txt"), "uzytkownik").unwrap();
+    let p = plan(json!([t("a", &[], &["a"]), t("b", &["a"], &["b"])]), json!([{"text": "pliki", "cmd": "grep -q dobre b"}]));
+    let a2 = app.clone();
+    let (c, log) = ctx(&["x/one-pro", "x/two-pro"], usual(app.clone(), p, move |e, text| {
+        let f = if text.contains("ZADANIE: a") { "a" } else { "b" };
+        std::fs::write(a2.join(f), if text.contains("Naprawa") { "dobre" } else { e }).unwrap();
+        std::fs::write(a2.join("moje.txt"), "nadpisane").unwrap();
+        Ok("ok".into())
+    }));
+    let live = d.live();
+    let s = go(&live, &c);
+    assert_eq!((s.status.as_str(), s.progress(), s.notes.len()), ("done", (8, 8), 0), "{s:#?}");
+    let with: Vec<&str> = s.tasks.iter().filter(|t| !t.point.id.is_empty()).map(|t| t.id.as_str()).collect();
+    assert_eq!(with, ["a", "b", "naprawa-1", "recenzja", "dokumentacja"], "punkt tylko przed zadaniem, ktore moze pisac");
+    let (end, end_state) = (files(&app), s.clone());
+    let v = view(&live, 4);
+    assert_eq!(v["tasks"][2]["undo"], json!({"back": ["b", "Kryteria ukończenia po budowie", "Recenzja i poprawki całości", "README i wykończenie", "Odbiór: wszystkie kryteria od nowa"], "gone": 1}));
+    assert!(v["tasks"][0]["undo"].is_null() && v["undone"].is_null());
+    // przed zadaniem b
+    std::fs::write(app.join("dopisane.txt"), "przez uzytkownika po misji").unwrap();
+    let said = live.restore(Some("b")).unwrap();
+    assert!(said.contains("„b”: pliki przywrócone 0, usunięte 3"), "{said}");
+    assert_eq!(files(&app), [("a".to_string(), "x/one-pro".to_string()), ("moje.txt".into(), "nadpisane".into())]);
+    let s = live.get();
+    let st = |s: &State| s.tasks.iter().map(|t| format!("{}:{}", t.id, t.status)).collect::<Vec<_>>();
+    assert_eq!(st(&s), ["plan:completed", "a:completed", "b:pending", "sprawdzenie:pending", "recenzja:pending", "dokumentacja:pending", "odbior:pending"]);
+    assert_eq!((s.status.as_str(), s.repairs, s.criteria.iter().all(|c| c.state.is_empty()), s.reason.contains("„b”")), ("paused", 0, true, true));
+    // stan przezywa ponowne uruchomienie programu, a cofniecie wraca co do pliku
+    let live = Live::load(d.0.join("stan/misja.json")).unwrap();
+    assert_eq!(view(&live, 4)["undone"], "b");
+    live.restore(None).unwrap();
+    let s = live.get();
+    assert_eq!((s.status.as_str(), &s.tasks, &s.criteria), ("done", &end_state.tasks, &end_state.criteria));
+    std::fs::remove_file(app.join("dopisane.txt")).unwrap();
+    assert_eq!(files(&app), end);
+    // przed pierwszym zadaniem, potem misja robi to od nowa innym silnikiem
+    live.restore(Some("a")).unwrap();
+    assert_eq!(files(&app), [("moje.txt".to_string(), "uzytkownik".to_string())]);
+    log.lock().unwrap().clear();
+    let s = go(&live, &c);
+    assert_eq!(s.status, "done", "{s:#?}");
+    assert_eq!(log.lock().unwrap()[0], ("x/two-pro".to_string(), "a".to_string()));
+    assert_eq!(s.tasks[1].history.iter().map(|h| h.result.as_str()).collect::<Vec<_>>(), ["ok, potem cofnięte", "ok"]);
+    assert!(live.restore(Some("sprawdzenie")).unwrap_err().contains("nie ma punktu"));
+    assert!(live.restore(Some("brak")).is_err());
+}
+
+#[test]
+fn undo_requeues_work_that_was_unfinished_at_that_moment() {
+    let d = Dir::new("rownolegle");
+    let app = d.app();
+    let p = plan(json!([t("a", &[], &["a"]), t("b", &[], &["b"])]), json!([{"text": "pliki", "cmd": "test -f a && test -f b"}]));
+    let (a2, started) = (app.clone(), Arc::new(AtomicUsize::new(0)));
+    let (c, _) = ctx(&["qwen", "kimi"], usual(app.clone(), p, move |_, text| {
+        let a = text.contains("ZADANIE: a");
+        if a {
+            std::fs::write(a2.join("a"), "polowa").unwrap();
+        }
+        // a konczy dopiero, gdy b juz ruszylo
+        started.fetch_add(1, Ordering::SeqCst);
+        while started.load(Ordering::SeqCst) < 2 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::fs::write(a2.join(if a { "a" } else { "b" }), "cale").unwrap();
+        Ok("ok".into())
+    }));
+    let live = d.live();
+    assert_eq!(go(&live, &c).status, "done");
+    let v = view(&live, 4);
+    assert_eq!(v["tasks"][2]["undo"]["back"].as_array().unwrap()[..2], [json!("a"), json!("b")], "potwierdzenie wymienia oba");
+    live.restore(Some("b")).unwrap();
+    let s = live.get();
+    assert_eq!((s.tasks[1].status.as_str(), s.tasks[2].status.as_str()), ("pending", "pending"));
+    assert!(!app.join("b").exists());
+}
+
+#[test]
+fn mission_goes_on_without_a_point() {
+    let d = Dir::new("bezpunktu");
+    let app = d.app();
+    std::fs::create_dir_all(d.0.join("stan")).unwrap();
+    std::fs::write(d.0.join("stan/misja.punkty"), "plik zamiast katalogu").unwrap();
+    let p = plan(json!([t("a", &[], &["a"])]), json!([{"text": "plik", "cmd": "test -f a"}]));
+    let (c, _) = ctx(&["qwen"], usual(d.app(), p, move |_, _| {
+        std::fs::write(app.join("a"), "").unwrap();
+        Ok("ok".into())
+    }));
+    let live = d.live();
+    let s = go(&live, &c);
+    assert_eq!((s.status.as_str(), s.notes.len()), ("done", 1), "{s:#?}");
+    assert!(s.notes[0].starts_with("Bez punktu przywracania: ") && view(&live, 4)["tasks"][1]["undo"].is_null(), "{:?}", s.notes);
+    assert!(live.restore(Some("a")).is_err());
+}

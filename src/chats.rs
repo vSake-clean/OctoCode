@@ -103,6 +103,11 @@ pub fn mission_file(id: &str) -> PathBuf {
     data_dir("OCTOCODE_MISSIONS_DIR", "missions").join(format!("{id}.json"))
 }
 
+/// Punkty przywracania misji: katalog obok jej pliku stanu.
+pub fn points_dir(mission: &std::path::Path) -> PathBuf {
+    mission.with_extension("punkty")
+}
+
 fn path_of(id: &str) -> PathBuf {
     let d = if id.starts_with("ds_") { legacy_dir() } else { chats_dir() };
     d.join(format!("{id}.json"))
@@ -150,6 +155,7 @@ pub fn delete(id: &str) {
     if valid_id(id) {
         let _ = std::fs::remove_file(path_of(id));
         let _ = std::fs::remove_file(mission_file(id));
+        let _ = std::fs::remove_dir_all(points_dir(&mission_file(id)));
     }
 }
 
