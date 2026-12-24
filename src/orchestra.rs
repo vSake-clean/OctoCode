@@ -254,7 +254,7 @@ pub struct TaskReq<'a> {
     pub extra: Extra,
     /// zlecanie innym silnikom z tej tury (zadania misji)
     pub deleg: Option<Deleg>,
-    /// zdjecia do dolaczenia (strony, ktore widza obrazy)
+    /// zdjecia do dolaczenia; strona, ktora ich nie widzi, dostaje sam tekst, a model OpenCode musi je przyjmowac
     pub shots: Vec<PathBuf>,
 }
 
@@ -308,7 +308,7 @@ pub fn run_task(spec: &EngineSpec, t: TaskReq, h: &RunHandle, on: &mut dyn FnMut
                     agent: Some(t.agent.clone()),
                     cwd: t.cwd.clone(),
                     thinking: false,
-                    files: Vec::new(),
+                    files: t.shots.clone(),
                     archived: true,
                 };
                 let hh = h.child();
@@ -509,6 +509,8 @@ pub fn run_delegations(
                         EngineSpec::Opencode(_) => None,
                     };
                     let ask = *kind == Kind::Ask;
+                    // model OpenCode sam otworzy plik ze sciezki, a nie kazdy przyjmuje zalacznik
+                    let web = matches!(spec, EngineSpec::Web(_));
                     let treq = TaskReq {
                         text: if ask {
                             ask_text(task)
@@ -525,7 +527,7 @@ pub fn run_delegations(
                         chan: chan.as_deref(),
                         extra: d.extra.clone(),
                         deleg: None,
-                        shots: crate::shots::named(task, cwd),
+                        shots: if web { crate::shots::named(task, cwd) } else { Vec::new() },
                     };
                     let etx2 = etx.clone();
                     let res = run_task(spec, treq, h, &mut |ev| {

@@ -12,7 +12,7 @@ export type Mission = {
   goal: string, status: string, reason: string, done: number, total: number, percent: number, agents: number, max: number, errors: number,
   stages: { name: string, status: string }[], run: string, report: string, report_md?: string, package: string, notes: string[],
   tasks: { id: string, title: string, stage: string, status: string, engine: string, level: string, tries: number, error: string, files: string[], now?: string | null, helpers?: { id: string, engine: string, title: string, status: string }[], shots?: string[], undo?: { back: string[], gone: number } | null }[],
-  undone?: string | null,
+  look?: { source: string, pattern: string, shot: string, score: number | null, judge: string, differences: string[], rounds: number, note: string } | null, undone?: string | null,
   criteria: { text: string, cmd: string, state: string, code: number | null, output: string }[]
 }
 export type Item = { uid?: number, id?: string, title: string, status: string, engine: string, cwd: string, unseen?: boolean, updated?: number | string }

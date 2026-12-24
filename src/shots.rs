@@ -15,7 +15,7 @@ pub fn sees(site: &str) -> bool {
     matches!(site, "chatgpt" | "claude" | "gemini" | "qwen" | "kimi")
 }
 
-fn tool() -> Option<PathBuf> {
+pub fn tool() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     exe.ancestors().map(|d| d.join("bin/octo-zdjecie")).find(|p| p.is_file())
 }

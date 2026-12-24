@@ -9,6 +9,7 @@ mod custom;
 mod engine;
 mod fallback;
 mod ladder;
+mod look;
 mod markdown;
 mod memory;
 mod mission;
