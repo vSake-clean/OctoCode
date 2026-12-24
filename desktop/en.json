@@ -1127,6 +1127,7 @@
  "Odwrócić cofnięcie zadania „": "Reverse undoing the task “",
  "Pliki i zadania wrócą do stanu sprzed cofnięcia.": "Files and tasks go back to how they were before the undo.",
  "Zmiany zrobione po cofnięciu znikną z plików.": "Changes made to files after the undo disappear.",
+ "Bez zmian zostaną foldery z własnym Gitem:": "Folders with their own Git stay unchanged:",
  "Obecny stan też zostanie zapisany.": "The current state is saved too.",
  "Na pewno? Przywróć": "Are you sure? Restore",
  "Przywróć pliki i zadania sprzed cofnięcia „": "Restore files and tasks from before undoing “",

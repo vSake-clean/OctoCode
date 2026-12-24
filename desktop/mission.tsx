@@ -41,6 +41,8 @@ function Retry({ t, up }: { t: Job, up: boolean }) {
       {level > 0 && <span className="power" role="img" aria-label={tr(`Poziom modelu ${level} z 4`)} title={tr(`Poziom modelu ${level} z 4`) + ': ' + t.level}>{LEVELS.map((name, i) => <i key={name} className={i < level ? 'on' : ''} />)}</span>}</span>}</div>
     {more.length ? <details className="cause" open={t.status === 'error'}><summary title={tr('Pokaż lub ukryj błąd')}><Icon name="ChevronRight" size={13} /><span className="ell">{first}</span></summary><pre>{more.join('\n')}</pre></details> : <pre>{first}</pre>}</>
 }
+/** Podfoldery z własnym Gitem, których cofnięcie nie obejmuje. */
+const apart = (repos?: string[] | null) => !!repos?.length && <li className="lost"><Icon name="GitBranch" size={14} /><span>{tr('Bez zmian zostaną foldery z własnym Gitem: ')}{repos.join(', ')}</span></li>
 /** Panel misji. Wszystkie liczby pochodzą ze stanu zadań w programie. */
 export function MissionPanel({ m, act, root, insert }: { m: Mission, act: Action, root: string, insert: (text: string) => void }) {
   const [name, tone] = states[m.status] || states.running, going = m.status === 'running' || m.status === 'pausing', over = m.status === 'done' || m.status === 'unverified'
@@ -73,6 +75,7 @@ export function MissionPanel({ m, act, root, insert }: { m: Mission, act: Action
         <li className="lost"><Icon name="Trash2" size={14} /><span>{tr('Znikną późniejsze zmiany w plikach, także Twoje.')}</span></li>
         {t.undo.gone > 0 && <li className="lost"><Icon name="Trash2" size={14} /><span>{tr('Znikną z listy późniejsze naprawy: ')}{t.undo.gone}</span></li>}
         <li><Icon name="Repeat2" size={14} /><span>{tr('Do kolejki wróci: ')}{t.undo.back.join(', ')}</span></li>
+        {apart(t.undo.repos)}
         <li><Icon name="ShieldCheck" size={14} /><span>{tr('Pliki ignorowane przez Git zostaną. Cofnięcie można potem odwrócić.')}</span></li></Sure>}</li> }
   const lot = (title: string, list: Job[], cls = '', count = list.length) => count > 0 && <section className={'lot ' + cls}><h4>{title}<small>{count}</small></h4><ol className="jobs">{list.map(job)}</ol></section>
   const report = () => { wanted.current = true; act('missionReport') }
@@ -90,6 +93,7 @@ export function MissionPanel({ m, act, root, insert }: { m: Mission, act: Action
       {over && own > 0 && <p>{tr('Kryteria do sprawdzenia przez Ciebie: ')}{own}</p>}</div></div>}
     {m.undone && (sure === '*' ? <Sure title={tr('Odwrócić cofnięcie zadania „') + m.undone + '”?'} label={tr('Na pewno? Przywróć')} yes={() => { ask(''); act('missionRedo') }} no={() => ask('')}>
       <li><Icon name="History" size={14} /><span>{tr('Pliki i zadania wrócą do stanu sprzed cofnięcia.')}</span></li><li className="lost"><Icon name="Trash2" size={14} /><span>{tr('Zmiany zrobione po cofnięciu znikną z plików.')}</span></li>
+      {apart(m.undone_repos)}
       <li><Icon name="ShieldCheck" size={14} /><span>{tr('Obecny stan też zostanie zapisany.')}</span></li></Sure>
       : <div className="row redo"><Button icon="History" tip={tr('Przywróć pliki i zadania sprzed cofnięcia „') + m.undone + '”'} click={() => ask('*')}>{tr('Odwróć cofnięcie')}</Button></div>)}
     {!over && <div className="gauge"><b>{m.percent}%</b><div role="progressbar" aria-label={tr('Postęp misji')} aria-valuenow={m.percent} aria-valuemin={0} aria-valuemax={100}><i style={{ width: m.percent + '%' }} /></div><span>{tr('zostało zadań: ')}<b>{m.total - m.done}</b></span></div>}
