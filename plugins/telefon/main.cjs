@@ -5,12 +5,21 @@ const send = require('./send.cjs')
 
 const ABC = 'abcdefghjkmnpqrstuvwxyz23456789', NAME = { ntfy: 'ntfy', telegram: 'Telegram' }
 const topic = () => 'octo-' + Array.from({ length: 24 }, () => ABC[crypto.randomInt(ABC.length)]).join('')
-const END = {
-  done: ['end', 'Misja skończona'], unverified: ['end', 'Misja skończona bez pełnego sprawdzenia'], planned: ['end', 'Plan misji gotowy'], blocked: ['stuck', 'Misja utknęła i czeka na Ciebie']
+const END = { done: 'end', unverified: 'end', planned: 'end', blocked: 'stuck' }
+// Widok tłumaczy okno, ale na telefon idzie gotowy tekst. Angielskie słowa są te same co w desktop/en.json.
+const TEXT = {
+  pl: {
+    done: 'Misja skończona', unverified: 'Misja skończona bez pełnego sprawdzenia', planned: 'Plan misji gotowy', blocked: 'Misja utknęła i czeka na Ciebie',
+    ask: 'Komenda czeka na zgodę', reply: 'Odpowiedź gotowa', error: 'Odpowiedź przerwana błędem', test: 'To jest próbne powiadomienie', more: n => `i jeszcze ${n}`
+  },
+  en: {
+    done: 'Mission finished', unverified: 'Mission finished without a full check', planned: 'Mission plan ready', blocked: 'The mission is stuck and waiting for you',
+    ask: 'A command waits for approval', reply: 'Reply ready', error: 'The reply ended with an error', test: 'This is a test notification', more: n => `and ${n} more`
+  }
 }
 const PER_HOUR = 30
 exports.activate = (ctx, { api, waits, gap = 15000, second = 1000, now = Date.now } = {}) => {
-  const d = ctx.data
+  const d = ctx.data, say = TEXT[process.env.OCTOCODE_LANG] || TEXT.pl
   d.ntfy ??= { server: 'https://ntfy.sh', topic: topic(), on: false }
   d.telegram ??= { token: '', chat: '', on: false }
   d.when ??= { end: true, stuck: true, ask: true, wait: 60, long: false, min: 5, title: false }
@@ -63,7 +72,7 @@ exports.activate = (ctx, { api, waits, gap = 15000, second = 1000, now = Date.no
         await null // zdarzenia z tej samej chwili idą razem
         for (let ms; (ms = pause());) await new Promise(r => setTimeout(r, ms))
         const lines = queue.splice(0).filter(e => e.still?.() !== false).map(e => e.text), one = [...new Set(lines)], to = active()
-        if (one.length && to.length) await out(to, one.slice(0, 5).map(t => { const n = lines.filter(x => x === t).length; return n > 1 ? `${t} (${n})` : t }).join('\n') + (one.length > 5 ? `\ni jeszcze ${one.length - 5}` : ''))
+        if (one.length && to.length) await out(to, one.slice(0, 5).map(t => { const n = lines.filter(x => x === t).length; return n > 1 ? `${t} (${n})` : t }).join('\n') + (one.length > 5 ? '\n' + say.more(one.length - 5) : ''))
       }
     } finally { busy = false }
   }
@@ -84,19 +93,18 @@ exports.activate = (ctx, { api, waits, gap = 15000, second = 1000, now = Date.no
       if (m?.status === 'running') { if (!d.live.includes(m.created)) { d.live = [...d.live, m.created].slice(-50); ctx.save() } }
       else if (m && END[m.status] && (d.live.includes(m.created) || m.created >= born && !done.has(m.created))) {
         done.add(m.created); d.live = d.live.filter(t => t !== m.created); ctx.save()
-        const [kind, text] = END[m.status]
-        if (d.when[kind]) event(['misja', m.created, m.ended, m.status].join(':'), text, x.title)
+        if (d.when[END[m.status]]) event(['misja', m.created, m.ended, m.status].join(':'), say[m.status], x.title)
       }
       if (key) {
         waiting.add(key)
-        if (!asks.has(key)) asks.set(key, setTimeout(() => { if (d.when.ask) event('zgoda:' + key, 'Komenda czeka na zgodę', x.title, () => asks.has(key)) }, d.when.wait * second))
+        if (!asks.has(key)) asks.set(key, setTimeout(() => { if (d.when.ask) event('zgoda:' + key, say.ask, x.title, () => asks.has(key)) }, d.when.wait * second))
       }
       if (on && !runs.has(x.uid)) runs.set(x.uid, { at: now() })
       const r = runs.get(x.uid)
       if (on && m?.status === 'running') r.mission = true
       if (!on && r) {
         runs.delete(x.uid)
-        if (d.when.long && !r.mission && now() - r.at >= d.when.min * 60 * second) event(`odp:${x.uid}:${r.at}`, x.status === 'error' ? 'Odpowiedź przerwana błędem' : 'Odpowiedź gotowa', x.title)
+        if (d.when.long && !r.mission && now() - r.at >= d.when.min * 60 * second) event(`odp:${x.uid}:${r.at}`, x.status === 'error' ? say.error : say.reply, x.title)
       }
     }
     for (const [k, t] of asks) if (!waiting.has(k)) { clearTimeout(t); asks.delete(k) }
@@ -119,7 +127,7 @@ exports.activate = (ctx, { api, waits, gap = 15000, second = 1000, now = Date.no
     const c = d[k]
     testing = k; show()
     let error
-    try { error = await out([k], 'To jest próbne powiadomienie', { waits: [] }) } finally { testing = '' }
+    try { error = await out([k], say.test, { waits: [] }) } finally { testing = '' }
     if (d[k] === c) c.on = !error
     show()
     if (error) throw Error(NAME[k] + ': ' + error)
