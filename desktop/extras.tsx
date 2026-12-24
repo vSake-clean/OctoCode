@@ -90,8 +90,8 @@ export function Gallery({ agent }: { agent: string }) {
   return <div className="scroll page"><div className="column broad gallery">
     <div className="card podium"><Octo key={id} agent={agent} busy={false} error={false} cell={12} show={id} title={tr(act.name)} /><h1>{tr(act.name)}</h1>
       <p>{tr('Octo odgrywa scenki sam, gdy nic się nie dzieje, i dobiera je do pracy agenta. Możesz go też kliknąć.')}</p></div>
-    {[...new Set(ACTS.map(a => a.group))].map(g => <section key={g}><h4>{tr(g)} · {ACTS.filter(a => a.group === g).length}</h4>
+    <div>{[...new Set(ACTS.map(a => a.group))].map(g => <section key={g}><h4>{tr(g)} · {ACTS.filter(a => a.group === g).length}</h4>
       <div className="acts-grid">{ACTS.filter(a => a.group === g).map(a => <button key={a.id} className={a.id === id ? 'on' : ''} title={tr('Pokaż: ') + tr(a.name)} onClick={() => { show(a.id); document.querySelector('.podium')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }}>
-        <Octo agent={agent} busy={false} error={false} cell={5} show={a.id} still title={tr(a.name)} /><span>{tr(a.name)}</span></button>)}</div></section>)}
+        <Octo agent={agent} busy={false} error={false} cell={5} show={a.id} still title={tr(a.name)} /><span>{tr(a.name)}</span></button>)}</div></section>)}</div>
   </div></div>
 }
