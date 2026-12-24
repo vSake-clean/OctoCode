@@ -1,38 +1,26 @@
-/* Kolory. Fiolet Octo oznacza tylko to, co aktywne albo do kliknięcia w pierwszej kolejności. */
+/* Kolory. Fiolet Octo oznacza tylko to, co aktywne albo do kliknięcia w pierwszej kolejności.
+   Każda zmienna ma obie wartości obok siebie: light-dark(jasny, ciemny). Poziomy tła od najniższego: side, bg, box, raise.
+   Tekst (text, soft, muted, accent-text, green, red, amber) ma co najmniej 4,5:1 na każdym poziomie, także pod hover i tłami *-soft. */
 :root {
   color-scheme: dark;
-  --bg: #17181b; --side: #111214; --box: #1e1f23; --raise: #26272c;
-  --hover: #ffffff0e; --line: #ffffff17; --line2: #ffffff2b;
-  --text: #ececef; --soft: #c5c6cd; --muted: #9a9ba5;
-  --accent: #7d57ea; --accent-hover: #8d69f2; --accent-text: #b8a2ff; --accent-soft: #8b6bf026;
-  --green: #6fcf9f; --green-soft: #2fa86e24; --red: #ff8f98; --red-soft: #ef54632b; --amber: #e8b56b; --amber-soft: #e8a33d24;
-  --shadow: 0 12px 40px #0007;
+  --side: light-dark(#f3f3f6,#111116); --bg: light-dark(#ffffff,#17181d); --box: light-dark(#f8f8fa,#1f1f25); --raise: light-dark(#ffffff,#282931);
+  --hover: light-dark(#1b1c2a0d,#ffffff0f); --line: light-dark(#1b1c2a1a,#ffffff17); --line2: light-dark(#1b1c2a33,#ffffff2e);
+  --text: light-dark(#1a1b21,#eeeef1); --soft: light-dark(#3b3c47,#cacbd3); --muted: light-dark(#5a5b66,#a6a7b2);
+  --accent: light-dark(#6a41dc,#7d57ea); --accent-hover: light-dark(#5a33c9,#6f48dc); --accent-text: light-dark(#5a34c8,#bba7ff);
+  --accent-soft: color-mix(in srgb,var(--accent-text) 13%,transparent); --on-accent: #fff;
+  --green: light-dark(#126a40,#72d3a3); --red: light-dark(#b02534,#ff989f); --amber: light-dark(#7c4e03,#eabb74);
+  --green-soft: color-mix(in srgb,var(--green) 13%,transparent); --red-soft: color-mix(in srgb,var(--red) 13%,transparent); --amber-soft: color-mix(in srgb,var(--amber) 13%,transparent);
+  --shadow-low: 0 1px 2px light-dark(#1b1c2a14,#0005),0 2px 8px light-dark(#1b1c2a0f,#0004);
+  --shadow: 0 2px 6px light-dark(#1b1c2a12,#0005),0 16px 44px light-dark(#1b1c2a29,#0008);
+  --scrim: light-dark(#1b1c2a59,#000000a6);
   --mono: 'JetBrains Mono','DejaVu Sans Mono',ui-monospace,monospace;
   font: 14px/1.55 'Inter Variable','Noto Sans',system-ui,sans-serif;
   font-feature-settings: 'cv11','ss03';
   color: var(--text);
   background: var(--bg);
 }
-:root[data-theme=light] {
-  color-scheme: light;
-  --bg: #ffffff; --side: #f5f5f7; --box: #f7f7f9; --raise: #ffffff;
-  --hover: #0000000b; --line: #00000017; --line2: #0000002b;
-  --text: #1b1c20; --soft: #3d3e46; --muted: #666771;
-  --accent: #6a41dc; --accent-hover: #5a33c9; --accent-text: #5f38cf; --accent-soft: #6a41dc17;
-  --green: #167a4b; --green-soft: #1a9e6018; --red: #c22f3d; --red-soft: #d8384718; --amber: #8f5c07; --amber-soft: #d6901f22;
-  --shadow: 0 12px 36px #0000001f;
-}
-@media (prefers-color-scheme:light) {
-  :root[data-theme=auto] {
-    color-scheme: light;
-    --bg: #ffffff; --side: #f5f5f7; --box: #f7f7f9; --raise: #ffffff;
-    --hover: #0000000b; --line: #00000017; --line2: #0000002b;
-    --text: #1b1c20; --soft: #3d3e46; --muted: #666771;
-    --accent: #6a41dc; --accent-hover: #5a33c9; --accent-text: #5f38cf; --accent-soft: #6a41dc17;
-    --green: #167a4b; --green-soft: #1a9e6018; --red: #c22f3d; --red-soft: #d8384718; --amber: #8f5c07; --amber-soft: #d6901f22;
-    --shadow: 0 12px 36px #0000001f;
-  }
-}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=auto] { color-scheme: light dark; }
 
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
 body,p,h1,h3,h4,pre,ul,ol,dl,dd,blockquote { margin: 0; }
@@ -48,9 +36,12 @@ button,.chip { border-radius: 8px; padding: 7px; line-height: 1.35; justify-cont
 button:hover,.chip:hover,summary:hover { background: var(--hover); color: var(--text); }
 button:disabled { opacity: .4; cursor: default; }
 button:focus-visible,summary:focus-visible,.chip:focus-within,.switch:focus-within { outline: 2px solid var(--accent-text); outline-offset: -1px; }
-button.primary { color: #fff; background: var(--accent); padding: 8px 13px; font-weight: 560; }
-button.primary:hover { background: var(--accent-hover); color: #fff; }
+button.primary { color: var(--on-accent); background: var(--accent); padding: 8px 13px; font-weight: 560; }
+button.primary:focus-visible { outline-offset: 2px; }
+button.primary:hover { background: var(--accent-hover); color: var(--on-accent); }
 button.primary:disabled { background: var(--hover); color: var(--muted); opacity: 1; }
+button.edge { border: 1px solid var(--line2); padding: 6px 12px; color: var(--soft); font-size: 13px; }
+button.edge:hover:not(:disabled) { color: var(--text); }
 kbd { font: 11px/1.5 'Inter Variable',system-ui; color: var(--muted); }
 h1 { font-size: 26px; font-weight: 620; letter-spacing: -.6px; line-height: 1.25; }
 h3 { font-size: 15.5px; font-weight: 640; margin-top: 8px; }
@@ -303,7 +294,7 @@ input { accent-color: var(--accent); }
 input[type=checkbox] { width: 16px; height: 16px; flex: none; }
 
 /* Okna */
-.shade,.drop { position: fixed; inset: 0; display: grid; place-items: center; background: #0007; z-index: 10; animation: fade .12s ease both; }
+.shade,.drop { position: fixed; inset: 0; display: grid; place-items: center; background: var(--scrim); z-index: 10; animation: fade .12s ease both; }
 .drop { pointer-events: none; align-content: center; gap: 12px; border: 2px dashed var(--accent-text); background: var(--bg); opacity: .95; }
 .modal { background: var(--box); border: 1px solid var(--line2); box-shadow: var(--shadow); border-radius: 14px; width: min(94vw,760px); height: min(88vh,600px); animation: pop .16s ease both; }
 .modal>header { gap: 9px; border-bottom: 1px solid var(--line); }
@@ -316,24 +307,23 @@ input[type=checkbox] { width: 16px; height: 16px; flex: none; }
 .octo { flex: none; image-rendering: pixelated; }
 .left header .octo { margin: 0 -2px 0 -4px; }
 
-/* Akcenty. light-dark() wybiera wartość według motywu. */
-:root[data-accent=blue] { --accent: #2f6fe4; --accent-hover: #3f7ff2; --accent-text: light-dark(#1f5fd0,#8db8ff); }
-:root[data-accent=teal] { --accent: #0b7f8c; --accent-hover: #0d8a98; --accent-text: light-dark(#0b6c78,#6fd3de); }
-:root[data-accent=green] { --accent: #12805a; --accent-hover: #148a62; --accent-text: light-dark(#0e7350,#6fd6a8); }
-:root[data-accent=orange] { --accent: #b9530d; --accent-hover: #c25a12; --accent-text: light-dark(#a0460a,#ffb27a); }
-:root[data-accent=pink] { --accent: #c93f86; --accent-hover: #cf4a8e; --accent-text: light-dark(#b5306f,#ff9ccc); }
-:root:is([data-accent=blue],[data-accent=teal],[data-accent=green],[data-accent=orange],[data-accent=pink]) { --accent-soft: color-mix(in srgb,var(--accent-text) 15%,transparent); }
+/* Akcenty. Biały napis na --accent i --accent-hover ma co najmniej 4,5:1, najechanie zawsze przyciemnia. */
+:root[data-accent=blue] { --accent: #2f6fe4; --accent-hover: #2560cd; --accent-text: light-dark(#1b54ba,#93bcff); }
+:root[data-accent=teal] { --accent: #0b7f8c; --accent-hover: #0a6f7b; --accent-text: light-dark(#0a5f6a,#74d5e0); }
+:root[data-accent=green] { --accent: #12805a; --accent-hover: #0f704e; --accent-text: light-dark(#0c6546,#72d8ab); }
+:root[data-accent=orange] { --accent: #b9530d; --accent-hover: #a3490b; --accent-text: light-dark(#8f3e08,#ffb681); }
+:root[data-accent=pink] { --accent: #c93f86; --accent-hover: #b23475; --accent-text: light-dark(#a02a62,#ffa3d0); }
 
 /* Ruch: krótki i tylko tam, gdzie coś się pojawia lub reaguje */
 :root { interpolate-size: allow-keywords; --ease: cubic-bezier(.2,.8,.2,1); }
 button,.chip { transition: background .14s,color .14s,transform .14s var(--ease),box-shadow .14s; }
 button:active:not(:disabled) { transform: scale(.97); }
-button.primary:hover:not(:disabled) { box-shadow: 0 4px 16px color-mix(in srgb,var(--accent) 38%,transparent); }
+button.primary:hover:not(:disabled) { box-shadow: var(--shadow-low); }
 aside.left { animation: from-left .22s var(--ease) both; }
 aside.right { animation: from-right .22s var(--ease) both; }
 .page>.column { animation: rise .28s var(--ease) both; }
 .card { transition: border-color .16s,transform .2s var(--ease),box-shadow .2s; }
-.tiles .card:hover { border-color: var(--line2); transform: translateY(-2px); box-shadow: 0 8px 24px #0002; }
+.tiles .card:hover { border-color: var(--line2); transform: translateY(-2px); box-shadow: var(--shadow-low); }
 .tiles .card { animation: rise .3s var(--ease) both; }
 .tiles .card:nth-child(2) { animation-delay: .03s; } .tiles .card:nth-child(3) { animation-delay: .06s; } .tiles .card:nth-child(4) { animation-delay: .09s; } .tiles .card:nth-child(n+5) { animation-delay: .12s; }
 details::details-content { height: 0; overflow: clip; transition: height .22s var(--ease),content-visibility .22s allow-discrete; }
@@ -343,7 +333,6 @@ details[open]::details-content { height: auto; }
 @property --turn { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
 .composer.busy::before { content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1.5px; pointer-events: none; background: conic-gradient(from var(--turn),transparent 55%,var(--accent-text) 82%,transparent); mask: linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0); animation: orbit 2.6s linear infinite; }
 main { position: relative; }
-.start::before { content: ''; position: absolute; left: 50%; top: 34%; width: 620px; height: 420px; margin: -210px -310px; background: radial-gradient(closest-side,color-mix(in srgb,var(--accent) 17%,transparent),transparent); pointer-events: none; animation: drift 14s ease-in-out infinite alternate; }
 .start>* { position: relative; }
 .hero h1 { font-size: 30px; }
 .octo { cursor: pointer; }
@@ -439,7 +428,6 @@ hr { border: 0; border-top: 1px solid var(--line2); margin: 14px 0; }
 .fields>button { border: 1px solid var(--line); margin-bottom: 16px; }
 
 @keyframes orbit { to { --turn: 360deg; } }
-@keyframes drift { to { transform: translate(50px,-26px) scale(1.12); } }
 @keyframes from-left { from { opacity: 0; transform: translateX(-18px); } }
 @keyframes from-right { from { opacity: 0; transform: translateX(18px); } }
 @keyframes breathe { 50% { opacity: .45; } }
