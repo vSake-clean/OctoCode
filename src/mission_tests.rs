@@ -405,7 +405,7 @@ fn undo_returns_files_and_queue_and_can_be_undone() {
     assert_eq!(with, ["a", "b", "naprawa-1", "recenzja", "dokumentacja"], "punkt tylko przed zadaniem, ktore moze pisac");
     let (end, end_state) = (files(&app), s.clone());
     let v = view(&live, 4);
-    assert_eq!(v["tasks"][2]["undo"], json!({"back": ["b", "Kryteria ukończenia po budowie", "Recenzja i poprawki całości", "README i wykończenie", "Odbiór: wszystkie kryteria od nowa"], "gone": 1}));
+    assert_eq!(v["tasks"][2]["undo"], json!({"back": ["b", "Kryteria ukończenia po budowie", "Recenzja i poprawki całości", "README i wykończenie", "Odbiór: wszystkie kryteria od nowa"], "gone": 1, "repos": []}));
     assert!(v["tasks"][0]["undo"].is_null() && v["undone"].is_null());
     // przed zadaniem b
     std::fs::write(app.join("dopisane.txt"), "przez uzytkownika po misji").unwrap();
@@ -476,6 +476,40 @@ fn every_undo_can_be_reversed_step_by_step() {
     // samo odwrocenie tez niczego nie gubi
     live.restore(None).unwrap();
     assert_eq!(all(&live), third);
+}
+
+#[test]
+fn undo_names_folders_with_their_own_git() {
+    let d = Dir::new("osobne");
+    let app = d.app();
+    let repo = |app: &Path, name: &str| {
+        std::fs::create_dir_all(app.join(name)).unwrap();
+        assert!(Command::new("git").args(["init", "-q", name]).current_dir(app).status().unwrap().success());
+        std::fs::write(app.join(name).join("x"), "przed").unwrap();
+    };
+    repo(&app, "stare");
+    repo(&app, "kasowane");
+    let p = plan(json!([t("a", &[], &["a"])]), json!([{"text": "plik", "cmd": "test -f a"}]));
+    let a2 = app.clone();
+    let (c, _) = ctx(&["qwen"], usual(app.clone(), p, move |_, _| {
+        std::fs::write(a2.join("a"), "").unwrap();
+        std::fs::write(a2.join("stare/x"), "po").unwrap();
+        std::fs::remove_dir_all(a2.join("kasowane")).unwrap();
+        repo(&a2, "nowe");
+        Ok("ok".into())
+    }));
+    let live = d.live();
+    assert_eq!(go(&live, &c).status, "done");
+    // przed potwierdzeniem: takze to, czego juz nie ma, bo cofniecie tego nie odda
+    assert_eq!(view(&live, 4)["tasks"][1]["undo"]["repos"], json!(["kasowane", "nowe", "stare"]));
+    let said = live.restore(Some("a")).unwrap();
+    assert!(said.contains("z osobnych repozytoriów") && said.contains(": kasowane, nowe, stare."), "{said}");
+    assert!(!app.join("a").exists() && !app.join("kasowane").exists());
+    assert_eq!((std::fs::read_to_string(app.join("stare/x")).unwrap(), app.join("nowe/x").exists()), ("po".into(), true));
+    let v = view(&live, 4);
+    assert_eq!((&v["undone_repos"], v["notes"].as_array().unwrap().len()), (&json!(["nowe", "stare"]), 1), "{v}");
+    let said = live.restore(None).unwrap();
+    assert!(said.contains(": nowe, stare.") && app.join("a").exists(), "{said}");
 }
 
 #[test]
