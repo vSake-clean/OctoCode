@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Icon, type Glyph } from './widgets'
 import { SiteTest } from './sites'
 import type { State, Action, Config, Rank } from './types'
@@ -76,6 +76,7 @@ export function Settings({ s, act, close, notes, saveNotes, gallery, start = 0 }
   const [fallback, chain] = useState(was.fallback), [instructions, edit] = useState(notes)
   const [tab, show] = useState(start), [query, search] = useState(''), [wipe, ask] = useState(false), [forget, drop] = useState(false), [, redraw] = useState(0)
   const finder = useRef<HTMLInputElement>(null), pane = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (!start) pane.current?.querySelector('input')?.focus() }, [])
   const look = (key: string, value: string) => { localStorage.setItem(key, value); applyLook(); applyTheme(); redraw(n => n + 1) }, has = (key: string, or: string) => localStorage.getItem(key) || or
   const draft: Config = { ...p, fallback: fallback === was.fallback ? was.config.fallback : fallback.split(',').map(x => x.trim()).filter(Boolean) }
   const changed = (Object.keys(home) as (keyof Config)[]).filter(k => JSON.stringify(draft[k]) !== JSON.stringify(was.config[k]))
@@ -102,7 +103,7 @@ export function Settings({ s, act, close, notes, saveNotes, gallery, start = 0 }
   const panes: (() => ReactNode)[] = [
     () => <>
       <Opts title={tr('Miejsce i model')}>
-        <Opt name={tr('Katalog roboczy')} hint={tr('Tu agent czyta i zmienia pliki w tej rozmowie.')} wide><span className="row"><input autoFocus={!query} spellCheck={false} value={cwd} onChange={e => setCwd(e.target.value)} list="recent" />
+        <Opt name={tr('Katalog roboczy')} hint={tr('Tu agent czyta i zmienia pliki w tej rozmowie.')} wide><span className="row"><input spellCheck={false} value={cwd} onChange={e => setCwd(e.target.value)} list="recent" />
           <Button icon="FolderOpen" cls="edge" tip={tr('Wybierz folder')} click={async () => { const [f] = await window.octo.pick(true); if (f) setCwd(f) }} /></span></Opt>
         <Opt name={tr('Model OpenCode')} hint={tr('Puste pole zostawia wybór programowi OpenCode.')} wide><input spellCheck={false} placeholder={tr('Domyślny model CLI')} list="models" value={model} onChange={e => setModel(e.target.value)} /></Opt>
       </Opts>
@@ -158,7 +159,7 @@ export function Settings({ s, act, close, notes, saveNotes, gallery, start = 0 }
       <Opts title={tr('Poziomy silników')} hint={tr('Misja zaczyna od pierwszego poziomu, a po nieudanym sprawdzeniu przechodzi wyżej. Wpisuj po przecinku stronę, pełną nazwę modelu albo słowo z nazwy.')}>
         {[tr('1. Podstawa'), tr('2. Rozwój'), tr('3. Trudne części i integracja'), tr('4. Recenzja, naprawy, wykończenie')].map((name, i) => { const [n, list, moved] = s.ladder?.[i] || [0, []]; return <Opt key={name} wide name={name}>
           <input spellCheck={false} value={p.mission.levels[i] || ''} onChange={e => plan({ levels: p.mission.levels.map((x, k) => k === i ? e.target.value : x) })} />
-          <small>{n ? tr('Teraz dostępne: ') + list.join(', ') + (n > list.length ? tr(' i jeszcze ') + (n - list.length) : '') : tr('Teraz nic tu nie ma, misja weźmie następny wyższy poziom, a gdy go brak, niższy.')}</small>
+          <small>{n ? tr('Teraz dostępne: ') + list.join(', ') + (n > list.length ? tr(` i jeszcze ${n - list.length}`) : '') : tr('Teraz nic tu nie ma, misja weźmie następny wyższy poziom, a gdy go brak, niższy.')}</small>
           {moved?.map(([who, why]) => <small key={who} className="moved"><Icon name="Repeat2" size={12} /><span><b>{who}</b>: {why}</span></small>)}</Opt> })}
         <p>{tr('Pełna nazwa ma pierwszeństwo, potem najniższy pasujący poziom. Silniki spoza listy trafiają na drugi.')}</p>
         <Opt wide name={tr('Nie używaj w misji')} hint={tr('Modele płatne obciążają Twoje konto u dostawcy. Wpisz tu te, których misja ma nie ruszać.')}><input spellCheck={false} value={p.mission.skip} onChange={e => plan({ skip: e.target.value })} /></Opt>
@@ -180,7 +181,7 @@ export function Settings({ s, act, close, notes, saveNotes, gallery, start = 0 }
     <section className="modal settings" role="dialog" aria-modal aria-label={tr('Ustawienia')} onKeyDown={e => { if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); finder.current?.focus() } }}>
       <header><Icon name="Settings" /><b>{tr('Ustawienia')}</b><i /><Button icon="X" tip={tr('Zamknij ustawienia')} click={close} /></header>
       <div className="tabs"><nav>
-        <label className="finder"><Icon name="Search" /><input ref={finder} value={query} placeholder={tr('Szukaj opcji…')} aria-label={tr('Szukaj opcji')} onChange={e => { search(e.target.value); pane.current?.scrollTo(0, 0) }}
+        <label className="finder"><Icon name="Search" /><input ref={finder} spellCheck={false} value={query} placeholder={tr('Szukaj opcji…')} aria-label={tr('Szukaj opcji')} onChange={e => { search(e.target.value); pane.current?.scrollTo(0, 0) }}
           onKeyDown={e => { if (e.key === 'Escape' && query) { e.stopPropagation(); search('') } }} />{query ? <Button icon="X" tip={tr('Wyczyść wyszukiwanie')} click={() => { search(''); finder.current?.focus() }} /> : <kbd>Ctrl F</kbd>}</label>
         {menu.map(([title, list]) => <div key={title} className="set">{title && <h4>{title}</h4>}{list.map(i => <button key={i} type="button" title={tabs[i].name} aria-current={i === tab && !query ? 'page' : undefined} className={i === tab && !query ? 'active' : ''} onClick={() => visit(i)}>
           <Icon name={tabs[i].icon} /><span className="ell">{tabs[i].name}</span>{dirty.has(i) && <><i /><span className="dot pending" title={tr('Niezapisane zmiany')} /></>}</button>)}</div>)}</nav>

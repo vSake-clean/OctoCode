@@ -126,6 +126,9 @@ function middle(a: Row, b: Row) {
   while (from < most && a.text[from] === b.text[from]) from++
   while (end < most - from && a.text.at(-1 - end) === b.text.at(-1 - end)) end++
   if (a.text.slice(0, from).trim().length + end < most * .4) return
+  // Całe słowa: „60” i „300” zamiast samej różnej cyfry.
+  while (from && /\w/.test(a.text[from - 1])) from--
+  while (end && /\w/.test(a.text.at(-end)!)) end--
   a.part = [from, a.text.length - end]; b.part = [from, b.text.length - end]
 }
 /** Różnica z Gita jako wiersze z numerami. Usunięte mają numer ze starej wersji, reszta z nowej. */

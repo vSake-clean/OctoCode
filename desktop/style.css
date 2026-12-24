@@ -336,7 +336,7 @@ label.opt.check { cursor: pointer; }
 .set { display: flex; flex-direction: column; gap: 1px; } .set h4 { padding: 14px 10px 4px; } .set button { text-align: left; }
 .tabs .fields { flex: 1; padding: 20px 26px 24px; container: pane / inline-size; }
 .pane h3 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 18px; letter-spacing: -.2px; } .pane>.lead { font-size: 13px; margin: 3px 0 20px; max-width: none; }
-.found .pane { margin-bottom: 24px; } .found .pane h3 { font-size: 14px; margin-bottom: 10px; } .found .opts { margin-bottom: 14px; }
+.found .pane { margin-bottom: 24px; } .found .pane h3 { font-size: 14px; margin-bottom: 10px; } .found .opts { margin-bottom: 14px; } .found .opts>p { display: none; }
 .found :is(.pane,.opts):not(:has(.opt)),.found:has(.opt) .nothing { display: none; }
 @container pane (max-width:560px) {
   .opts .opt:not(.check) { grid-template-columns: minmax(0,1fr); } .opt>:is(input[type=number],.row,.seg,button) { justify-self: start; }
