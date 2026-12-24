@@ -175,7 +175,7 @@ test('/mission: tryb plan tylko planuje, zgoda na sprawdzenia, odmowa w katalogu
   b.send('', 'missionResume'); await b.wait(s => s.error?.includes('Przełącz agenta na build'))
   b.send('/build'); await b.wait(s => s.agent === 'build')
   b.send('', 'missionResume')
-  const ask = await b.wait(s => s.waiting); assert.equal(ask.waiting[1], 'node --check suma.js'); assert.equal(ask.items.find(x => x.uid === ask.uid).status, 'approval')
+  const ask = await b.wait(s => s.waiting); assert.equal(ask.waiting[1], 'node --check suma.js'); assert.equal(ask.waiting[2], ask.cwd); assert.equal(ask.items.find(x => x.uid === ask.uid).status, 'approval')
   b.send('/stop'); await b.wait(s => !s.busy && s.mission.status === 'stopped')
   b.send('/new'); await b.wait(s => !s.mission)
   b.send('/cwd ' + f.home); await b.wait(s => s.cwd === f.home)

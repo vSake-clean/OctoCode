@@ -272,7 +272,7 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
             <Button icon="X" tip={tr('Usuń z kolejki')} click={() => act('dropQueue', '', i)} /></div>)}
         </div>}
         {/* Bez kolorowania: pomyłka mogłaby pokazać fragment komendy jako komentarz. */}
-        {s.waiting && <section className="approval" role="group" aria-label={tr('Zgoda na komendę')}><header><Icon name="ShieldCheck" /><b>{tr('Uruchomić w katalogu roboczym?')}</b><i />{lines > 1 && <small>{tr('Wiersze: ')}{lines}</small>}<Copy text={s.waiting[1]} /></header>
+        {s.waiting && <section className="approval" role="group" aria-label={tr('Zgoda na komendę')}><header><Icon name="ShieldCheck" /><b>{tr('Uruchomić tę komendę?')}</b><small className="ell" title={s.waiting[2]}>{s.waiting[2]}</small><i />{lines > 1 && <small>{tr('Wiersze: ')}{lines}</small>}<Copy text={s.waiting[1]} /></header>
           <pre tabIndex={0} aria-label={tr('Komenda do uruchomienia')}>{visible(s.waiting[1])}</pre>
           <div className="row"><Button icon="Check" tip={tr('Zatwierdź tę komendę')} cls="primary" click={() => act('allow', '', s.waiting![0])}>{tr('Uruchom')}</Button>
             <Button icon="X" tip={tr('Odrzuć tę komendę')} click={() => act('deny', '', s.waiting![0])}>{tr('Odrzuć')}</Button></div></section>}

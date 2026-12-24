@@ -64,7 +64,7 @@
  "wstrzymana": "paused",
  "Pomiń tylko tę komendę": "Skip only this command",
  "Pomiń komendę": "Skip command",
- "Uruchomić w katalogu roboczym?": "Run in the working folder?",
+ "Uruchomić tę komendę?": "Run this command?",
  "Zgoda na komendę": "Command approval",
  "Komenda do uruchomienia": "Command to run",
  "Wiersze:": "Lines:",

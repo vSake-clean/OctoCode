@@ -1265,7 +1265,7 @@ impl DsRequest {
 pub(crate) static COMMAND_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Jak `await_approval`, ale tylko jedna komenda naraz (subagenci dziela jeden przycisk).
-pub(crate) fn await_approval_locked(h: &RunHandle, cmd: &str, announce: impl FnOnce()) -> Option<bool> {
+pub(crate) fn await_approval_locked(h: &RunHandle, cmd: &str, dir: &std::path::Path, announce: impl FnOnce()) -> Option<bool> {
     let cancel = &h.cancel;
     let _g = loop {
         if cancel.load(Ordering::SeqCst) {
@@ -1278,7 +1278,7 @@ pub(crate) fn await_approval_locked(h: &RunHandle, cmd: &str, announce: impl FnO
         }
     };
     h.approval.store(0, Ordering::SeqCst);
-    *h.waiting.lock().unwrap() = Some((COMMAND_ID.fetch_add(1, Ordering::Relaxed), cmd.to_owned()));
+    *h.waiting.lock().unwrap() = Some((COMMAND_ID.fetch_add(1, Ordering::Relaxed), cmd.to_owned(), dir.display().to_string()));
     announce();
     let result = await_approval(&h.approval, cancel);
     h.waiting.lock().unwrap().take();
@@ -1635,7 +1635,7 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                 continue;
             }
             if req.approve {
-                let decision = await_approval_locked(h, c, || {
+                let decision = await_approval_locked(h, c, &cwd, || {
                     let _ = tx.send(Engine::Status("czekam na zatwierdzenie komendy".into()));
                     let _ = tx.send(Engine::Tool {
                         id: tid.clone(),
@@ -2758,15 +2758,15 @@ mod desktop_tests {
             let h = handle.child();
             let tx = tx.clone();
             threads.push(thread::spawn(move || {
-                let allowed = await_approval_locked(&h, name, || tx.send(name).unwrap());
+                let allowed = await_approval_locked(&h, name, std::path::Path::new("/projekt"), || tx.send(name).unwrap());
                 (name, allowed)
             }));
         }
         let mut ids = Vec::new();
         for _ in 0..2 {
             let command = rx.recv_timeout(Duration::from_secs(3)).unwrap();
-            let (id, shown) = handle.waiting.lock().unwrap().clone().unwrap();
-            assert_eq!(shown, command);
+            let (id, shown, dir) = handle.waiting.lock().unwrap().clone().unwrap();
+            assert_eq!((shown, dir.as_str()), (command, "/projekt"));
             assert!(rx.try_recv().is_err());
             ids.push(id);
             handle.approval.store(if shown=="echo A" {1} else {2}, Ordering::SeqCst);

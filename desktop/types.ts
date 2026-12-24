@@ -29,7 +29,7 @@ export type State = {
   memory?: { project: boolean, files: { name: string, entries: number, text: string }[] },
   commands: Command[], messages: Message[], tasks: { id: string, parent: string | null, title: string, status: string, engine: string, started: number, ended?: number }[],
   probe?: Probe, todo?: Todo[], mission?: Mission | null, ladder?: [number, string[], [string, string][]?][], ranking?: Rank[],
-  waiting: [number, string] | null, running: [number, string][], loop: { runs: number, seconds: number | null, dynamic: boolean } | null,
+  waiting: [number, string, string?] | null, running: [number, string][], loop: { runs: number, seconds: number | null, dynamic: boolean } | null,
   attachments: string[], queue: string[], paused: boolean, busy: boolean, loading: boolean, connected: boolean,
   bridgeError?: string, error?: string, usage?: string, status: string, filter?: string, initial?: string, instructions?: string
 }

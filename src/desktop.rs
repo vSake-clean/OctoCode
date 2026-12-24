@@ -6,7 +6,8 @@ use std::io::{BufRead, Write};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::RecvTimeoutError;
 
-fn waiting(c: &Conv) -> Option<(u64, String)> {
+/// Zgoda, na ktora czeka rozmowa: klucz, komenda i katalog, w ktorym naprawde ruszy.
+fn waiting(c: &Conv) -> Option<(u64, String, String)> {
     c.run.as_ref()?.waiting.lock().ok()?.clone()
 }
 fn status(c: &Conv) -> &'static str {
@@ -209,7 +210,7 @@ impl OctoApp {
             "allow" | "deny" => {
                 let h = self.cur().run.as_ref().ok_or("Zakończono zadanie")?;
                 let gate = h.waiting.lock().unwrap();
-                if gate.as_ref().is_some_and(|(k, _)| *k == key) {
+                if gate.as_ref().is_some_and(|(k, ..)| *k == key) {
                     let _ = h.approval.compare_exchange(
                         0,
                         if action == "allow" { 1 } else { 2 },

@@ -726,7 +726,7 @@ fn run_check(cmd: &str, cwd: &Path, ctx: &Ctx, h: &RunHandle) -> Check {
         return Check::Fail(None, e);
     }
     if ctx.approve {
-        match web::await_approval_locked(h, cmd, || {}) {
+        match web::await_approval_locked(h, cmd, cwd, || {}) {
             None => return Check::Cancelled,
             Some(false) => return Check::Skipped,
             Some(true) => {}

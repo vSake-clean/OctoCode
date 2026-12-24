@@ -256,7 +256,7 @@ pub fn shoot(look: &Look, cwd: &Path, approve: bool, cam: &Camera, h: &RunHandle
                 return Err(Miss::Skip(format!("port {port} jest już zajęty przez inny program, więc zdjęcie mogłoby pokazać cudzą stronę")));
             }
             if approve {
-                match web::await_approval_locked(h, &look.start, || {}) {
+                match web::await_approval_locked(h, &look.start, cwd, || {}) {
                     None => return Err(Miss::Cancelled),
                     Some(false) => return Err(Miss::Skip("nie zgodzono się na uruchomienie serwera aplikacji".into())),
                     Some(true) => {}

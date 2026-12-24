@@ -165,7 +165,7 @@ pub struct RunHandle {
     pub skip: Arc<AtomicBool>,
     /// Jedno pytanie o zgodę na rozmowę, również przy kilku subagentach.
     pub gate: Arc<std::sync::Mutex<()>>,
-    pub waiting: Arc<std::sync::Mutex<Option<(u64, String)>>>,
+    pub waiting: Arc<std::sync::Mutex<Option<(u64, String, String)>>>,
     pub commands: Arc<std::sync::Mutex<std::collections::BTreeMap<u64, (String, Arc<AtomicBool>)>>>,
     /// Misja: komendy publikujące i wdrażające są blokowane.
     pub guard: Arc<AtomicBool>,

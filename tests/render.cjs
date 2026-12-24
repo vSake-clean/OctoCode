@@ -86,7 +86,7 @@ test('React: Enter, Shift+Enter, historia, załączniki oraz decyzje dla konkret
   const f = fixture()
   t.after(f.dispose)
   const s = await load(f)
-  s.waiting = [77, 'echo próba']
+  s.waiting = [77, 'echo próba', '/projekt/api']
   s.running = [[40, 'sleep 10']]
   window.innerWidth = 1340
   let value
