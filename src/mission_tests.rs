@@ -479,6 +479,30 @@ fn every_undo_can_be_reversed_step_by_step() {
 }
 
 #[test]
+fn mission_that_stopped_by_itself_is_marked() {
+    // znacznik z zapisanego stanu, ten sam dostaja pluginy
+    let stuck = |s: &State| (s.status.clone(), json!(s)["stuck"].clone());
+    let d = Dir::new("sama");
+    let (c, _) = ctx(&["qwen"], |_, _| Err("Free usage limit reached".into()));
+    let live = d.live();
+    assert_eq!(stuck(&go(&live, &c)), ("paused".into(), json!(true)));
+    live.change(|s| s.look = Some(Look { source: "/brak.png".into(), ..Default::default() }));
+    let mut s = go(&live, &c);
+    assert!(s.reason.contains("przygotować wzoru"), "{}", s.reason);
+    assert_eq!(stuck(&s), ("paused".into(), json!(true)));
+    s.rewind(State::new("", ""), "a");
+    assert_eq!(stuck(&s), ("paused".into(), json!(false)), "cofnięcie to decyzja użytkownika");
+    // pauza i zatrzymanie przez uzytkownika
+    live.change(|s| s.look = None);
+    live.pause.store(true, Ordering::SeqCst);
+    assert_eq!(stuck(&go(&live, &c)), ("paused".into(), json!(false)));
+    let h = RunHandle::default();
+    h.stop();
+    run(&live, &c, &channel().0, &h);
+    assert_eq!(stuck(&live.get()), ("stopped".into(), json!(false)));
+}
+
+#[test]
 fn undo_requeues_work_that_was_unfinished_at_that_moment() {
     let d = Dir::new("rownolegle");
     let app = d.app();

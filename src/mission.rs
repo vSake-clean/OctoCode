@@ -132,6 +132,8 @@ pub struct State {
     /// running | paused | stopped | planned | blocked | unverified | done
     pub status: String,
     pub reason: String,
+    /// `paused`, ale nie z woli uzytkownika: brak silnikow albo wzoru
+    pub stuck: bool,
     pub tasks: Vec<Task>,
     pub criteria: Vec<Criterion>,
     pub repairs: usize,
@@ -202,6 +204,7 @@ impl State {
         }
         (self.tasks, self.criteria, self.repairs, self.look) = (old.tasks, old.criteria, old.repairs, old.look);
         self.package.clear();
+        self.stuck = false;
         self.status = "paused".into();
         self.reason = format!("Cofnięto do stanu sprzed zadania „{title}”. Wznów misję, żeby zrobić je od nowa.");
     }
@@ -1117,6 +1120,7 @@ pub fn run(live: &Live, ctx: &Ctx, tx: &Sender<Engine>, h: &RunHandle) {
         }
         s.status = "running".into();
         s.reason.clear();
+        s.stuck = false;
         s.ended = None;
     });
     if let Some(l) = live.get().look.filter(|l| !Path::new(&l.pattern).is_file()) {
@@ -1416,6 +1420,7 @@ fn finish(live: &Live, stop: bool, pause: bool, halt: Option<(&str, String)>) {
     let write = live.change(|s| {
         release(s);
         let all = s.tasks.iter().all(|t| t.status == "completed");
+        s.stuck = !stop && matches!(halt, Some(("paused", _)));
         let (status, reason) = match halt {
             _ if stop => ("stopped", "Zatrzymana przez użytkownika.".to_string()),
             Some((a, b)) => (a, b),

@@ -66,6 +66,17 @@ test('Misja skończona między ramkami daje jedno powiadomienie, a historia żad
   assert.deepEqual(said().slice(1), ['Misja skończona (2)\nMisja utknęła i czeka na Ciebie'])
 })
 
+test('Misja, która stanęła sama, daje znać jak przy „utknęła”, a pauza i zatrzymanie milczą', async t => {
+  const s = await phone(t), p = load(t, {}), said = () => s.got.map(r => r.body.message), x = (status, created, ended, stuck = false) => { const m = mission(status, created, ended); return { ...m, mission: { ...m.mission, stuck } } }
+  await p.act('test:ntfy', { server: s.url, topic: 'a' }); s.got.length = 0
+  p.look(x('running', 5)); p.look(x('paused', 5, 9)); p.look(x('running', 5)); p.look(x('stopped', 5, 10)); await wait(50); assert.deepEqual(said(), [], 'decyzja użytkownika')
+  p.look(x('running', 5)); p.look(x('paused', 5, 11, true)); p.look(x('paused', 5, 11, true)); await until(() => s.got.length, 'stanęła sama'); await wait(30)
+  assert.deepEqual(said(), ['Misja utknęła i czeka na Ciebie'])
+  // Po wznowieniu liczy się od nowa, a wyłączone „Misja utknęła” obejmuje też ten przypadek.
+  p.look(x('running', 5)); p.look(x('paused', 5, 20, true)); await until(() => s.got.length === 2, 'drugi raz')
+  await p.act('when', { end: true, stuck: false }); p.look(x('running', 5)); p.look(x('paused', 5, 30, true)); await wait(50); assert.equal(s.got.length, 2)
+})
+
 test('Zdarzenia: bez powtórek, także po restarcie, zgoda po czasie i dłuższa odpowiedź', async t => {
   const s = await phone(t); let time = 1e12
   const p = load(t, { now: () => time }), said = () => s.got.map(r => r.body.message)
@@ -154,4 +165,21 @@ test('Od prawdziwego procesu Rust do telefonu: zgoda i plan misji', { timeout: 6
   go('/plan'); go('/new'); go('/plan'); go('/mission Licznik')
   await until(() => s.got.length >= 2, 'plan misji', 30000).catch(e => { e.message += '\n' + JSON.stringify({ got: s.got.map(x => x.body), status: last.status, error: last.error, busy: last.busy, mission: last.mission }); throw e })
   assert.equal(last.mission.status, 'planned'); assert.equal(s.got[1].body.message, 'Plan misji gotowy')
+})
+
+test('Od prawdziwego procesu Rust do telefonu: limit wszystkich silników zatrzymuje misję i daje znać', { timeout: 60000 }, async t => {
+  const f = fixture(), s = await phone(t), dir = path.join(f.home, 'apka'); t.after(f.dispose); fs.mkdirSync(dir)
+  f.write(f.data + '/state.json', { agent: 'build', engine: 'opencode', cwd: dir, approve: false, memory_on: false, fallback_on: false })
+  f.write(f.env.OCTOCODE_OPENCODE, `#!/bin/sh
+case "$1" in models) echo test/small ;; session) echo '[]' ;; *) echo '{"type":"error","error":{"message":"Free usage limit reached"}}' ;; esac
+`)
+  const p = load(t, {}), child = spawn(bin, ['--bridge'], { cwd: root, env: { ...f.env, NODE_TEST_CONTEXT: undefined, OCTO_OPEN: '' }, stdio: ['pipe', 'pipe', 'inherit'] })
+  t.after(() => new Promise(r => { if (child.exitCode !== null) return r(); child.once('exit', r); child.stdin.end() }))
+  const m = new Plugins({ config: f.home + '/config', catalog: f.home, ask() { }, cancel() { }, notify() { }, changed() { } }); let last
+  createInterface({ input: child.stdout }).on('line', l => { last = JSON.parse(l); m.state(last); p.look(...m.project.items) })
+  await p.act('test:ntfy', { server: s.url, topic: 'a' }); s.got.length = 0
+  await until(() => last?.models.length, 'modele', 20000); child.stdin.write(JSON.stringify({ action: 'send', text: '/mission Licznik' }) + '\n')
+  await until(() => last.mission && !last.busy && last.mission.status !== 'running', 'koniec przebiegu', 30000)
+  assert.equal(last.mission.status, 'paused'); assert.match(last.mission.reason, /wyczerpany limit/)
+  await until(() => s.got.length, 'powiadomienie'); assert.equal(s.got[0].body.message, 'Misja utknęła i czeka na Ciebie')
 })

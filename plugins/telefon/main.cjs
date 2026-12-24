@@ -77,7 +77,8 @@ exports.activate = (ctx, { api, waits, gap = 15000, second = 1000, now = Date.no
   function look(p) {
     const waiting = new Set(), open = new Set()
     for (const x of p.items) {
-      const m = x.mission, on = ['running', 'approval'].includes(x.status), key = x.ask
+      // `stuck`: misja wstrzymała się sama. Pauza użytkownika nie jest zdarzeniem.
+      const m = x.mission?.stuck ? { ...x.mission, status: 'blocked' } : x.mission, on = ['running', 'approval'].includes(x.status), key = x.ask
       open.add(x.uid)
       // Skończona misja z historii nie jest zdarzeniem. Liczy się ta, którą widzieliśmy w toku, i nowa, która skończyła się, zanim przyszedł jej stan.
       if (m?.status === 'running') { if (!d.live.includes(m.created)) { d.live = [...d.live, m.created].slice(-50); ctx.save() } }
