@@ -118,30 +118,68 @@ export function Turn({ m, engine, taskId }: { m: Message, engine: string, taskId
     {m.user ? <div className="md">{m.content}</div> : <Markdown text={m.content} />}
   </article>
 }
-function Patch({ diff }: { diff: string }) {
-  let old = 0, now = 0
-  return <pre>{diff.split('\n').map((line, j) => {
-    const at = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/)
-    if (at) { old = +at[1]; now = +at[2]; return <div key={j} className="hunk"><u />{line}</div> }
-    const kind = line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : ''
-    const n = !now && !old ? '' : kind === 'del' ? old++ : (kind || old++, now++)
-    return line || j < diff.split('\n').length - 1 ? <div key={j} className={kind}><u>{n}</u>{line || ' '}</div> : null
-  })}</pre>
+type Row = { kind: 'add' | 'del' | 'hunk' | 'note' | '', n?: number, text: string, part?: [number, number] }
+/** Wspólny początek i koniec pary wierszy wyznacza zmieniony środek. Gdy zmieniło się prawie wszystko, nie ma czego wyróżniać. */
+function middle(a: Row, b: Row) {
+  const most = Math.min(a.text.length, b.text.length)
+  let from = 0, end = 0
+  while (from < most && a.text[from] === b.text[from]) from++
+  while (end < most - from && a.text.at(-1 - end) === b.text.at(-1 - end)) end++
+  if (a.text.slice(0, from).trim().length + end < most * .4) return
+  a.part = [from, a.text.length - end]; b.part = [from, b.text.length - end]
 }
+/** Różnica z Gita jako wiersze z numerami. Usunięte mają numer ze starej wersji, reszta z nowej. */
+export function diffRows(diff: string): Row[] {
+  // Bez „@@” Git opisał plik zamiast go pokazać.
+  if (/^diff --git/.test(diff)) return [{ kind: 'note', text: /^Binary files/m.test(diff) ? tr('Plik binarny, bez podglądu.') : /^old mode/m.test(diff) ? tr('Zmieniły się tylko uprawnienia pliku.') : tr('Pusty plik.') }]
+  const rows: Row[] = [], pair = () => {
+    let k = rows.length, add = 0, del = 0
+    while (rows[k - 1]?.kind === 'add') { k--; add++ }
+    while (rows[k - 1]?.kind === 'del') { k--; del++ }
+    for (let i = 0; i < Math.min(add, del); i++) middle(rows[k + i], rows[k + del + i])
+  }
+  let old = 0, now = 0
+  for (const line of diff.split('\n')) {
+    const at = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$/), text = line.slice(1)
+    if (line[0] !== '+' && line[0] !== '-') pair()
+    if (at) { old = +at[1]; now = +at[2]; if (rows.length || at[3]) rows.push({ kind: 'hunk', text: at[3] }) }
+    else if (line[0] === '+') rows.push({ kind: 'add', n: now++, text })
+    else if (line[0] === '-') rows.push({ kind: 'del', n: old++, text })
+    else if (line[0] === ' ') { rows.push({ kind: '', n: now++, text }); old++ }
+    else if (line && line[0] !== '\\') rows.push({ kind: 'note', text: tr(line) })
+  }
+  pair()
+  return rows
+}
+const Patch = memo(function Patch({ diff }: { diff: string }) {
+  return <pre>{diffRows(diff).map(({ kind, n, text, part }, i) => <div key={i} className={kind}>{kind !== 'note' && <><u>{kind === 'hunk' ? '⋯' : n}</u><s>{kind === 'add' ? '+' : kind === 'del' ? '−' : ''}</s></>}
+    <span>{part ? <>{text.slice(0, part[0])}{part[1] > part[0] && <mark>{text.slice(...part)}</mark>}{text.slice(part[1])}</> : text || ' '}</span></div>)}</pre>
+})
+const OPEN_LINES = 80
+/** Pliki otwarte od razu: pierwszy i następne, dopóki całość mieści się w około 80 wierszach. */
+const roomy = (files: Changes['files']) => { let sum = 0; return new Set(files.filter((f, i) => (sum += f.plus + f.minus) <= OPEN_LINES || !i).map(f => f.file)) }
 export function Diff({ d, close, refresh }: { d?: Changes, close: () => void, refresh: () => void }) {
-  const plus = d?.files.reduce((n, f) => n + f.plus, 0), minus = d?.files.reduce((n, f) => n + f.minus, 0)
+  const [picked, pick] = useState<Record<string, boolean>>({}), files = d?.files || [], first = roomy(files)
+  // Wybór pamiętamy z katalogiem, bo README.md ma każdy projekt.
+  const id = (file: string) => d?.cwd + '/' + file, open = (file: string) => picked[id(file)] ?? first.has(file), all = files.every(f => open(f.file))
+  const plus = files.reduce((n, f) => n + f.plus, 0), minus = files.reduce((n, f) => n + f.minus, 0)
   return <aside className="right">
-    <header><Icon name="FileDiff" size={18} /><b>{tr('Zmiany')}</b><span className="count">{d?.count ?? '…'}</span><i />
+    <header><Icon name="FileDiff" size={18} /><b>{tr('Zmiany')}</b>{!!d?.count && <span className="count">{d.count}</span>}<i />
       <Button icon="RefreshCw" tip={tr('Odśwież zmiany i sesje')} click={refresh} />
       <Button icon="PanelRight" tip={tr('Zwiń zmiany')} click={close} /></header>
-    {d?.count ? <div className="summary">{tr('Katalog roboczy')}<i /><span className="plus">+{plus}</span><span className="minus">−{minus}</span></div> : null}
+    {d?.count ? <div className="summary"><Icon name="GitBranch" size={14} /><span className="ell" title={d.branch}>{d.branch}</span><i /><span className="plus">+{plus}</span><span className="minus">−{minus}</span>
+      <Button icon="ListTree" tip={all ? tr('Zwiń wszystkie pliki') : tr('Rozwiń wszystkie pliki')} click={() => pick({ ...picked, ...Object.fromEntries(files.map(f => [id(f.file), !all])) })} /></div>
+      : <p className="none">{d && !d.error && <Icon name="Check" />}{d?.error || (!d ? tr('Sprawdzam Git…') : tr('Brak zmian'))}</p>}
     <div className="scroll">
-      {!d?.count && <div className="empty"><Icon name="GitBranch" size={26} />{d?.error || (!d ? tr('Sprawdzam Git…') : tr('Brak zmian w plikach'))}</div>}
-      {d?.files.map((f, i) => <details className="patch" key={f.file} open={i === 0 || undefined}>
-        <summary title={f.file}><Icon name="ChevronRight" /><span className="file">{f.file}</span><b className="plus">+{f.plus}</b><b className="minus">−{f.minus}</b></summary>
-        <Patch diff={f.diff} />
-      </details>)}
-      {d && d.files.length < d.count && <p>{tr('Pokazano ')}{d.files.length} z {d.count}{tr(' plików.')}</p>}
+      {files.map(f => {
+        const cut = f.file.lastIndexOf('/') + 1, mark = f.state === '??' || f.state.includes('A') ? tr('nowy') : f.state.includes('D') ? tr('usunięty') : ''
+        return <details className="patch" key={f.file} open={open(f.file)}>
+          <summary title={f.file} onClick={e => { e.preventDefault(); pick({ ...picked, [id(f.file)]: !open(f.file) }) }}><Icon name="ChevronRight" /><span className="file"><b>{f.file.slice(cut)}</b>{mark && <em>{mark}</em>}{cut > 0 && <small>{f.file.slice(0, cut - 1)}</small>}</span>
+            {f.plus + f.minus > 0 && <><span className={f.plus ? 'plus' : 'zero'}>+{f.plus}</span><span className={f.minus ? 'minus' : 'zero'}>−{f.minus}</span></>}</summary>
+          {open(f.file) && <Patch diff={f.diff} />}
+        </details>
+      })}
+      {d && files.length < d.count && <p>{tr(`Pokazano ${files.length} z ${d.count} plików.`)}</p>}
     </div>
   </aside>
 }
