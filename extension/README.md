@@ -18,8 +18,8 @@ Adaptery DeepSeek, Claude i Gemini szukają przycisku „Continue” przy ostatn
 Zwykły Firefox instaluje na stałe tylko podpisane dodatki. Podpis jest darmowy, ale wymaga Twojego konta Mozilli, więc ten krok robisz sam:
 
 1. Zaloguj się na [addons.mozilla.org](https://addons.mozilla.org/developers/addon/api/key/) i utwórz klucz API.
-2. W terminalu wpisz `read -rs WEB_EXT_API_SECRET; export WEB_EXT_API_SECRET` i wklej sekret, a potem `export WEB_EXT_API_KEY=<issuer>`. Klucze nie trafiają do żadnego pliku.
-3. Uruchom `extension/podpisz.sh`. Podpisany plik XPI pojawi się w `dist-paczki`.
+2. Uruchom w terminalu `extension/podpisz.sh`. Skrypt zapyta o „JWT issuer” i „JWT secret” z tej strony. Sekretu nie widać na ekranie i żaden klucz nie trafia do pliku.
+3. Podpisany plik XPI pojawi się w `dist-paczki`. Zainstalujesz go w Firefoksie: `about:addons` → koło zębate → „Zainstaluj dodatek z pliku…”.
 
 Dodatek idzie kanałem „unlisted”: Mozilla go podpisuje, ale nie pokazuje w katalogu. Tego samego numeru wersji nie da się podpisać dwa razy, więc przed kolejnym podpisem zwiększ `version` w `manifest.json`. Samo sprawdzenie, bez konta: `extension/podpisz.sh --sprawdz`.
 
