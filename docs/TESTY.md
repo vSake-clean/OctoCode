@@ -7,10 +7,11 @@
 | Zakres | Sposób sprawdzenia |
 | --- | --- |
 | Cofanie zadań misji | Prawdziwy proces, atrapy modeli, folder z Gitem i bez, dowiązania, pliki ignorowane, odwrócenie cofnięcia |
-| Wzór z obrazka | Prawdziwe zdjęcie aplikacji i runda poprawek, model oceniający to atrapa. Wzoru z adresu WWW nie przetestowano od początku do końca |
+| Wzór z obrazka i z adresu | Prawdziwe zdjęcia i runda poprawek, model oceniający to atrapa. Adres tylko lokalny, także z błędem 404 |
 | Ranking silników | Testy obliczeń, zapisu i kolejności na danych testowych |
 | Test stron | Atrapa rozszerzenia, bez wysyłania pytań do prawdziwych stron |
 | Powiadomienia na telefon | Lokalne atrapy ntfy i Telegrama. Prawdziwych serwerów i telefonu nie sprawdzono |
+| Nowy wygląd | Zrzuty w obu motywach, przy 1400 i 760 px, po polsku i angielsku. Przyciski pluginów przeklikane w prawdziwym oknie |
 | Angielski interfejs | Test sprawdza, że każdy polski tekst w kodzie okna ma tłumaczenie. Nagranie misji w README pokazuje okno po angielsku |
 
 Po polsku zostały: część nazw komend i wpis w rozmowie na koniec misji.
