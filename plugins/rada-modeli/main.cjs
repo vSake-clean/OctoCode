@@ -24,7 +24,7 @@ exports.activate = ctx => {
     if (my !== run) return
     const good = r.answers.filter(a => !a.bad)
     if (good.length > 1) try {
-      r.verdict = await ctx.ask(d.judge, `Porównaj odpowiedzi kilku modeli. Napisz po polsku: **Werdykt** (jedno, dwa zdania), **W czym są zgodni**, **Czym się różnią i kto ma rację**, **Co trzeba sprawdzić samemu**. Nie ufaj większości, oceniaj argumenty.\n\nPYTANIE:\n${q}\n\n${good.map(a => `=== ${a.name} ===\n${a.text.slice(0, 12000)}`).join('\n\n')}`, abort.signal)
+      r.verdict = await ctx.ask(d.judge, `Porównaj odpowiedzi kilku modeli. Napisz ${process.env.OCTOCODE_LANG === 'en' ? 'po angielsku, z nagłówkami po angielsku' : 'po polsku'}: **Werdykt** (jedno, dwa zdania), **W czym są zgodni**, **Czym się różnią i kto ma rację**, **Co trzeba sprawdzić samemu**. Nie ufaj większości, oceniaj argumenty.\n\nPYTANIE:\n${q}\n\n${good.map(a => `=== ${a.name} ===\n${a.text.slice(0, 12000)}`).join('\n\n')}`, abort.signal)
     } catch (e) { r.verdict = 'Sędzia nie odpowiedział: ' + e.message }
     if (my !== run) return
     r.busy = false; d.last = r; ctx.save(); show(); ctx.notify('Rada skończyła', q.slice(0, 100))

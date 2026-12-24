@@ -148,7 +148,7 @@ class Plugins {
     let data = {}
     try { data = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { }
     const child = fork(path.join(__dirname, 'plugin-host.cjs'), [], {
-      cwd: path.join(this.dir, id), env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], execArgv: []
+      cwd: path.join(this.dir, id), env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', OCTOCODE_LANG: this.o.lang?.() || 'pl' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], execArgv: []
     })
     const run = { child, view: null, project: m.permissions.includes('project') }
     this.running.set(id, run)

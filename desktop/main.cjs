@@ -7,6 +7,7 @@ const path = require('node:path')
 const readline = require('node:readline')
 const { inspect } = require('./git.cjs')
 const { Plugins, manifest, PERMISSIONS } = require('./plugins.cjs')
+const { english, pick } = require('./lang.cjs')
 const root = path.join(__dirname, '..')
 // w zainstalowanej paczce program leży w bin, w repozytorium w target
 const engine = [path.join(root, 'bin/octocode'), path.join(root, 'target/debug/octocode')].find(existsSync) || 'octocode'
@@ -43,13 +44,15 @@ async function start() {
   child.stdin.on('error', fatal)
   child.on('exit', fatal)
   const rust = v => { if (child.stdin.writable) child.stdin.write(JSON.stringify(v) + '\n') }
-  let queued = false
+  // język wybiera okno; do tego czasu obowiązuje język systemu
+  let lang = pick('', app.getLocale()), started = false, queued = false
+  const say = s => lang === 'pl' ? s : english(s)
   const plugins = new Plugins({
     config: process.env.OCTOCODE_CONFIG_DIR || path.join(os.homedir(), '.config/octocode'),
-    catalog: path.join(root, 'plugins'),
+    catalog: path.join(root, 'plugins'), lang: () => lang,
     ask: (id, engine, text) => rust({ action: 'pluginAsk', id, engine, text }),
     cancel: id => rust({ action: 'pluginCancel', id }),
-    notify: (title, body) => { if (!closed && !win.isFocused() && Notification.isSupported()) new Notification({ title, body, icon: path.join(root, 'assets/octocode-128.png') }).show() },
+    notify: (title, body) => { if (!closed && !win.isFocused() && Notification.isSupported()) new Notification({ title: say(title), body: say(body), icon: path.join(root, 'assets/octocode-128.png') }).show() },
     chat: (kind, text) => {
       if (kind === 'copy') clipboard.writeText(text)
       else if (kind === 'insert') send('insert', text)
@@ -83,6 +86,11 @@ async function start() {
   })
   ipcMain.on('action', (e, v) => {
     if (!valid(e) || !v || typeof v.action !== 'string' || v.action.startsWith('plugin')) return
+    if (v.action === 'lang') {
+      lang = pick(v.text)
+      if (!started) { started = true; plugins.startAll() }
+      return
+    }
     if (v.action === 'refresh') void refresh()
     if (v.action === 'instructions') instructions = v.text
     rust(v)
@@ -98,13 +106,13 @@ async function start() {
         if (!plugins.scan(plugins.o.catalog).some(p => p.id === id && !p.broken)) throw Error('Nie ma takiego pluginu w katalogu')
         await plugins.install(path.join(root, 'plugins', id))
       } else if (op === 'folder') {
-        const { filePaths: [dir] } = await dialog.showOpenDialog(win, { title: 'Folder pluginu', properties: ['openDirectory'] })
+        const { filePaths: [dir] } = await dialog.showOpenDialog(win, { title: say('Folder pluginu'), properties: ['openDirectory'] })
         if (!dir) return ''
         const m = manifest(dir)
         const { response } = await dialog.showMessageBox(win, {
-          type: 'warning', buttons: ['Anuluj', 'Zainstaluj'], defaultId: 0, cancelId: 0, title: 'Instalacja pluginu',
-          message: `Zainstalować ${m.name} ${m.version}?`,
-          detail: `${dir}\n\nDeklarowane działania:\n${m.permissions.map(p => '• ' + PERMISSIONS[p]).join('\n') || '• brak'}\n\nPlugin to program uruchamiany z Twoimi uprawnieniami. Zainstaluj go tylko wtedy, gdy ufasz autorowi.`
+          type: 'warning', buttons: [say('Anuluj'), say('Zainstaluj')], defaultId: 0, cancelId: 0, title: say('Instalacja pluginu'),
+          message: say(`Zainstalować ${say(m.name)} ${m.version}?`),
+          detail: say(`${dir}\n\nDeklarowane działania:\n${m.permissions.map(p => '• ' + say(PERMISSIONS[p])).join('\n') || '• ' + say('brak')}\n\nPlugin to program uruchamiany z Twoimi uprawnieniami. Zainstaluj go tylko wtedy, gdy ufasz autorowi.`)
         })
         if (response === 1) await plugins.install(dir)
       } else return 'Nieznana operacja'
@@ -139,7 +147,6 @@ async function start() {
     void plugins.stopAll()
     child.stdin.end()
   })
-  plugins.startAll()
   await win.loadFile(path.join(root, 'dist/index.html'))
 }
 if (!app.requestSingleInstanceLock()) app.quit()
