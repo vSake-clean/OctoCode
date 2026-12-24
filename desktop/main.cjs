@@ -88,6 +88,7 @@ async function start() {
     if (!valid(e) || !v || typeof v.action !== 'string' || v.action.startsWith('plugin')) return
     if (v.action === 'lang') {
       lang = pick(v.text)
+      rust({ action: 'lang', text: lang })
       if (!started) { started = true; plugins.startAll() }
       return
     }

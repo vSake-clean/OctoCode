@@ -99,6 +99,10 @@ test('/mission: od celu do działającej aplikacji, z porażką testów i napraw
   const id = end.items.find(x => x.uid === end.uid).id, c = start(t, f, { OCTO_OPEN: id })
   const again = await c.wait(s => s.mission); assert.deepEqual([again.mission.status, again.busy], ['done', false])
   c.send('', 'missionReport'); assert.match((await c.wait(s => s.mission.report_md)).mission.report_md, /# Raport misji/)
+  // Okno po angielsku: ten sam raport zmienia język na ekranie i na dysku, a słowa modelu i użytkownika zostają.
+  c.send('en', 'lang'); const en = (await c.wait(s => s.mission.report_md?.startsWith('# Mission report'))).mission.report_md
+  assert.match(en, /\*\*Status: finished and checked\.\*\*[\s\S]+\*\*Goal:\*\* Program sumujący liczby[\s\S]+\[x\] Testy przechodzą: passed, exit code 0[\s\S]+## Not checked by OctoCode[\s\S]+Komunikaty są zrozumiałe[\s\S]+Tests: Testy \(done\)/)
+  c.send('', 'missionReport'); while (fs.readFileSync(f.app + '/.octocode/raport-misji.md', 'utf8') !== en) await new Promise(r => setTimeout(r, 50))
   c.send(id, 'delete'); await c.wait(s => !s.mission)
   assert.deepEqual(fs.readdirSync(f.data + '/missions'), [])
 })

@@ -13,7 +13,7 @@
 | Powiadomienia na telefon | Lokalne atrapy ntfy i Telegrama. Prawdziwych serwerów i telefonu nie sprawdzono |
 | Angielski interfejs | Test sprawdza, że każdy polski tekst w kodzie okna ma tłumaczenie. Nagranie misji w README pokazuje okno po angielsku |
 
-Po polsku zostały: raport misji zapisywany na dysku, część nazw komend i przewodnik po pluginach.
+Po polsku zostały: część nazw komend i wpis w rozmowie na koniec misji.
 
 ## 22 grudnia 2026: próba na żywo w prawdziwym Firefoksie
 
