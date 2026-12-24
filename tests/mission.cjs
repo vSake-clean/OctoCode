@@ -1,7 +1,7 @@
 // Lista TODO i misja od celu do raportu. Modele to atrapy: skrypt udający OpenCode i symulowana karta przeglądarki.
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('node:fs'), net = require('node:net'), path = require('node:path')
+const fs = require('node:fs'), http = require('node:http'), net = require('node:net'), path = require('node:path')
 const { spawn, execFileSync } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { fixture } = require('./fixture.cjs')
@@ -199,13 +199,11 @@ test('Ranking: wyniki układają silniki dopiero po włączeniu, a czyszczenie j
   b.send('', 'missionForget'); const off = await b.wait(s => !s.ranking.length); assert.deepEqual(names(off), names(s)); assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {})
 })
 
-test('Wzór z załączonego obrazu: prawdziwe zdjęcia, własny serwer, poprawki i ocena modelu, który widzi', async t => {
+/** Model buduje białą stronę zamiast granatowej i poprawia ją dopiero po porównaniu ze wzorem. Zdjęcia i serwer są prawdziwe. */
+async function shop(t) {
   const f = project(); t.after(f.dispose)
   const free = net.createServer().listen(0, '127.0.0.1'); await new Promise(r => free.once('listening', r)); const port = free.address().port; await new Promise(r => free.close(r))
   const page = color => `<!doctype html><body style="margin:0;background:${color}"><h1 style="color:#fff;margin:80px">Sklep</h1>`
-  f.write(f.home + '/projekt.html', page('#14285a'))
-  const made = execFileSync(path.join(root, 'bin/octo-zdjecie'), [f.home + '/projekt.html'], { cwd: f.home, env: { ...f.env, PWD: f.home }, encoding: 'utf8' }).match(/^\[ZDJECIE\] (.+)$/m)[1]
-  fs.copyFileSync(made, f.home + '/mój wzór.png')
   fs.mkdirSync(f.home + '/.cache/opencode', { recursive: true }); f.write(f.home + '/.cache/opencode/models.json', { atrapa: { models: { 'mocny-pro': { modalities: { input: ['text', 'image'] } } } } })
   f.write(f.env.OCTOCODE_OPENCODE, `#!${process.execPath}
 const fs = require('fs'), a = process.argv.slice(2), text = a.at(-1), model = a[a.indexOf('-m') + 1], files = a.filter((x, i) => a[i - 1] === '-f')
@@ -224,14 +222,70 @@ if (task?.startsWith('RECENZJA')) say = json({ problems: [], criteria: [] })
 console.log(JSON.stringify({ sessionID: 'ses_9', type: 'text', part: { id: 'a', text: say } }))
 `)
   const b = start(t, f); await b.wait(s => s.models.length === 3)
+  return {
+    f, b, want: page('#14285a'),
+    /** Obraz wzoru zapisany pod podaną ścieżką. */
+    picture: file => {
+      f.write(f.home + '/projekt.html', page('#14285a'))
+      fs.copyFileSync(execFileSync(path.join(root, 'bin/octo-zdjecie'), [f.home + '/projekt.html'], { cwd: f.home, env: { ...f.env, PWD: f.home }, encoding: 'utf8' }).match(/^\[ZDJECIE\] (.+)$/m)[1], file)
+    },
+    /** Misja skończona po jednej rundzie poprawek, a po serwerze aplikacji nie ma śladu. */
+    finished: async () => {
+      const end = await b.wait(s => !s.busy && s.mission?.look?.judge && s.mission.status !== 'running'), look = end.mission.look
+      assert.equal(end.mission.status, 'done', JSON.stringify(end.mission.notes)); assert.equal(end.attachments.length, 0)
+      const scores = b.seen.map(s => s.mission?.look?.score).filter(n => n != null)
+      assert.ok(scores[0] < 40, 'biała strona: ' + scores[0]); assert.equal(look.score, 100); assert.deepEqual([look.rounds, look.judge, look.differences, look.note], [1, 'atrapa/mocny-pro', [], ''])
+      assert.deepEqual(f.log().filter(l => /PLAN|OCENA|Poprawki/.test(l)), ['atrapa/mocny-pro PLAN 1', 'atrapa/mocny-pro OCENA 2', 'atrapa/mocny-pro Poprawki do wzoru, runda 1 2', 'atrapa/mocny-pro OCENA 2'])
+      for (const p of [look.pattern, look.shot]) assert.match(p, /\/aplikacja\/\.octocode\/zdjecia\/zdjecie-\d+-\d+\.png$/)
+      await assert.rejects(new Promise((ok, no) => net.connect(port, '127.0.0.1').once('connect', ok).once('error', no)), 'serwer aplikacji został po misji')
+      return end
+    }
+  }
+}
+/** Strona podana jako wzór. `site.code` to kod odpowiedzi, `site.asked` liczy wejścia. */
+async function website(t, body, port = 0) {
+  const site = { code: 200, asked: 0 }
+  const server = http.createServer((q, r) => { if (q.url === '/sklep?kolor=1') site.asked++; r.writeHead(site.code, { 'Content-Type': 'text/html; charset=utf-8' }).end(body) }).listen(port, '127.0.0.1')
+  await new Promise((ok, no) => server.once('listening', ok).once('error', no))
+  site.port = server.address().port; site.close = () => new Promise(r => { server.close(r); server.closeAllConnections() }); t.after(site.close)
+  return site
+}
+
+test('Wzór z załączonego obrazu: prawdziwe zdjęcia, własny serwer, poprawki i ocena modelu, który widzi', async t => {
+  const { f, b, picture, finished } = await shop(t)
+  picture(f.home + '/mój wzór.png')
   b.send(f.home + '/mój wzór.png', 'attach'); await b.wait(s => s.attachments.length === 1)
-  b.send('/mission Sklep jak na obrazku'); const end = await b.wait(s => !s.busy && s.mission?.look?.judge && s.mission.status !== 'running'), look = end.mission.look
-  assert.equal(end.mission.status, 'done', JSON.stringify(end.mission.notes)); assert.equal(end.attachments.length, 0)
-  const scores = b.seen.map(s => s.mission?.look?.score).filter(n => n != null)
-  assert.ok(scores[0] < 40, 'biała strona: ' + scores[0]); assert.equal(look.score, 100); assert.deepEqual([look.rounds, look.judge, look.differences, look.note], [1, 'atrapa/mocny-pro', [], ''])
-  assert.deepEqual(f.log().filter(l => /PLAN|OCENA|Poprawki/.test(l)), ['atrapa/mocny-pro PLAN 1', 'atrapa/mocny-pro OCENA 2', 'atrapa/mocny-pro Poprawki do wzoru, runda 1 2', 'atrapa/mocny-pro OCENA 2'])
-  for (const p of [look.pattern, look.shot]) assert.match(p, /\/aplikacja\/\.octocode\/zdjecia\/zdjecie-\d+-\d+\.png$/)
-  await assert.rejects(new Promise((ok, no) => net.connect(port, '127.0.0.1').once('connect', ok).once('error', no)), 'serwer aplikacji został po misji')
+  b.send('/mission Sklep jak na obrazku'); await finished()
+})
+
+test('Wzór z pliku ze spacją i polskimi znakami podanego w komendzie', async t => {
+  const { f, b, picture, finished } = await shop(t)
+  picture(f.app + '/mój wzór łódki.png')
+  b.send('/mission wzór mój wzór łódki.png Sklep jak na obrazku'); const end = await finished()
+  assert.deepEqual([end.mission.goal, end.mission.look.source], ['Sklep jak na obrazku', f.app + '/mój wzór łódki.png'])
+})
+
+test('Wzór z adresu strony: zdjęcie strony, runda poprawek i wolny port', async t => {
+  const { f, b, want, finished } = await shop(t), site = await website(t, want), url = `http://127.0.0.1:${site.port}/sklep?kolor=1`
+  b.send(`/mission wzór ${url} Sklep jak ta strona`); const { mission } = await finished()
+  assert.deepEqual([mission.goal, mission.look.source, site.asked], ['Sklep jak ta strona', url, 1])
+  // wzór ma nazwę, której nie rusza sprzątanie starych zdjęć
+  assert.match(mission.look.pattern, /zdjecie-9\d{13}-/); assert.match(fs.readFileSync(f.app + '/.octocode/raport-misji.md', 'utf8'), /Wzór: http:\/\/127/)
+})
+
+test('Wzór z adresu, który nie odpowiada albo zwraca 404: misja czeka z powodem i rusza, gdy strona wróci', async t => {
+  const { f, b, want, finished } = await shop(t), gone = await website(t, want), url = `http://127.0.0.1:${gone.port}/sklep?kolor=1`; await gone.close()
+  // Zatrzymanie: powód dla człowieka, żaden model nie dostał pracy i nic nie udaje wzoru.
+  const stopped = async why => {
+    const s = await b.wait(s => !s.busy && s.mission && s.mission.status !== 'running' && why.test(s.mission.reason) || s.mission?.look?.pattern), m = s.mission
+    assert.deepEqual([m.status, m.look.pattern, m.done, f.log()], ['paused', '', 0, []], m.reason)
+    assert.ok(m.reason.includes(url) && m.reason.includes('wznów misję'), m.reason); assert.ok(s.messages.at(-1).content.includes(m.reason))
+    assert.deepEqual(fs.existsSync(f.app + '/.octocode/zdjecia') ? fs.readdirSync(f.app + '/.octocode/zdjecia').filter(n => n.endsWith('.png')) : [], [])
+  }
+  b.send(`/mission wzór ${url} Sklep jak ta strona`); await stopped(/nie odpowiada/)
+  const site = await website(t, want, gone.port); site.code = 404
+  b.send('/mission wznow'); await stopped(/404/); assert.equal(site.asked, 1)
+  site.code = 200; b.send('', 'missionResume'); const end = await finished(); assert.deepEqual([end.mission.look.source, site.asked], [url, 2])
 })
 
 for (const photo of [false, true]) test('Zamknięcie okna w trakcie ' + (photo ? 'zdjęcia' : 'komendy sprawdzającej') + ': nie zostaje żaden proces, a port jest wolny', async t => {

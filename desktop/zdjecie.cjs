@@ -132,11 +132,13 @@ if (options_) {
     web.on('did-navigate', (_e, _u, code) => { status = code })
     const js = code => web.executeJavaScript(code)
     stage = 'wczytywanie strony'
-    await win.loadURL(o.target)
+    await win.loadURL(o.target).catch(e => { throw /^ERR_(CONNECTION|NAME|ADDRESS|EMPTY|TIMED|INTERNET)_/.test(e.code) ? Error(`strona nie odpowiada (${e.code}): ${o.target}`) : e })
     win.setContentSize(o.w, o.h)
     stage = 'czcionki'
     await js('document.fonts?.ready.then(() => true)').catch(() => {})
     await new Promise(r => setTimeout(r, o.wait))
+    // strona błędu nie może zostać wzorem; zwykłe zdjęcie zostaje, bo agent widzi kod w opisie
+    if (o.pattern && status >= 400) throw Error(`strona zwróciła błąd ${status}: ${o.target}`)
     stage = 'odczyt treści'
     const page = await js(`(() => { const d = document.documentElement; return { title: document.title, w: d.scrollWidth, h: d.scrollHeight, iw: innerWidth, text: (document.body?.innerText || '').slice(0, 6000) } })()`)
     if (o.full) { win.setContentSize(o.w, Math.min(6000, Math.max(o.h, page.h))); await new Promise(r => setTimeout(r, 400)) }
