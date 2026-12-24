@@ -1,12 +1,15 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, screen, shell } = require('electron')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs/promises')
+const { existsSync } = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const readline = require('node:readline')
 const { inspect } = require('./git.cjs')
 const { Plugins, manifest, PERMISSIONS } = require('./plugins.cjs')
 const root = path.join(__dirname, '..')
+// w zainstalowanej paczce program leży w bin, w repozytorium w target
+const engine = [path.join(root, 'bin/octocode'), path.join(root, 'target/debug/octocode')].find(existsSync) || 'octocode'
 
 async function start() {
   Menu.setApplicationMenu(null)
@@ -22,7 +25,7 @@ async function start() {
   web.setWindowOpenHandler(() => ({ action: 'deny' }))
   web.session.setPermissionRequestHandler((_w, _p, reply) => reply(false))
   const send = (channel, data) => { if (!win.isDestroyed()) web.send(channel, data) }
-  const child = spawn(path.join(root, 'target/debug/octocode'), ['--bridge'], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] })
+  const child = spawn(engine, ['--bridge'], { cwd: engine.includes('/target/') ? root : process.cwd(), stdio: ['pipe', 'pipe', 'inherit'] })
   let last, initial = '', instructions = '', diff, scanning = false, closed = false
   async function refresh() {
     if (scanning || !last || closed) return

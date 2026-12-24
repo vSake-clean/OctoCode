@@ -19,7 +19,7 @@ exports.activate = (ctx, { wait = 30000 } = {}) => {
   function step(p = ctx.project) {
     const j = d.jobs.find(j => j.state === 'run')
     if (j) {
-      if (j.uid == null) { 
+      if (j.uid == null) {
         // OctoCode może użyć pustej, otwartej już rozmowy, więc szukamy tej, która właśnie ruszyła.
         const fresh = p.items.filter(i => LIVE.includes(i.status) && !known.has(i.uid)), x = fresh.find(i => i.uid === p.uid) || fresh[0]
         if (!x) return
@@ -33,7 +33,7 @@ exports.activate = (ctx, { wait = 30000 } = {}) => {
     }
     if (d.on) {
       const next = d.jobs.find(j => j.state === 'wait')
-      if (next) { 
+      if (next) {
         known = new Set(p.items.filter(i => LIVE.includes(i.status)).map(i => i.uid)); Object.assign(next, { state: 'run', uid: null, seen: false, asked: false }); ctx.task(next.text)
         timer = setTimeout(() => { if (next.uid == null && next.state === 'run') { next.state = 'error'; d.on = false; note = 'Zadanie nie ruszyło. Sprawdź błąd w rozmowie.'; ctx.notify('Kolejka stanęła', next.text.slice(0, 100)); show() } }, wait)
       }

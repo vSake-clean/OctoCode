@@ -5,5 +5,5 @@ set -euo pipefail
 cd "$(dirname "$0")"
 out=octocode-web-agent.xpi
 rm -f "$out"
-zip -q -r -X "$out" . -x build.sh -x '*.xpi' -x '.*'
+zip -q -r -X "$out" . -x '*.sh' -x '*.xpi' -x '.*'
 echo "✓ Gotowe: extension/$out ($(unzip -Z1 "$out" | grep -vc '/$') plikow)"

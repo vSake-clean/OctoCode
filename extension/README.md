@@ -1,4 +1,4 @@
-# OctoCode Web Agent (rozszerzenie Firefoksa) v1.15
+# OctoCode Web Agent (rozszerzenie Firefoksa) v1.16
 
 Most między OctoCode a czatami AI w przeglądarce: **DeepSeek** (chat.deepseek.com), **Qwen** (chat.qwen.ai),
 **Z.ai** (chat.z.ai), **ChatGPT** (chatgpt.com), **Claude** (claude.ai), **Gemini** (gemini.google.com) i **Kimi** (www.kimi.com, ta sama aplikacja działa pod www.kimi.ai).
@@ -13,6 +13,18 @@ Otwórz `about:debugging#/runtime/this-firefox`, wybierz tymczasowe wczytanie do
 
 Adaptery DeepSeek, Claude i Gemini szukają przycisku „Continue” przy ostatniej odpowiedzi i czekają na zmianę tekstu. Obowiązuje limit ośmiu kontynuacji. Niektóre interfejsy zależą od konta i wersji strony. Testy adapterów korzystają z przykładowych elementów DOM.
 
+## Podpis Mozilli
+
+Zwykły Firefox instaluje na stałe tylko podpisane dodatki. Podpis jest darmowy, ale wymaga Twojego konta Mozilli, więc ten krok robisz sam:
+
+1. Zaloguj się na [addons.mozilla.org](https://addons.mozilla.org/developers/addon/api/key/) i utwórz klucz API.
+2. W terminalu wpisz `read -rs WEB_EXT_API_SECRET; export WEB_EXT_API_SECRET` i wklej sekret, a potem `export WEB_EXT_API_KEY=<issuer>`. Klucze nie trafiają do żadnego pliku.
+3. Uruchom `extension/podpisz.sh`. Podpisany plik XPI pojawi się w `dist-paczki`.
+
+Dodatek idzie kanałem „unlisted”: Mozilla go podpisuje, ale nie pokazuje w katalogu. Tego samego numeru wersji nie da się podpisać dwa razy, więc przed kolejnym podpisem zwiększ `version` w `manifest.json`. Samo sprawdzenie, bez konta: `extension/podpisz.sh --sprawdz`.
+
+Manifest deklaruje przekazywanie treści stron i rozmów, bo dodatek oddaje odpowiedzi czatów programowi OctoCode na tym samym komputerze (`127.0.0.1`). Nigdzie indziej ich nie wysyła.
+
 ## Struktura
 
 | Plik | Rola |
@@ -21,7 +33,8 @@ Adaptery DeepSeek, Claude i Gemini szukają przycisku „Continue” przy ostatn
 | `background.js` | kanały kart (`tabChan`), przekazywanie żądań do mostu, otwieranie kart w tle (`spawn`), zamykanie kart (`/__close`) |
 | `content/core.js` | wspólna logika: czekanie na pole, załączniki, wysyłka z ponawianiem, wykrywanie limitu, czekanie na odpowiedź, stabilizacja, HTML → Markdown, heartbeat `/ping`, pętla `/poll`; pomocniki dla adapterów w `window.OCTO` |
 | `content/sites/{deepseek,qwen,zai,chatgpt,kimi,claude,gemini}.js` | adaptery stron (`window.OCTO_SITE`): selektory i obsługa danej strony |
-| `build.sh` | pakuje `octocode-web-agent.xpi` (wszystko poza `build.sh` i samym `.xpi`) |
+| `build.sh` | pakuje `octocode-web-agent.xpi` (wszystko poza skryptami i samym `.xpi`) |
+| `podpisz.sh` | sprawdza dodatek narzędziem Mozilli i wysyła go do podpisu |
 
 ### Adapter strony (`window.OCTO_SITE`)
 
