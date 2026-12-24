@@ -90,7 +90,7 @@ pub struct Mark {
     pub done: Vec<String>,
 }
 
-/// Ostatnie cofniecie: punkt ze stanem sprzed niego i tytul zadania.
+/// Cofniecie do odwrocenia: punkt ze stanem sprzed niego i tytul zadania.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Undo {
@@ -141,7 +141,9 @@ pub struct State {
     /// plik raportu i paczki
     pub report: String,
     pub package: String,
+    /// cofniecie, ktore odwroci nastepne „przywroc”, i dalsze w kolejce (ostatnie idzie pierwsze)
     pub undo: Option<Undo>,
+    pub undos: Vec<Undo>,
     /// wzor wygladu, jesli uzytkownik go podal
     pub look: Option<Look>,
 }
@@ -843,8 +845,8 @@ impl Live {
         }
     }
 
-    /// Przywraca pliki i stan misji: sprzed zadania `task` albo, bez niego, sprzed ostatniego cofniecia.
-    /// Najpierw zapisuje obecny stan, wiec kazde cofniecie da sie odwrocic.
+    /// Przywraca pliki i stan misji: sprzed zadania `task` albo, bez niego, sprzed ostatniego nieodwroconego cofniecia.
+    /// Najpierw zapisuje obecny stan, wiec kazde cofniecie da sie odwrocic. Stan sprzed odwrocenia idzie na koniec kolejki.
     fn restore(&self, task: Option<&str>) -> Result<String, String> {
         let s = self.get();
         let (to, title) = match task {
@@ -862,19 +864,25 @@ impl Live {
         let old: State = serde_json::from_value(store.extra(&to)?).map_err(|_| "punkt przywracania jest uszkodzony")?;
         let now = store.save(&cwd, json!(s)).map_err(|e| format!("Niczego nie cofnięto, bo nie udało się zapisać obecnego stanu: {e}"))?;
         // zapisane przed zmiana plikow: przerwane cofniecie tez da sie odwrocic
-        self.change(|s| s.undo = Some(Undo { point: now.id.clone(), title: title.clone() }));
+        let saved = Undo { point: now.id.clone(), title: title.clone() };
+        self.change(|s| match task {
+            Some(_) => s.undos.extend(s.undo.replace(saved)),
+            None => s.undos.insert(0, saved),
+        });
         let r = store.restore(&cwd, &to, &now)?;
         if !r.failed.is_empty() {
             return Err(format!("Cofnięcie nie objęło wszystkich plików: {}. Usuń przeszkodę i spróbuj jeszcze raz.", few(&r.failed)));
         }
         self.show.store(false, Ordering::SeqCst);
         self.change(|s| {
-            let undo = s.undo.take();
             match task {
                 Some(_) => s.rewind(old, &title),
-                None => *s = old,
+                None => {
+                    let mut undos = std::mem::take(&mut s.undos);
+                    *s = old;
+                    (s.undo, s.undos) = (undos.pop(), undos);
+                }
             }
-            s.undo = undo;
             if !r.left.is_empty() {
                 s.notes.push(format!("Przy cofaniu nie ruszono plików ignorowanych, z osobnych repozytoriów albo zmienionych w tej samej chwili: {}.", few(&r.left)));
             }

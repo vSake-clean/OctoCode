@@ -437,6 +437,48 @@ fn undo_returns_files_and_queue_and_can_be_undone() {
 }
 
 #[test]
+fn every_undo_can_be_reversed_step_by_step() {
+    let d = Dir::new("kroki");
+    let app = d.app();
+    let p = plan(json!([t("a", &[], &["a"]), t("b", &["a"], &["b"]), t("c", &["b"], &["c"])]), json!([{"text": "plik", "cmd": "test -f c"}]));
+    let a2 = app.clone();
+    let (c, _) = ctx(&["qwen"], usual(app.clone(), p, move |_, text| {
+        let f = ["a", "b", "c"].into_iter().find(|f| text.contains(&format!("ZADANIE: {f}\n"))).unwrap();
+        std::fs::write(a2.join(f), f).unwrap();
+        Ok("ok".into())
+    }));
+    let live = d.live();
+    assert_eq!(go(&live, &c).status, "done");
+    let mine = |t: &str| std::fs::write(app.join("moje.txt"), t).unwrap();
+    let all = |l: &Live| {
+        let s = l.get();
+        (files(&app), s.status, s.tasks, s.criteria)
+    };
+    // miedzy cofnieciami uzytkownik pisze dalej
+    mine("po misji");
+    let first = all(&live);
+    live.restore(Some("c")).unwrap();
+    mine("po pierwszym cofnięciu");
+    let second = all(&live);
+    assert_eq!(second.0.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["a", "b", "moje.txt"]);
+    live.restore(Some("a")).unwrap();
+    assert!(files(&app).is_empty());
+    mine("po drugim cofnięciu");
+    let third = all(&live);
+    // kolejnosc przezywa ponowne uruchomienie programu
+    let live = Live::load(d.0.join("stan/misja.json")).unwrap();
+    assert_eq!(view(&live, 4)["undone"], "a");
+    live.restore(None).unwrap();
+    assert_eq!(all(&live), second);
+    assert_eq!(view(&live, 4)["undone"], "c");
+    live.restore(None).unwrap();
+    assert_eq!(all(&live), first);
+    // samo odwrocenie tez niczego nie gubi
+    live.restore(None).unwrap();
+    assert_eq!(all(&live), third);
+}
+
+#[test]
 fn undo_requeues_work_that_was_unfinished_at_that_moment() {
     let d = Dir::new("rownolegle");
     let app = d.app();
