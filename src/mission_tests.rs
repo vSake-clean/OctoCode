@@ -31,7 +31,8 @@ fn ctx(engines: &[&str], f: impl Fn(&str, &str) -> Result<String, String> + Send
     let found: Vec<EngineSpec> = engines.iter().map(|e| EngineSpec::parse(e).unwrap()).collect();
     let set = Settings { tries: 3, secs: 5, ..Default::default() };
     let c = Ctx {
-        ladder: Ladder::build(&set, &found),
+        ladder: Ladder::build(&set, &found, &Default::default()),
+        board: Default::default(),
         agents: 4,
         approve: false,
         agent: "build".into(),
@@ -478,4 +479,52 @@ fn mission_goes_on_without_a_point() {
     assert_eq!((s.status.as_str(), s.notes.len()), ("done", 1), "{s:#?}");
     assert!(s.notes[0].starts_with("Bez punktu przywracania: ") && view(&live, 4)["tasks"][1]["undo"].is_null(), "{:?}", s.notes);
     assert!(live.restore(Some("a")).is_err());
+}
+
+#[test]
+fn board_counts_only_checked_work() {
+    let d = Dir::new("ranking");
+    let app = d.app();
+    let p = plan(
+        json!([
+            {"id": "a", "title": "a", "stage": "Backend", "desc": "x", "deps": [], "files": ["a"], "level": 1, "check": ["grep -q dobre a"]},
+            {"id": "b", "title": "b", "stage": "Backend", "desc": "x", "deps": ["a"], "files": ["b"], "level": 1},
+            {"id": "c", "title": "c", "stage": "Backend", "desc": "x", "deps": ["b"], "files": ["c"], "level": 1, "check": ["test -f c"]}]),
+        json!([{"text": "plik", "cmd": "test -f a"}]),
+    );
+    let limit = AtomicUsize::new(0);
+    let (c, _) = ctx(&["x/m-free", "qwen", "claude"], usual(app.clone(), p, move |e, text| {
+        let f = ["a", "b", "c"].into_iter().find(|x| text.contains(&format!("ZADANIE: {x}\n"))).unwrap();
+        if f == "c" && limit.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err("timeout".into());
+        }
+        std::fs::write(app.join(f), if e == "qwen" { "dobre" } else { "zle" }).unwrap();
+        Ok("wszystko gotowe".into())
+    }));
+    let s = go(&d.live(), &c);
+    assert_eq!(s.status, "done", "{s:#?}");
+    let t = c.board.table();
+    let n = |e: &str, l: usize| t.get(e).and_then(|x| x.get(&l)).map_or((0, 0, 0, 0), |s| (s.first, s.fixed, s.failed, s.crashes));
+    // plan i c za pierwszym razem, a nieudane, awaria przy c; b bez sprawdzenia sie nie liczy
+    assert_eq!((n("x/m-free", 1), n("qwen", 2)), ((2, 0, 1, 1), (0, 1, 0, 0)), "{t:?}");
+    assert_eq!(t.get("claude"), None, "recenzja i README nie podnosza oceny");
+    // odmowa uzytkownika: ani zaliczone, ani nieudane
+    let done = |checks: &[&str]| Task { check: checks.iter().map(|c| c.to_string()).collect(), ..Default::default() };
+    assert_eq!((mark(&done(&["x"]), &Out::Done(String::new(), false)), mark(&done(&[]), &Out::Cancelled)), (None, None));
+    let d = Dir::new("odmowa");
+    let (app, p) = (d.app(), plan(json!([{"id": "a", "title": "a", "stage": "Backend", "desc": "x", "files": ["a"], "level": 1, "check": ["test -f a"]}]), json!([{"text": "x", "cmd": "test -f a"}])));
+    let answer = usual(app.clone(), p, move |_, _| {
+        std::fs::write(app.join("a"), "").unwrap();
+        Ok("ok".into())
+    });
+    let (mut c, _) = ctx(&["x/m-free"], |_, _| Ok(String::new()));
+    c.exec = Arc::new(move |spec, job, _h, on| {
+        if job.text.contains("ZADANIE: a") {
+            on(Engine::Tool { id: "1".into(), name: "bash".into(), status: "error".into(), input: json!({"command": "ls"}), output: web::REFUSED.into() });
+        }
+        answer(&spec.label(), &job.text)
+    });
+    assert_eq!(go(&d.live(), &c).status, "done");
+    let s = c.board.table()["x/m-free"][&1];
+    assert_eq!((s.first, s.failed), (1, 0), "sam plan");
 }

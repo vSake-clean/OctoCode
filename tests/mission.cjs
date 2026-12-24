@@ -88,6 +88,9 @@ test('/mission: od celu do działającej aplikacji, z porażką testów i napraw
   const steps = b.seen.map(s => s.mission).filter(Boolean)
   assert.ok(steps.every(x => x.percent === Math.floor(x.done * 100 / x.total))); assert.ok(steps.some(x => x.errors > 0) && steps.some(x => x.agents === 1 && x.max === 3))
   assert.ok(steps.some(x => x.tasks.some(y => y.now === 'write: suma.js')))
+  // Ranking: plan i zadania z komendą. „Testy” nie mają sprawdzenia, a recenzja i README nie mówią nic o pracy.
+  const rank = s => s.ranking.map(r => [r.engine, r.level, r.first, r.fixed, r.failed, r.crashes].join(' '))
+  assert.deepEqual(rank(end), ['atrapa/slaby-free Podstawa 1 0 0 0', 'atrapa/sredni Rozwój 1 0 0 0', 'atrapa/mocny-pro Wykończenie 1 0 0 0'])
   assert.match(end.messages.at(-1).content, /Misja gotowa i sprawdzona/); assert.equal(end.messages[0].content, '/mission Program sumujący liczby')
   b.send('', 'missionPack'); const packed = await b.wait(s => s.mission?.package)
   assert.ok(fs.statSync(path.join(f.app, packed.mission.package)).size > 100)
@@ -173,6 +176,23 @@ test('/mission: tryb plan tylko planuje, zgoda na sprawdzenia, odmowa w katalogu
   b.send('/new'); await b.wait(s => !s.mission)
   b.send('/cwd ' + f.home); await b.wait(s => s.cwd === f.home)
   b.send('/mission cokolwiek'); const no = await b.wait(s => s.status.includes('katalogu domowym')); assert.ok(!no.mission && !no.busy)
+})
+
+test('Ranking: wyniki układają silniki dopiero po włączeniu, a czyszczenie je usuwa', async t => {
+  const f = project(); t.after(f.dispose); const file = f.data + '/wyniki.json', n = (first, failed) => ({ first, fixed: 0, failed, crashes: 1, secs: 60 * (first + failed) })
+  f.write(file, { 'atrapa/slaby-free': { 1: n(14, 0) }, 'atrapa/sredni': { 2: n(1, 9) } })
+  const b = start(t, f), s = await b.wait(s => s.models.length === 3), names = s => s.ladder.map(x => x[1])
+  assert.deepEqual(names(s), [['atrapa/slaby-free'], ['atrapa/sredni'], [], ['atrapa/mocny-pro']]); assert.deepEqual(s.ranking[0], { engine: 'atrapa/slaby-free', level: 'Podstawa', first: 14, fixed: 0, failed: 0, crashes: 1, secs: 60, score: 78 })
+  const set = mission => b.send('', 'configure', { ...s.config, mission: { ...s.config.mission, ...mission } })
+  set({ ranked: true }); const on = await b.wait(s => s.config.mission.ranked)
+  assert.deepEqual(names(on), [['atrapa/sredni'], ['atrapa/slaby-free'], [], ['atrapa/mocny-pro']])
+  assert.deepEqual([on.ladder[0][2], on.ladder[1][2]], [[['atrapa/sredni', 'poziom niżej niż „Rozwój”, bo tam 1 z 10 prób zaliczonych']], [['atrapa/slaby-free', 'poziom wyżej niż „Podstawa”, bo tam 14 z 14 prób zaliczonych']]])
+  // Pełna nazwa wpisana przez użytkownika wygrywa z wynikami.
+  set({ ranked: true, levels: s.config.mission.levels.map((l, i) => i === 1 ? 'atrapa/sredni, ' + l : l) }); await b.wait(s => names(s)[1].join() === 'atrapa/sredni,atrapa/slaby-free')
+  set({ ranked: true }); await b.wait(s => names(s)[0][0] === 'atrapa/sredni')
+  b.send('/mission Program sumujący liczby'); await b.wait(s => !s.busy && s.mission?.status === 'done')
+  assert.deepEqual(f.log().slice(0, 3), ['atrapa/sredni PLAN', 'atrapa/slaby-free Rdzeń', 'atrapa/slaby-free Testy'])
+  b.send('', 'missionForget'); const off = await b.wait(s => !s.ranking.length); assert.deepEqual(names(off), names(s)); assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {})
 })
 
 test('TODO z OpenCode: jedna lista z todowrite, także po ponownym otwarciu', async t => {

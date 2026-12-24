@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Icon, type Glyph } from './widgets'
-import type { State, Action, Config } from './types'
+import type { State, Action, Config, Rank } from './types'
 
 const themes: [string, string][] = [['auto', 'Jak w systemie'], ['light', 'Jasny'], ['dark', 'Ciemny']]
 export const accents: [string, string, string][] = [['violet', 'Fiolet Octo', '#7d57ea'], ['blue', 'Niebieski', '#2f6fe4'], ['teal', 'Morski', '#0b7f8c'], ['green', 'Zielony', '#12805a'], ['orange', 'Pomarańczowy', '#b9530d'], ['pink', 'Różowy', '#c93f86']]
@@ -23,10 +23,17 @@ export function applyTheme(name = localStorage.getItem('theme') || 'auto') {
 }
 const tabs: [string, Glyph][] = [['Ogólne', 'SlidersHorizontal'], ['Wygląd', 'Sparkles'], ['Agenci', 'Bot'], ['Silniki zapasowe', 'RotateCcw'], ['Instrukcje', 'FileText'], ['Pamięć', 'Brain'], ['Misja', 'Workflow']]
 
+const span = (s: number | null) => s == null ? '–' : s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1).replace('.', ',') + ' h'
+/** Jak silniki wypadają w misjach. Ocena to dolna granica przedziału, więc kilka prób daje niską. */
+export const Ranking = ({ rows }: { rows: Rank[] }) => <div className="rank"><div className="table"><table>
+  <thead><tr><th>Silnik i poziom</th><th title="Ostrożna ocena: tyle prób silnik zalicza co najmniej, z pewnością 95%">Ocena</th><th title="Zaliczone za pierwszym razem">Od razu</th><th title="Zaliczone po wcześniejszych nieudanych próbach">Poprawione</th><th title="Próby, które nie przeszły sprawdzenia">Nieudane</th><th title="Brak odpowiedzi albo wyczerpany limit, nie wpływa na ocenę">Awarie</th><th title="Średni czas próby razem ze sprawdzeniem i czekaniem na zgody">Czas</th></tr></thead>
+  <tbody>{rows.map(r => <tr key={r.engine + r.level}><td><b>{r.engine}</b><small>{r.level}</small></td><td>{r.score == null ? '–' : r.score + '%'}</td><td>{r.first}</td><td>{r.fixed}</td><td>{r.failed}</td><td>{r.crashes}</td><td>{span(r.secs)}</td></tr>)}</tbody></table></div>
+  <small>Liczą się tylko próby sprawdzone komendą i plany. Ocena jest ostrożna: im mniej prób, tym niższa.</small></div>
+
 export function Settings({ s, act, close, notes, saveNotes, gallery }: { gallery: () => void, s: State, act: Action, close: () => void, notes: string, saveNotes: (v: string) => void }) {
   const [p, set] = useState({ ...s.config }), [model, setModel] = useState(s.model), [cwd, setCwd] = useState(s.cwd)
   const [fallback, chain] = useState(p.fallback.join(', ')), [instructions, edit] = useState(notes)
-  const [tab, show] = useState(0), [wipe, ask] = useState(false), [, redraw] = useState(0)
+  const [tab, show] = useState(0), [wipe, ask] = useState(false), [forget, drop] = useState(false), [, redraw] = useState(0)
   const look = (key: string, value: string) => { localStorage.setItem(key, value); applyLook(); applyTheme(); redraw(n => n + 1) }, has = (key: string, or: string) => localStorage.getItem(key) || or
   const field = (k: keyof Config, label: string, min?: number, max?: number) => <label>{label}
     <input spellCheck={false} type={min == null ? 'text' : 'number'} value={String(p[k])} min={min} max={max} list={['planner', 'reviewer', 'sub_engine'].includes(k) ? 'engines' : undefined}
@@ -86,11 +93,16 @@ export function Settings({ s, act, close, notes, saveNotes, gallery }: { gallery
           {toggle('vault_on', 'Dołącz instrukcje sejfu')}{field('vault_path', 'Ścieżka do sejfu')}
         </>}
         {tab === 6 && <>
-          <p>Misja zaczyna od pierwszego poziomu, a po nieudanym sprawdzeniu przechodzi wyżej. To ustawienie domyślne, nie zmierzony ranking. Wpisz po przecinku nazwę strony, pełną nazwę modelu albo słowo z jego nazwy. Pełna nazwa ma pierwszeństwo, potem najniższy pasujący poziom. Reszta trafia na drugi.</p>
-          {['1. Podstawa', '2. Rozwój', '3. Trudne części i integracja', '4. Recenzja, naprawy, wykończenie'].map((name, i) => { const [n, list] = s.ladder?.[i] || [0, []]; return <label key={name}>{name}
+          <p>Misja zaczyna od pierwszego poziomu, a po nieudanym sprawdzeniu przechodzi wyżej. Wpisz po przecinku nazwę strony, pełną nazwę modelu albo słowo z jego nazwy. Pełna nazwa ma pierwszeństwo, potem najniższy pasujący poziom. Reszta trafia na drugi.</p>
+          {['1. Podstawa', '2. Rozwój', '3. Trudne części i integracja', '4. Recenzja, naprawy, wykończenie'].map((name, i) => { const [n, list, moved] = s.ladder?.[i] || [0, []]; return <label key={name}>{name}
             <input spellCheck={false} value={p.mission.levels[i] || ''} onChange={e => plan({ levels: p.mission.levels.map((x, k) => k === i ? e.target.value : x) })} />
-            <small>{n ? 'Teraz dostępne: ' + list.join(', ') + (n > list.length ? ' i jeszcze ' + (n - list.length) : '') : 'Teraz nic tu nie ma, misja weźmie następny wyższy poziom, a gdy go brak, niższy.'}</small></label> })}
+            <small>{n ? 'Teraz dostępne: ' + list.join(', ') + (n > list.length ? ' i jeszcze ' + (n - list.length) : '') : 'Teraz nic tu nie ma, misja weźmie następny wyższy poziom, a gdy go brak, niższy.'}</small>
+            {moved?.map(([who, why]) => <small key={who} className="moved"><Icon name="Repeat2" size={12} /><span><b>{who}</b>: {why}</span></small>)}</label> })}
           <label>Nie używaj w misji<input spellCheck={false} value={p.mission.skip} onChange={e => plan({ skip: e.target.value })} /><small>Modele płatne obciążają Twoje konto u dostawcy. Wpisz tu te, których misja ma nie ruszać.</small></label>
+          <label className="check"><input type="checkbox" checked={!!p.mission.ranked} onChange={e => plan({ ranked: e.target.checked })} />Układaj kolejność według wyników</label>
+          <p>Wyniki zmieniają kolejność w poziomie po 5 sprawdzonych próbach, a poziom najwyżej o jeden i dopiero przy wyraźnej przewadze lub słabości. Silniki wpisane przez Ciebie pełną nazwą i lista pominiętych zostają bez zmian.</p>
+          {s.ranking?.length ? <><Ranking rows={s.ranking} /><Button icon="Trash2" tip="Usuń zapisane wyniki silników" click={() => { if (forget) act('missionForget'); drop(!forget) }}>{forget ? 'Na pewno? Wyniki znikną na stałe' : 'Wyczyść wyniki'}</Button></>
+            : <p>Nie ma jeszcze wyników. Pojawią się po pierwszej misji.</p>}
           <label>Próby na zadanie<input type="number" min={1} max={8} value={p.mission.tries} onChange={e => plan({ tries: Number(e.target.value) })} /></label>
           <label>Limit komendy sprawdzającej w sekundach<input type="number" min={10} max={1800} value={p.mission.secs} onChange={e => plan({ secs: Number(e.target.value) })} /></label>
         </>}

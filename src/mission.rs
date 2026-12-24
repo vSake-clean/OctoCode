@@ -4,6 +4,7 @@
 
 use crate::ladder::{self, Ladder, Settings};
 use crate::points::Store;
+use crate::ranking::{self, Board};
 use crate::*;
 use serde_json::{json, Value};
 use std::io::Read;
@@ -733,6 +734,8 @@ pub type Exec = dyn Fn(&EngineSpec, Job, &RunHandle, &mut dyn FnMut(Engine)) -> 
 
 pub struct Ctx {
     pub ladder: Ladder,
+    /// gdzie zapisac wyniki silnikow
+    pub board: Arc<Board>,
     pub agents: usize,
     pub approve: bool,
     pub agent: String,
@@ -876,7 +879,8 @@ fn release(s: &mut State) {
 }
 
 enum Out {
-    Done(String),
+    /// odpowiedz i czy przeszly wszystkie komendy sprawdzajace (false takze wtedy, gdy ich nie bylo)
+    Done(String, bool),
     Planned(Vec<Task>, Vec<Criterion>, String, String),
     Reviewed(String, Option<Verdict>),
     Verified(Vec<(usize, Check)>),
@@ -927,10 +931,12 @@ fn work(t: &Task, s: &State, spec: Option<&EngineSpec>, ctx: &Ctx, h: &RunHandle
     if !files.is_empty() && !files.iter().any(|f| cwd.join(f).exists()) {
         return Out::Failed(format!("Nie powstał żaden z zadeklarowanych plików: {}", files.join(", ")));
     }
+    let mut proven = !t.check.is_empty();
     for c in &t.check {
         on(Engine::Status(c.clone()));
         match run_check(c, cwd, ctx, h) {
-            Check::Ok | Check::Skipped => {}
+            Check::Ok => {}
+            Check::Skipped => proven = false,
             Check::Fail(code, out) => return Out::Failed(describe(c, code, &out)),
             Check::Cancelled => return Out::Cancelled,
         }
@@ -938,7 +944,21 @@ fn work(t: &Task, s: &State, spec: Option<&EngineSpec>, ctx: &Ctx, h: &RunHandle
     if t.kind == Kind::Review {
         return Out::Reviewed(clip(&reply, 4000), from_reply(&reply).ok());
     }
-    Out::Done(clip(&reply, 4000))
+    Out::Done(clip(&reply, 4000), proven)
+}
+
+/// Wynik proby do rankingu silnikow. Licza sie plany (sprawdza je program) i zadania z komenda sprawdzajaca,
+/// ktora przeszla albo nie. Sprawdzenie README niczego nie mowi o pracy, wiec dokumentacja sie nie liczy.
+fn mark(t: &Task, out: &Out) -> Option<ranking::Mark> {
+    use ranking::Mark::*;
+    let good = if t.error.is_empty() { First } else { Fixed };
+    let rated = t.kind == Kind::Plan || (t.kind == Kind::Work && t.id != "dokumentacja");
+    match out {
+        Out::Engine(_) => Some(Crash),
+        Out::Planned(..) | Out::Done(_, true) if rated => Some(good),
+        Out::Failed(_) if rated => Some(Failed),
+        _ => None,
+    }
 }
 
 fn node(t: &Task, ctx: &Ctx) -> TaskInfo {
@@ -979,7 +999,7 @@ pub fn run(live: &Live, ctx: &Ctx, tx: &Sender<Engine>, h: &RunHandle) {
         s.reason.clear();
         s.ended = None;
     });
-    let (etx, erx) = channel::<(String, Out)>();
+    let (etx, erx) = channel::<(String, Out, bool)>();
     let mut down: Vec<String> = Vec::new();
     let mut strikes: HashMap<String, usize> = HashMap::new();
     let mut flight: BTreeMap<String, (RunHandle, Instant)> = BTreeMap::new();
@@ -1030,7 +1050,12 @@ pub fn run(live: &Live, ctx: &Ctx, tx: &Sender<Engine>, h: &RunHandle) {
             let (snap, etx, txx, now) = (live.get(), etx.clone(), tx.clone(), live.now.clone());
             sc.spawn(move || {
                 let t = snap.tasks.iter().find(|t| t.id == id).expect("zadanie misji");
+                // uzytkownik odrzucil albo pominal polecenie modelu: wynik nie mowi nic o modelu
+                let mut refused = false;
                 let mut on = |e: Engine| {
+                    if let Engine::Tool { output, .. } = &e {
+                        refused |= output == web::REFUSED || output.ends_with(web::SKIPPED);
+                    }
                     let what = match e {
                         // wezwany model: wpis pod zadaniem i w drzewie rozmowy
                         Engine::Task(n) => {
@@ -1080,7 +1105,7 @@ pub fn run(live: &Live, ctx: &Ctx, tx: &Sender<Engine>, h: &RunHandle) {
                     now.lock().unwrap().insert(id.clone(), what);
                 };
                 let out = work(t, &snap, spec.as_ref().map(|x| &x.1), ctx, &child, &mut on);
-                let _ = etx.send((id, out));
+                let _ = etx.send((id, out, refused));
             });
         }
         if !stop && h.cancel.load(Ordering::SeqCst) {
@@ -1091,15 +1116,20 @@ pub fn run(live: &Live, ctx: &Ctx, tx: &Sender<Engine>, h: &RunHandle) {
             finish(live, stop, live.pause.load(Ordering::SeqCst), halt.take());
             break;
         }
-        let Ok((id, out)) = erx.recv_timeout(Duration::from_millis(200)) else { continue };
-        let late = flight.remove(&id).is_some_and(|f| f.1.elapsed() > TURN);
+        let Ok((id, out, refused)) = erx.recv_timeout(Duration::from_millis(200)) else { continue };
+        let took = flight.remove(&id).map_or(Duration::ZERO, |f| f.1.elapsed());
+        let late = took > TURN;
         live.now.lock().unwrap().remove(&id);
         let out = match out {
             Out::Cancelled if late && !stop => Out::Engine("przekroczono czas tury".into()),
             o => o,
         };
         live.change(|s| {
-            let eng = s.task(&id).engine.clone();
+            let t = s.task(&id);
+            let eng = t.engine.clone();
+            if let Some(m) = mark(t, &out).filter(|_| !refused && !eng.is_empty()) {
+                ctx.board.add(&eng, t.level, m, took.as_secs());
+            }
             if !matches!(out, Out::Engine(_) | Out::Cancelled) {
                 strikes.remove(&eng);
             }
@@ -1112,7 +1142,7 @@ pub fn run(live: &Live, ctx: &Ctx, tx: &Sender<Engine>, h: &RunHandle) {
             };
             match out {
                 Out::Cancelled => s.task(&id).status = "pending".into(),
-                Out::Done(text) => {
+                Out::Done(text, _) => {
                     let t = s.task(&id);
                     t.summary = text;
                     ends(t, "completed", "ok");
@@ -1494,6 +1524,10 @@ impl OctoApp {
 
     /// Przyciski panelu.
     pub(crate) fn mission_act(&mut self, action: &str, text: &str) -> Result<(), String> {
+        if action == "missionForget" {
+            self.board.clear();
+            return Ok(());
+        }
         let live = self.cur().mission.clone().ok_or("W tej rozmowie nie ma misji")?;
         let busy = self.cur().busy;
         match action {
@@ -1552,11 +1586,11 @@ impl OctoApp {
         if clash {
             return self.say("w tym katalogu pracuje już inna misja");
         }
-        let ladder = Ladder::build(&self.mission, &self.found());
+        let ladder = Ladder::build(&self.mission, &self.found(), &self.board.table());
         if ladder.is_empty() {
             return self.say("misja nie ma żadnego silnika: sprawdź listę pominiętych w ustawieniach");
         }
-        let opts = self.opts();
+        let (opts, board) = (self.opts(), self.board.clone());
         let c = self.cur_mut();
         let (plan_only, approve) = (c.agent == "plan", opts.approve);
         let extra = orchestra::Extra {
@@ -1595,6 +1629,7 @@ impl OctoApp {
         });
         let ctx = Ctx {
             ladder,
+            board,
             agents: opts.max_agents,
             approve,
             agent: if plan_only { "build".into() } else { c.agent.clone() },

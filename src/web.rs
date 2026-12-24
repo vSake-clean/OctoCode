@@ -1017,6 +1017,10 @@ const MAX_REREADS: usize = if cfg!(test) { 2 } else { 8 };
 /// Ile razy w jednej turze prosic model o poprawny zapis polecenia.
 const MAX_REMINDERS: usize = 2;
 
+/// Wynik polecenia, ktorego uzytkownik nie puscil albo ktore przerwal.
+pub(crate) const REFUSED: &str = "odrzucone przez uzytkownika";
+pub(crate) const SKIPPED: &str = "\n[POMINIETO przez uzytkownika - komenda zabita]";
+
 pub(crate) fn kill_group(pid: u32) {
     let _ = Command::new("kill")
         .args(["-KILL", "--", &format!("-{pid}")])
@@ -1122,7 +1126,7 @@ fn run_cmd_inner(
                 note = "\n[PRZERWANO]";
             } else if skipped {
                 rc = 130;
-                note = "\n[POMINIETO przez uzytkownika - komenda zabita]";
+                note = SKIPPED;
             } else {
                 rc = 124;
                 note = "\n[TIMEOUT po 60s - komenda zabita. Dlugo dzialajace procesy uruchamiaj w tle: nohup ... > log 2>&1 &]";
@@ -1587,7 +1591,7 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                             name: "bash".into(),
                             status: "error".into(),
                             input,
-                            output: "odrzucone przez uzytkownika".into(),
+                            output: REFUSED.into(),
                         });
                         let label = if cmds.len() > 1 { format!(" #{}", i + 1) } else { String::new() };
                         report.push_str(&format!(

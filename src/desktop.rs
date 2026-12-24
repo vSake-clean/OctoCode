@@ -96,7 +96,9 @@ impl OctoApp {
         data["paused"] = json!(c.queue_paused);
         data["todo"] = json!(todo::current(&c.messages));
         data["mission"] = json!(c.mission.as_ref().map(|m| mission::view(m, self.max_agents)));
-        data["ladder"] = json!(ladder::Ladder::build(&self.mission, &self.found()).labels().iter().map(|l| (l.len(), &l[..l.len().min(8)])).collect::<Vec<_>>());
+        let ladder = ladder::Ladder::build(&self.mission, &self.found(), &self.board.table());
+        data["ladder"] = json!(ladder.labels().iter().map(|l| (l.len(), &l[..l.len().min(8)], ladder.moved.iter().filter(|m| l.contains(&m.0)).collect::<Vec<_>>())).collect::<Vec<_>>());
+        data["ranking"] = json!(self.board.rows());
         data["loop"]=json!(c.loop_state.as_ref().map(|l|json!({"runs":l.runs,"seconds":l.next_at.map(|t|t.saturating_duration_since(Instant::now()).as_secs()),"dynamic":l.interval.is_none()})));
         data
     }
