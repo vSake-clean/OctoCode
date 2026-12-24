@@ -1122,6 +1122,7 @@ fn run_cmd_inner(
     if std::env::var_os("LANG").map_or(true, |v| v.is_empty()) && std::env::var_os("LC_ALL").is_none() {
         c.env("LANG", "C.UTF-8");
     }
+    let _alive = crate::engine::Alive::start();
     let mut child = match c.spawn() {
         Ok(c) => c,
         Err(e) => return (127, format!("nie udalo sie uruchomic bash: {e}")),
@@ -1807,6 +1808,22 @@ mod tests {
         assert_eq!(rc, 1);
         assert_eq!(out, "hi\nerr");
         assert_eq!(cwd, PathBuf::from("/usr"));
+    }
+
+    #[test]
+    fn closing_the_program_waits_for_a_command() {
+        let (stop, pid) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(String::new())));
+        let (s, p) = (stop.clone(), pid.clone());
+        thread::spawn(move || run_cmd("echo $$; sleep 60", &mut PathBuf::from("/tmp"), &s, &AtomicBool::new(false), &mut |o| *p.lock().unwrap() = o.trim().into()));
+        while pid.lock().unwrap().is_empty() {
+            thread::sleep(Duration::from_millis(20));
+        }
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(400));
+            stop.store(true, Ordering::SeqCst);
+        });
+        crate::engine::wait_stopped();
+        assert!(!PathBuf::from("/proc").join(&*pid.lock().unwrap()).exists(), "program wyszedł przed zabiciem komendy");
     }
 
     fn post(path: &str, origin: Option<&str>, body: &str) -> (u16, String) {

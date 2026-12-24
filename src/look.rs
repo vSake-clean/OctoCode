@@ -1,6 +1,7 @@
 //! "Zrob tak jak na obrazku": wzor misji, zdjecie zbudowanej aplikacji i porownanie obu. Roznice ocenia
 //! model, ktory widzi obrazy, a liczba z programu tylko pomaga.
 
+use crate::engine::Alive;
 use crate::shots;
 use crate::util;
 use crate::web;
@@ -59,6 +60,8 @@ pub enum Miss {
 pub struct Group {
     pub child: Child,
     out: Arc<Mutex<Vec<u8>>>,
+    /// znika po `drop`, czyli juz po zabiciu grupy
+    _alive: Alive,
 }
 
 impl Group {
@@ -68,6 +71,7 @@ impl Group {
             c.env("LANG", "C.UTF-8");
         }
         std::os::unix::process::CommandExt::process_group(&mut c, 0);
+        let alive = Alive::start();
         let mut child = c.spawn()?;
         let out = Arc::new(Mutex::new(Vec::<u8>::new()));
         if let Some(mut pipe) = child.stdout.take() {
@@ -82,7 +86,7 @@ impl Group {
                 }
             });
         }
-        Ok(Group { child, out })
+        Ok(Group { child, out, _alive: alive })
     }
 
     pub fn text(&self) -> String {

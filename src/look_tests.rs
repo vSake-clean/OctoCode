@@ -88,3 +88,18 @@ fn server_lives_only_for_the_photo() {
     assert_eq!(go(&look(&url, "sleep 30")), Err(Miss::Cancelled));
     assert_eq!(seen.lock().unwrap().len(), 2, "bez dodatkowych zdjęć");
 }
+
+#[test]
+fn closing_the_program_waits_for_live_groups() {
+    let d = Dir::new("zamykanie");
+    let mut c = Command::new("bash");
+    c.args(["-c", "sleep 60 & wait"]);
+    let g = Group::spawn(c, &d.0).unwrap();
+    let pid = g.child.id();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        drop(g);
+    });
+    crate::engine::wait_stopped();
+    assert!(!Path::new(&format!("/proc/{pid}")).exists(), "program wyszedł przed zabiciem grupy");
+}
