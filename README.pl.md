@@ -65,11 +65,15 @@ Ośmiorniczka ma 80 scenek: praca, komendy, morze, pogoda, zabawa, kosmos, świ�
 
 W **Pluginy** instalujesz, wyłączasz i usuwasz dodatki: wbudowane albo z własnego folderu. Pierwszy to **Nadzorca Codex**. DeepSeek czyta wybraną sesję Codex z aplikacji ChatGPT i pisze do niej, aż spełni Twoje instrukcje. Zawraca ją na temat, wznawia pracę po odnowieniu limitu i może pisać cyklicznie, na przykład co 300 minut. Po odmowie wysyła najwyżej dwa rzeczowe wyjaśnienia, potem pyta Ciebie.
 
-W katalogu są 22 pluginy w działach AI, Kod, Praca i System, między innymi recenzent zmian, rada modeli, kolejka zadań, strażnik testów, skaner sekretów i statystyki.
+W katalogu są 23 pluginy w działach AI, Kod, Praca i System, między innymi recenzent zmian, rada modeli, kolejka zadań, strażnik testów, skaner sekretów i statystyki.
 
 ![Lista pluginów z wyszukiwarką i działami](docs/screenshots/plugins.png)
 
 **Kronikarz Obsidian** po zakończeniu sesji prosi DeepSeeka o streszczenie i zapisuje notatkę w sejfie, z odnośnikiem w notatce dziennej.
+
+### Powiadomienia na telefon
+
+Plugin wysyła krótką wiadomość przez [ntfy](https://ntfy.sh) albo Twojego bota Telegram, gdy misja się skończy lub utknie albo gdy komenda za długo czeka na zgodę. Możesz też włączyć powiadomienie o końcu dłuższej odpowiedzi. Nic nie wychodzi, dopóki nie ustawisz kanału i nie naciśniesz **Wyślij próbne**. Treść jest ogólna, np. „Misja skończona”, a tytuł rozmowy dodajesz osobnym przełącznikiem. Temat na ntfy.sh jest publiczny dla każdego, kto go zna, więc zostaw długi, wylosowany. Działa tylko, gdy OctoCode jest włączony, a zgody na komendę nie udzielisz z telefonu.
 
 Instrukcje obu pluginów i opis tworzenia własnych: [plugins/README.md](plugins/README.md).
 
@@ -92,6 +96,10 @@ Wiadomości, załączniki, instrukcje projektu i wyniki narzędzi docierają do 
 W trybie plan polecenia są tylko wyświetlane. W build i nyx ustaw `/approve on`, aby wybrać „Uruchom” albo „Odrzuć” dla każdej komendy. „Pomiń komendę” kończy wybrany proces. Po 60 sekundach OctoCode przerywa polecenie i zachowuje częściowy wynik.
 
 Jeśli OctoCode po ośmiu próbach odczytu nadal wykrywa niedokończoną komendę, przerywa krok i pomija wszystkie polecenia z tej odpowiedzi.
+
+### Test stron
+
+W „Ustawienia → Silniki” albo po wpisaniu `/test-stron` widać, które strony i OpenCode są gotowe. „Sprawdź karty” nic nie wysyła, pokazuje tylko to, co zgłasza rozszerzenie Firefoksa. „Wyślij próbne pytanie” prosi każdy zaznaczony silnik o jedno słowo w nowym czacie i sprawdza, czy odpowiedź wróciła cała. Zużywa po jednej wiadomości z limitu konta, więc najpierw prosi o potwierdzenie. Pyta po jednym silniku naraz, każdy do minuty, pomija strony, na których trwa praca, i da się przerwać. Ostatni wynik, czas odpowiedzi i konkretna rada, na przykład gdzie się zalogować, zostają na liście po restarcie.
 
 ## Rozmowy
 
@@ -237,6 +245,7 @@ Wpisz `/`, a nad polem pojawi się lista (filtruje się w trakcie pisania). Strz
 |---|---|
 | `/new` | nowy czat (Ctrl+N) |
 | `/silnik <nazwa>`, `/opencode`, `/deepseek` | zmiana silnika |
+| `/test-stron`, `/test-stron [wyslij\|stop]` | test stron |
 | `/plan` `/build` `/nyx` | zmiana agenta (też Tab / Shift+Tab) |
 | `/tryb [solo\|plan\|orkiestra]` | tryb pracy |
 | `/swarm <cel>`, `/agents [1-50]` | rój subagentów, limit równoległych |
@@ -287,6 +296,7 @@ Obrazy, PDF i pliki Office do 8 MB rozszerzenie wgrywa do czatu na stronie.
 
 - Stan (ustawienia, historia promptów): `~/.local/share/octocode/state.json`.
 - Rozmowy: `~/.local/share/octocode/chats/` (`OCTOCODE_CHATS_DIR`), starsze DeepSeek: `deepseek/` (`OCTOCODE_DS_DIR`).
+- Ostatni test stron: `~/.local/share/octocode/site-test.json`.
 - Instrukcje i komendy: `~/.config/octocode/` (`OCTOCODE_CONFIG_DIR`).
 - `OCTOCODE_PORT` zmienia port mostu (domyślnie 8767; rozszerzenie zna tylko 8767).
 - `OCTO_OPEN=<id rozmowy lub sesji>` otwiera rozmowę po starcie, a `OCTO_INPUT='/lo'` wypełnia pole wpisywania.

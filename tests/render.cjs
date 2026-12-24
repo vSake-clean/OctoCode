@@ -171,6 +171,19 @@ test('React: lista pluginów, widok nadzorcy, formularz i nieznane bloki', async
   assert.match(show('plugin:nadzorca', { installed: [], available: [] }), /Pluginy/)
 })
 
+test('React: test stron pokazuje stan, czas i radę, a pierwsze kliknięcie nic nie wysyła', () => {
+  const { SiteTest } = require('../desktop/sites.tsx'), acts = [], mark = (state, tip = '', ms = null) => ({ state, tip, ms, at: 1766570000 })
+  const row = (key, name, card, ask = null, now = null) => ({ key, name, now, card: card && mark(card, card === 'noinput' ? 'Zaloguj się na stronie' : ''), ask })
+  const show = extra => { controls = []; return renderToStaticMarkup(React.createElement(SiteTest, { act: (...a) => acts.push(a), s: { probe: { note: '', running: false, stopping: false, rows: [
+    row('opencode', 'OpenCode', 'ok'), row('qwen', 'Qwen', 'ok', mark('ok', '', 1240)), row('zai', 'Z.ai', 'ok', mark('silent', 'Przeładuj kartę')), row('kimi', 'Kimi', 'noinput')], ...extra } } })) }
+  let html = show({}); const send = () => controls.find(x => x.title === 'Wyślij próbne pytanie')
+  for (const text of ['CLI gotowe', 'Karta gotowa', '1,2 s', 'Nie odpowiada', 'Przeładuj kartę', 'Niezalogowany lub brak pola', 'Zaloguj się na stronie', 'zużywa po jednej wiadomości z limitu Twojego konta', 'Wyślij próbne pytanie (3)']) assert.ok(html.includes(text), text)
+  send().onClick(); assert.deepEqual(acts, [], 'pytanie poszło bez potwierdzenia')
+  controls.find(x => x.title?.startsWith('Sprawdź karty')).onClick(); assert.deepEqual(acts.pop(), ['probeCards'])
+  html = show({ running: true, note: 'Brak rozszerzenia', rows: [row('qwen', 'Qwen', 'ok', null, 'running'), row('zai', 'Z.ai', 'ok', null, 'queued')] })
+  assert.ok(html.includes('Czekam na odpowiedź') && html.includes('W kolejce') && html.includes('Brak rozszerzenia') && !send()); controls.find(x => x.title === 'Przerwij próbne pytania').onClick(); assert.deepEqual(acts.pop(), ['probeStop'])
+})
+
 test('Octo: 80 różnych scenek rysuje się w kadrze, a dobór zna narzędzia i kalendarz', () => {
   const { ACTS, stage, pickAct, actFor, seasonal } = require('../desktop/octo-acts.tsx'), { draw, VIEW } = require('../desktop/octo.tsx')
   assert.equal(ACTS.length, 80); assert.equal(new Set(ACTS.map(a => a.id)).size, 80); assert.equal(new Set(ACTS.map(a => a.name)).size, 80)

@@ -109,6 +109,7 @@ function Form({ b, s, act }: { b: Extract<Block, { type: 'form' }>, s: State, ac
     const common = { value: String(value(f)), onChange: (e: { target: { value: string } }) => set({ ...values, [f.key]: e.target.value }) }
     if (f.type === 'area') return <textarea rows={f.rows || 3} {...common} />
     if (f.type === 'number') return <input type="number" min={f.min} max={f.max} {...common} />
+    if (f.type === 'secret') return <input type="password" autoComplete="off" placeholder={f.empty} {...common} />
     if (f.type !== 'select' && f.type !== 'engine') return <input type="text" {...common} />
     return choices(f).length ? <select {...common}>{choices(f).map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select> : <em>{f.empty || 'Brak opcji'}</em>
   }

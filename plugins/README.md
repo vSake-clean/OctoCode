@@ -23,6 +23,7 @@ Plugin działa w osobnym procesie Node z Twoimi uprawnieniami. To nie jest piask
 | **Zależności** | Kod | Sprawdza, które paczki npm i Cargo w projekcie mają nowsze wersje. |
 | **Notatnik projektu** | Praca | Osobna kartka na notatki dla każdego projektu. Zmienia się razem z katalogiem. |
 | **Pomodoro** | Praca | Minutnik pracy i przerw z licznikiem ukończonych rund. |
+| **Powiadomienia na telefon** | Praca | Daje znać przez ntfy albo bota Telegram, gdy misja się skończy lub utknie, a komenda czeka na zgodę. |
 | **Statystyki** | Praca | Ile rozmawiasz z AI: sesje według dni, narzędzi, silników i projektów. |
 | **Szukacz sesji** | Praca | Przeszukuje treść wszystkich zapisanych rozmów z OctoCode, Codexa i Claude Code naraz. |
 | **Tłumacz i korektor** | Praca | Tłumaczy, poprawia, skraca i upraszcza tekst wybranym modelem. |
@@ -62,14 +63,14 @@ exports.activate = ctx => {
 | `data`, `save()` | Obiekt zapisywany między uruchomieniami |
 | `view({ blocks })` | Opis widoku: bloki `form`, `card`, `note`, `stats`, `bars`, `row`, `list`, `text`. Typy pól i bloków są w [types.ts](../desktop/types.ts) |
 | `ask(silnik, tekst, signal?)` | Odpowiedź tekstowa z `deepseek`, `claude`… albo z modelu OpenCode `dostawca/model`. Polecenia z odpowiedzi nie są wykonywane |
-| `project`, `onProject(fn)` | Katalog, bieżąca rozmowa i stan otwartych rozmów. Wymaga `project` |
+| `project`, `onProject(fn)` | Katalog, bieżąca rozmowa i stan otwartych rozmów. Rozmowa z misją ma `mission: { status, created, ended }`, a czekająca na zgodę `ask`: klucz prośby, bez treści komendy. Wymaga `project` |
 | `insert(tekst)`, `copy(tekst)`, `task(tekst)` | Wstawia do pola wiadomości, kopiuje, zleca zadanie w nowej rozmowie. Wymaga `chat` |
 | `every(ms, fn)` | Powtarza bez nakładania się przebiegów. Zwraca uchwyt dla `clearInterval` |
 | `notify(tytuł, treść)` | Powiadomienie, gdy okno OctoCode nie jest aktywne |
 
 `require('octocode')` daje wspólne narzędzia: `sources` i `read` (zapisane sesje), `redact` (wycinanie sekretów), `exec`, `git`, `number`, `expand`, `tilde`, `clock`, `size`.
 
-Wyjątek z `action` pojawia się nad widokiem. Interfejs rysuje tylko znane bloki i traktuje całą treść jako tekst.
+Wyjątek z `action` pojawia się nad widokiem. Interfejs rysuje tylko znane bloki i traktuje całą treść jako tekst. Hasła i tokeny bierz z pola typu `secret`: nie ma ono wartości, a `empty` to podpowiedź, np. „zapisany”.
 
 ## Nadzorca Codex
 
@@ -91,6 +92,23 @@ Wybrany silnik (domyślnie DeepSeek w Firefoksie) czyta ostatnie tury sesji Code
 Nadzór zatrzymuje się po ustawionej liczbie wiadomości i gdy nadzorca chce wysłać drugi raz to samo. OctoCode musi być włączony. Fragmenty sesji, w tym końcówki poleceń, trafiają do wybranego nadzorcy. Codex wykonuje wiadomości z uprawnieniami ustawionymi w tej sesji, więc przy pełnym dostępie do dysku rozważ „Pytaj mnie przed wysłaniem każdej wiadomości”.
 
 Niestandardowe położenie programu Codex ustawisz przez `OCTOCODE_CODEX`.
+
+## Powiadomienia na telefon
+
+Domyślnie nic nie wysyła. Kanał rusza dopiero po udanym **Wyślij próbne**, a każda zmiana jego ustawień wymaga nowej próby.
+
+- **ntfy**: zainstaluj aplikację ntfy i dodaj w niej temat pokazany w pluginie. Na ntfy.sh temat jest publiczny dla każdego, kto go zna, więc zostaw wylosowany. Możesz podać własny serwer.
+- **Telegram**: utwórz bota u @BotFather, napisz do niego cokolwiek i wpisz token oraz id czatu.
+
+| Temat | Zachowanie |
+| --- | --- |
+| Kiedy | Koniec misji, misja, która utknęła, komenda czekająca na zgodę dłużej niż 60 s i opcjonalnie koniec odpowiedzi dłuższej niż 5 min. Misja zatrzymana przez Ciebie nie wysyła nic |
+| Treść | Ogólna, np. „Misja skończona”. Tytuł rozmowy dodasz osobnym przełącznikiem. Komend plugin nie zna |
+| Token bota | Leży w `plugin-data/telefon.json` z prawami 600 i trafia tylko do `api.telegram.org`. Widok pokazuje „zapisany”. Plugin „Kopia rozmów” zapisuje cały folder ustawień, więc token będzie też w jego archiwach |
+| Połączenie | Tylko https, a http w tym komputerze i sieci lokalnej. Bez przekierowań. Najwyżej 3 próby, a gdy serwer zamilknie po wysłaniu, plugin nie ponawia, żeby nie wysłać dwa razy |
+| Tempo | Co najmniej 15 s przerwy i 30 wysyłek na godzinę. Zdarzenia z tego czasu idą jedną wiadomością |
+
+OctoCode musi być włączony. Zgody na komendę nie da się udzielić z telefonu.
 
 ## Kronikarz Obsidian
 

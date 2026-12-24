@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Button, Icon, type Glyph } from './widgets'
+import { SiteTest } from './sites'
 import type { State, Action, Config } from './types'
 
 const themes: [string, string][] = [['auto', 'Jak w systemie'], ['light', 'Jasny'], ['dark', 'Ciemny']]
@@ -21,12 +22,14 @@ export function applyTheme(name = localStorage.getItem('theme') || 'auto') {
   document.documentElement.dataset.theme = name
   localStorage.setItem('theme', name)
 }
-const tabs: [string, Glyph][] = [['Ogólne', 'SlidersHorizontal'], ['Wygląd', 'Sparkles'], ['Agenci', 'Bot'], ['Silniki zapasowe', 'RotateCcw'], ['Instrukcje', 'FileText'], ['Pamięć', 'Brain'], ['Misja', 'Workflow']]
+const tabs: [string, Glyph][] = [['Ogólne', 'SlidersHorizontal'], ['Wygląd', 'Sparkles'], ['Agenci', 'Bot'], ['Silniki zapasowe', 'RotateCcw'], ['Instrukcje', 'FileText'], ['Pamięć', 'Brain'], ['Misja', 'Workflow'], ['Silniki', 'Globe']]
+/** Zakładka z testem stron, otwierana też przez /test-stron. */
+export const SITES_TAB = tabs.length - 1
 
-export function Settings({ s, act, close, notes, saveNotes, gallery }: { gallery: () => void, s: State, act: Action, close: () => void, notes: string, saveNotes: (v: string) => void }) {
+export function Settings({ s, act, close, notes, saveNotes, gallery, start = 0 }: { start?: number, gallery: () => void, s: State, act: Action, close: () => void, notes: string, saveNotes: (v: string) => void }) {
   const [p, set] = useState({ ...s.config }), [model, setModel] = useState(s.model), [cwd, setCwd] = useState(s.cwd)
   const [fallback, chain] = useState(p.fallback.join(', ')), [instructions, edit] = useState(notes)
-  const [tab, show] = useState(0), [wipe, ask] = useState(false), [, redraw] = useState(0)
+  const [tab, show] = useState(start), [wipe, ask] = useState(false), [, redraw] = useState(0)
   const look = (key: string, value: string) => { localStorage.setItem(key, value); applyLook(); applyTheme(); redraw(n => n + 1) }, has = (key: string, or: string) => localStorage.getItem(key) || or
   const field = (k: keyof Config, label: string, min?: number, max?: number) => <label>{label}
     <input spellCheck={false} type={min == null ? 'text' : 'number'} value={String(p[k])} min={min} max={max} list={['planner', 'reviewer', 'sub_engine'].includes(k) ? 'engines' : undefined}
@@ -101,6 +104,7 @@ export function Settings({ s, act, close, notes, saveNotes, gallery }: { gallery
           {!s.memory?.files.length ? <p>{s.memory?.project === false ? 'Ten katalog nie jest projektem, więc nie ma pamięci.' : 'Pamięć tego projektu jest jeszcze pusta.'}</p>
             : <Button icon="Trash2" tip="Przenieś notatki do kopii w folderze .octocode" click={() => { if (wipe) act('send', '/pamiec wyczysc tak'); ask(!wipe) }}>{wipe ? 'Na pewno? Notatki trafią do kopii' : 'Wyczyść pamięć projektu'}</Button>}
         </>}
+        {tab === SITES_TAB && <SiteTest s={s} act={act} />}
       </div></div>
       <footer><Button icon="X" tip="Anuluj zmiany" click={close}>Anuluj</Button><Button icon="Save" tip="Zapisz ustawienia" cls="primary" click={save}>Zapisz</Button></footer>
     </section>

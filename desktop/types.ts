@@ -15,6 +15,9 @@ export type Mission = {
 export type Item = { uid?: number, id?: string, title: string, status: string, engine: string, cwd: string, unseen?: boolean, updated?: number | string }
 export type Tool = { id: string, name: string, status: string, input: Record<string, string> | null, output: string }
 export type Message = { user: boolean, content: string, reasoning: string, tools: Tool[] }
+/** Wynik testu stron. Stany: ok, notab, noinput, limit, silent, partial, busy, error. */
+export type ProbeMark = { state: string, ms: number | null, at: number, tip: string }
+export type Probe = { note: string, running: boolean, stopping: boolean, rows: { key: string, name: string, now: 'running' | 'queued' | null, card: ProbeMark | null, ask: ProbeMark | null }[] }
 export type Command = { name: string, desc: string, args: string, takes_args: boolean }
 export type State = {
   uid: number, items: Item[], title: string, cwd: string, recent: string[], model: string, models: string[],
@@ -22,14 +25,14 @@ export type State = {
   engines: { key: string, name: string, tag: string, online?: boolean }[], config: Config, history: string[],
   memory?: { project: boolean, files: { name: string, entries: number, text: string }[] },
   commands: Command[], messages: Message[], tasks: { id: string, parent: string | null, title: string, status: string, engine: string, started: number, ended?: number }[],
-  todo?: Todo[], mission?: Mission | null, ladder?: [number, string[]][],
+  probe?: Probe, todo?: Todo[], mission?: Mission | null, ladder?: [number, string[]][],
   waiting: [number, string] | null, running: [number, string][], loop: { runs: number, seconds: number | null, dynamic: boolean } | null,
   attachments: string[], queue: string[], paused: boolean, busy: boolean, loading: boolean, connected: boolean,
   bridgeError?: string, error?: string, usage?: string, status: string, filter?: string, initial?: string, instructions?: string
 }
 export type Changes = { cwd: string, branch: string, count: number, error?: string, files: { file: string, state: string, plus: number, minus: number, diff: string }[] }
 export type PluginAction = { icon?: string, label: string, action: string, value?: unknown, primary?: boolean, plain?: boolean }
-export type Field = { key: string, type: 'text' | 'area' | 'number' | 'check' | 'select' | 'engine' | 'hidden', label: string, hint?: string, value?: string | number | boolean, options?: [string, string][], empty?: string, min?: number, max?: number, rows?: number, wide?: boolean }
+export type Field = { key: string, type: 'text' | 'secret' | 'area' | 'number' | 'check' | 'select' | 'engine' | 'hidden', label: string, hint?: string, value?: string | number | boolean, options?: [string, string][], empty?: string, min?: number, max?: number, rows?: number, wide?: boolean }
 export type Block =
   | { type: 'note', text: string }
   | { type: 'stats', items: [string, string | number, string?][] }

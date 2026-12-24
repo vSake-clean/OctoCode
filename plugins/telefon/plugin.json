@@ -1,0 +1,15 @@
+{
+  "api": 1,
+  "id": "telefon",
+  "name": "Powiadomienia na telefon",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "Send",
+  "category": "Praca",
+  "description": "Daje znać przez ntfy albo bota Telegram, gdy misja się skończy lub utknie, a komenda czeka na zgodę. Działa tylko, gdy OctoCode jest włączony.",
+  "main": "main.cjs",
+  "permissions": [
+    "project",
+    "network"
+  ]
+}

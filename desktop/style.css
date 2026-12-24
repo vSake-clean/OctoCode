@@ -473,3 +473,10 @@ hr { border: 0; border-top: 1px solid var(--line2); margin: 14px 0; }
 .shot { padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: none; cursor: zoom-in; max-width: 100%; height: auto; }
 .shot img { display: block; height: 120px; max-width: 100%; object-fit: cover; object-position: top; } .shot.big { cursor: zoom-out; } .shot.big img { height: auto; }
 .helpers { list-style: none; margin: 4px 0; padding: 0; } .helpers li { gap: 6px; padding: 2px 0; align-items: baseline; font-size: 12px; } .helpers .ell { flex: 1; min-width: 0; } .helpers b { font-weight: 600; }
+
+/* Test stron w ustawieniach */
+.probe { margin: 0 0 18px; border: 1px solid var(--line); border-radius: 10px; }
+.site { padding: 10px 13px; } .site+.site { border-top: 1px solid var(--line); }
+.fields .site label.check { margin: 0; font-weight: 560; } .site small { padding-left: 21px; } .site .tip { color: var(--soft); overflow-wrap: anywhere; }
+.tone-ok { color: var(--green); } .tone-warn { color: var(--amber); } .tone-error { color: var(--red); }
+.fields .probe-acts { margin-bottom: 16px; } .fields .probe-acts button { border: 1px solid var(--line2); padding: 8px 13px; } .fields .probe-acts .primary { border-color: transparent; }

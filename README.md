@@ -65,11 +65,15 @@ The octopus has 80 scenes: work, commands, sea, weather, play, space, holidays a
 
 Use **Pluginy** to install, disable and remove add-ons, either bundled or from your own folder. The first one is **Nadzorca Codex** (Codex Supervisor). DeepSeek reads a chosen Codex session from the ChatGPT app and writes to it until your instructions are met. It steers the session back on topic, resumes after a usage limit resets and can write on a schedule, for example every 300 minutes. After a refusal it sends at most two factual clarifications, then asks you.
 
-The catalogue has 22 plugins for AI, code, work and system tasks, including a change reviewer, model council, task queue, test guard, secret scanner and statistics. Their interface is in Polish.
+The catalogue has 23 plugins for AI, code, work and system tasks, including a change reviewer, model council, task queue, test guard, secret scanner and statistics. Their interface is in Polish.
 
 ![Plugin list with search and categories](docs/screenshots/plugins.png)
 
 **Kronikarz Obsidian** (Obsidian Chronicler) asks DeepSeek to summarize each finished session, saves the note in your vault and links it from the daily note.
+
+### Phone notifications
+
+The **Powiadomienia na telefon** plugin sends a short message through [ntfy](https://ntfy.sh) or your own Telegram bot when a mission ends or gets stuck, or when a command waits too long for approval. A notification at the end of a longer reply is optional. Nothing is sent until you set up a channel and press **Wyślij próbne** (send test). Messages are generic, such as "Misja skończona" (mission finished), and adding the chat title is a separate switch. A topic on ntfy.sh is public to anyone who knows its name, so keep the long random one. It works only while OctoCode is running, and you cannot approve commands from the phone.
 
 Plugin guides and API, in Polish: [plugins/README.md](plugins/README.md).
 
@@ -92,6 +96,10 @@ The selected provider receives your messages, files, project instructions and to
 Plan displays proposed commands. In build and nyx, use `/approve on` to review each command. Choose Uruchom to run it or Odrzuć to reject it. Pomiń komendę stops the selected process. The 60-second timeout preserves partial output.
 
 If a command still appears incomplete after eight rereads, OctoCode stops the step and skips every command in that reply.
+
+### Site test
+
+Open **Settings → Silniki** or type `/test-stron` to see which sites and OpenCode are ready. **Sprawdź karty** (check tabs) sends nothing: it only shows what the Firefox extension already reports. **Wyślij próbne pytanie** (send a test question) asks each selected engine for one word in a new chat and checks that the whole reply came back. It uses one message from your account limit per engine, so it asks you to confirm first. They run one at a time, each for up to a minute, sites with work in progress are skipped, and you can stop it. The last result, its time and a specific tip, such as where to sign in, stay in the list after a restart.
 
 ## Conversations
 
@@ -237,6 +245,7 @@ Type `/` and a list appears above the input (filtered as you type). Arrows selec
 |---|---|
 | `/new` | new chat (Ctrl+N) |
 | `/silnik <name>`, `/opencode`, `/deepseek` | switch engine |
+| `/test-stron`, `/test-stron [wyslij\|stop]` | site test |
 | `/plan` `/build` `/nyx` | switch agent (also Tab / Shift+Tab) |
 | `/tryb [solo\|plan\|orkiestra]` | work mode |
 | `/swarm <goal>`, `/agents [1-50]` | subagent swarm, parallel limit |
@@ -287,6 +296,7 @@ Images, PDFs and Office files up to 8 MB are uploaded to the site's chat by the 
 
 - State (settings, prompt history): `~/.local/share/octocode/state.json`.
 - Conversations: `~/.local/share/octocode/chats/` (`OCTOCODE_CHATS_DIR`), older DeepSeek ones: `deepseek/` (`OCTOCODE_DS_DIR`).
+- Last site test: `~/.local/share/octocode/site-test.json`.
 - Instructions and commands: `~/.config/octocode/` (`OCTOCODE_CONFIG_DIR`).
 - `OCTOCODE_PORT` changes the bridge port (default 8767; the extension only knows 8767).
 - `OCTO_OPEN=<conversation or session id>` opens a conversation at startup, and `OCTO_INPUT='/lo'` fills the input.
