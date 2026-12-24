@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, type KeyboardEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Choice, Diff, Icon, Turn, statuses } from './widgets'
-import { Settings, applyLook, applyTheme, zoom } from './settings'
+import { SITES_TAB, Settings, applyLook, applyTheme, zoom } from './settings'
 import { PluginList, PluginPage, glyph } from './plugins'
 import { Octo } from './octo'
 import { TodoList } from './todo'
@@ -44,7 +44,7 @@ function Main() {
 
 export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins, start = '', insert, toast }: { insert?: { text: string }, toast?: { text: string }, plugins?: PluginState, start?: string, s: State, d?: Changes, notes: string, saveNotes: (x: string) => void, draft: string, write: (x: string) => void }) {
   const [left, L] = useState(!tiny() && saved('left', true)), [right, R] = useState(!narrow() && saved('right', true))
-  const [query, search] = useState(''), [settings, openSettings] = useState(false), [drag, setDrag] = useState(false)
+  const [query, search] = useState(''), [settings, openSettings] = useState<boolean | number>(false), [drag, setDrag] = useState(false)
   const [sel, select] = useState(0), [hide, hideList] = useState(false), [hist, recall] = useState(-1)
   const [tasks, toggleTasks] = useState(false)
   // '' = rozmowa, 'plugins' = lista pluginów, 'plugin:<id>' = widok pluginu
@@ -65,7 +65,8 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
   const act: Action = (action, text, key, config) => api.send({ action, text, key, config, uid: s.uid })
   const focus = () => requestAnimationFrame(() => editor.current?.focus())
   const reset = (v = '') => { write(v); select(0); hideList(false); recall(-1); focus() }
-  const slash = (v: string) => { act('send', v); focus() }
+  // Test stron ma własny widok w ustawieniach; warianty z argumentem obsługuje Rust.
+  const slash = (v: string) => { if (v === '/test-stron') return openSettings(SITES_TAB); act('send', v); focus() }
   const newChat = () => { if (!current.id && !s.busy) reset(); act('new'); visit(''); if (tiny()) L(false); search(''); focus() }
   const pick = (item: Item) => { act('open', item.id, item.uid); visit(''); if (tiny()) L(false); focus() }
   // Plugin wstawia tekst do pola wiadomości, a okno wraca do rozmowy.
@@ -183,6 +184,7 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
     { group: 'Akcja', name: 'Ustawienia', hint: 'Ctrl ,', icon: 'Settings', run: () => openSettings(true) },
     { group: 'Akcja', name: left ? 'Zwiń sesje' : 'Pokaż sesje', hint: 'Ctrl B', icon: 'PanelLeft', run: () => side(true, !left) },
     { group: 'Akcja', name: right ? 'Zwiń zmiany' : 'Pokaż zmiany', icon: 'PanelRight', run: () => { visit(''); side(false, !right) } },
+    { group: 'Akcja', name: 'Test stron', icon: 'Globe', run: () => openSettings(SITES_TAB) },
     { group: 'Akcja', name: 'Pluginy', icon: 'Plug', run: () => visit('plugins') },
     { group: 'Akcja', name: 'Scenki Octo', icon: 'Smile', run: () => visit('octo') },
     ...plugins.installed.filter(p => p.enabled).map((p): Entry => ({ group: 'Plugin', name: p.name, icon: glyph(p.icon), run: () => visit('plugin:' + p.id) })),
@@ -297,7 +299,7 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
     </main>
     {right && !view && <Grip side="right" />}
     {right && !view && <Diff d={d} close={() => side(false, false)} refresh={() => act('refresh')} />}
-    {settings && <Settings s={s} act={act} notes={notes} saveNotes={saveNotes} close={() => openSettings(false)} gallery={() => visit('octo')} />}
+    {settings !== false && <Settings start={settings === true ? 0 : settings} s={s} act={act} notes={notes} saveNotes={saveNotes} close={() => openSettings(false)} gallery={() => visit('octo')} />}
     {palette && <Palette entries={entries()} close={() => { openPalette(false); focus() }} />}
     <Toasts list={toasts} drop={id => setToasts(all => all.filter(n => n.id !== id))} />
     {drag && <div className="drop"><Icon name="Paperclip" size={36} />Upuść pliki, żeby je załączyć</div>}

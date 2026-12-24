@@ -95,6 +95,7 @@ impl OctoApp {
         let root = memory::project_root(&c.cwd);
         data["memory"] = json!({"project":root.is_some(),"files":root.map(|r| memory::view(&r)).unwrap_or_default()});
         data["paused"] = json!(c.queue_paused);
+        data["probe"] = self.probe.view(self.models.len());
         data["todo"] = json!(todo::current(&c.messages));
         data["mission"] = json!(c.mission.as_ref().map(|m| mission::view(m, self.max_agents)));
         data["ladder"] = json!(ladder::Ladder::build(&self.mission, &self.found()).labels().iter().map(|l| (l.len(), &l[..l.len().min(8)])).collect::<Vec<_>>());
@@ -180,6 +181,9 @@ impl OctoApp {
                 self.remember_settings();
             }
             a if a.starts_with("mission") => self.mission_act(a)?,
+            "probeCards" => self.probe_cards(),
+            "probeAsk" => self.probe.ask(&text.split(',').collect::<Vec<_>>(), &self.cur().model)?,
+            "probeStop" => self.probe.stop(),
             "attach" => self.add_attachment(std::path::Path::new(text)),
             "detach" => {
                 if i < self.cur().attachments.len() {
@@ -268,9 +272,9 @@ impl OctoApp {
     }
 }
 
-/// Pytanie pluginu do wybranego silnika. Odpowiedź jest tylko tekstem: bloki poleceń nie są wykonywane.
+/// Pytanie pluginu albo testu stron do wybranego silnika. Odpowiedź jest tylko tekstem: bloki poleceń nie są wykonywane.
 /// OpenCode dostaje osobny katalog i agenta z zakazem wszystkich narzędzi, bo treść pochodzi z zewnątrz.
-fn plugin_ask(engine: &str, text: String, h: &engine::RunHandle) -> Result<String, String> {
+pub(super) fn plugin_ask(engine: &str, chan: Option<&str>, text: String, h: &engine::RunHandle) -> Result<String, String> {
     let spec = EngineSpec::parse(engine).ok_or(format!("Nieznany silnik: {engine}"))?;
     let dir = chats::ask_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -286,7 +290,7 @@ fn plugin_ask(engine: &str, text: String, h: &engine::RunHandle) -> Result<Strin
         dry: true,
         prompt: false,
         approve: true,
-        chan: None,
+        chan,
         extra: Default::default(),
         deleg: None,
         shots: Vec::new(),
@@ -316,10 +320,11 @@ pub(super) fn run() {
     let mut out = std::io::stdout().lock();
     loop {
         dirty |= app.drain_meta();
-        let active = app
-            .convs
-            .iter()
-            .any(|c| c.busy || !c.queue.is_empty() || c.loop_state.is_some());
+        let active = app.probe.running()
+            || app
+                .convs
+                .iter()
+                .any(|c| c.busy || !c.queue.is_empty() || c.loop_state.is_some());
         if active {
             dirty |= app.drain(&ctx);
         }
@@ -357,7 +362,7 @@ pub(super) fn run() {
                 let (h, tx) = (engine::RunHandle::default(), reply_tx.clone());
                 asks.insert(id.clone(), h.clone());
                 std::thread::spawn(move || {
-                    let _ = tx.send((id, plugin_ask(&name, text, &h)));
+                    let _ = tx.send((id, plugin_ask(&name, None, text, &h)));
                 });
             }
             Ok(v) if v["action"] == "pluginCancel" => {
@@ -375,6 +380,7 @@ pub(super) fn run() {
             Err(RecvTimeoutError::Timeout) => {}
         }
     }
+    app.probe.stop();
     for h in asks.values() {
         h.stop();
     }

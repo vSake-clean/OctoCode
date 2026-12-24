@@ -197,6 +197,23 @@ struct State {
     notes: HashMap<String, String>,
     /// kiedy karta ostatnio zglosila, ze strona pracuje (dlugie myslenie bez tekstu)
     working: HashMap<String, Instant>,
+    /// karty z polem do pisania: kanal -> ostatni kontakt
+    ready: HashMap<String, Instant>,
+    /// kiedy strona ostatnio zglosila limit (udana odpowiedz to kasuje)
+    limited: HashMap<String, Instant>,
+    /// ile prac (rozmow, subagentow, pytan) trwa teraz na stronie
+    runs: HashMap<&'static str, usize>,
+}
+
+/// Praca na stronie; liczy sie do konca zakresu, takze miedzy krokami agenta.
+struct Working(Arc<Bridge>, &'static str);
+
+impl Drop for Working {
+    fn drop(&mut self) {
+        if let Some(n) = self.0.lock().runs.get_mut(self.1) {
+            *n -= 1;
+        }
+    }
 }
 
 /// Po tylu sekundach od pierwszego kontaktu wiadomo, ze karty, ktore mialy sie odezwac, juz to
@@ -342,8 +359,34 @@ impl Bridge {
         self.lock().working.get(chan).is_some_and(|t| t.elapsed() < Duration::from_secs(25))
     }
 
+    /// Co wiadomo o kartach strony bez wysylania czegokolwiek: stan i to, co strona pokazuje zamiast pola.
+    pub fn card(&self, site: &str) -> (&'static str, String) {
+        let g = self.lock();
+        let here = |c: &str| chan_site(c) == site;
+        if g.limited.get(site).is_some_and(|t| t.elapsed() < Duration::from_secs(15 * 60)) {
+            return ("limit", String::new());
+        }
+        if g.ready.iter().any(|(c, t)| here(c) && t.elapsed() < Duration::from_secs(30)) {
+            return ("ok", String::new());
+        }
+        match g.no_input.iter().find(|(c, (_, last))| here(c) && last.elapsed() < Duration::from_secs(15)) {
+            Some((c, _)) => ("noinput", g.notes.get(c).map(|n| shown_instead(n)).unwrap_or_default()),
+            None => ("notab", String::new()),
+        }
+    }
+
+    /// Na stronie trwa praca (rozmowa, subagent, misja albo plugin).
+    pub fn busy(&self, site: &str) -> bool {
+        self.lock().runs.get(site).is_some_and(|n| *n > 0)
+    }
+
+    /// Strona zglosila limit po chwili `t`.
+    pub fn limited_since(&self, site: &str, t: Instant) -> bool {
+        self.lock().limited.get(site).is_some_and(|l| *l >= t)
+    }
+
     /// Karta kanalu odzywala sie w ostatnich 30 s.
-    fn tab_alive(&self, chan: &str) -> bool {
+    pub fn tab_alive(&self, chan: &str) -> bool {
         self.lock().last_poll.get(chan).is_some_and(|t| t.elapsed() < Duration::from_secs(30))
     }
 
@@ -441,6 +484,7 @@ impl Bridge {
         let site = chan_site(chan).to_string();
         let cur = g.gap_ms.get(&site).copied().unwrap_or(BASE_GAP_MS);
         g.gap_ms.insert(site.clone(), (cur * 2).min(MAX_GAP_MS));
+        g.limited.insert(site.clone(), Instant::now());
         g.last_dispatch.insert(site, Instant::now());
         self.cv.notify_all();
     }
@@ -489,6 +533,7 @@ impl Bridge {
         g.first_contact.get_or_insert_with(Instant::now);
         // karta pyta o zadania, wiec ma juz pole do pisania
         g.no_input.remove(chan);
+        g.ready.insert(chan.to_string(), Instant::now());
         loop {
             g.last_poll.insert(chan.to_string(), Instant::now());
             if g.pending.contains_key(chan) {
@@ -516,6 +561,7 @@ impl Bridge {
             }
             if g.release.remove(chan) {
                 g.last_poll.remove(chan);
+                g.ready.remove(chan);
                 g.spawned.remove(chan);
                 return (None, Vec::new(), true);
             }
@@ -617,6 +663,9 @@ impl Bridge {
         }
         let site = chan_site(chan).to_string();
         let gap = self.gap(&g, &site);
+        if done && error.is_none() {
+            g.limited.remove(&site);
+        }
         if done && error.is_none() && gap > BASE_GAP_MS {
             g.gap_ms.insert(site, (gap * 9 / 10).max(BASE_GAP_MS));
         }
@@ -626,6 +675,14 @@ impl Bridge {
         self.cv.notify_all();
         false
     }
+}
+
+/// Z opisu karty bez pola zostaje tylko to, co mowi uzytkownikowi: okna strony i sprawdzanie przegladarki.
+fn shown_instead(note: &str) -> String {
+    note.split("; ")
+        .filter_map(|p| p.strip_prefix("okno: ").or_else(|| p.starts_with("strona sprawdza").then_some(p)))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 fn serve(b: Arc<Bridge>) {
@@ -756,9 +813,12 @@ fn handle_http(b: Arc<Bridge>, stream: impl Read, mut w: impl Write) {
             }
             if v.get("wait").and_then(|x| x.as_str()) == Some("input") {
                 b.waiting_input(&chan);
+                b.lock().ready.remove(&chan);
                 if let Some(n) = v.get("note").and_then(|x| x.as_str()) {
                     b.lock().notes.insert(chan.clone(), n.chars().take(400).collect());
                 }
+            } else {
+                b.lock().ready.insert(chan.clone(), Instant::now());
             }
             json!({"ok": true})
         }
@@ -1318,6 +1378,8 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
     let b = bridge();
     let chan = req.chan();
     let site = site(chan_site(&chan)).unwrap_or(&SITES[0]);
+    *b.lock().runs.entry(site.key).or_default() += 1;
+    let _working = Working(b.clone(), site.key);
     let px = req.id_prefix.clone();
     // zapis pamieci projektu: tylko glowny agent, nigdy subagent ani odpowiedz bez narzedzi
     let mem = req.deleg.memory.clone().filter(|_| !req.sub && !req.dry && !req.plain);

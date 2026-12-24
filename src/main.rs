@@ -13,6 +13,7 @@ mod markdown;
 mod memory;
 mod mission;
 mod orchestra;
+mod probe;
 mod shots;
 mod theme;
 mod todo;
@@ -43,7 +44,7 @@ use ui_widgets::*;
 use util::*;
 
 /// Komendy z "/": (nazwa, argumenty, opis, czy przyjmuje argumenty).
-const SLASH: [(&str, &str, &str, bool); 34] = [
+const SLASH: [(&str, &str, &str, bool); 35] = [
     ("/loop", "[30s|5m|1h] <prompt>", "Powtarzaj zadanie w stałych odstępach lub według decyzji agenta", true),
     ("/loop stop", "", "Zatrzymaj pętlę", false),
     ("/new", "", "nowy czat (Ctrl+N)", false),
@@ -52,6 +53,7 @@ const SLASH: [(&str, &str, &str, bool); 34] = [
     ("/nyx", "", "agent nyx", false),
     ("/deepseek", "", "Przełącz na DeepSeek w Firefoksie", false),
     ("/silnik", "<opencode|deepseek|qwen|zai|chatgpt|kimi|claude|gemini>", "Wybierz silnik", true),
+    ("/test-stron", "", "Sprawdź, które strony i OpenCode działają", false),
     ("/opencode", "", "silnik: opencode CLI", false),
     ("/claude", "", "Przełącz na Claude w Firefoksie", false),
     ("/gemini", "", "Przełącz na Gemini w Firefoksie", false),
@@ -268,6 +270,8 @@ struct OctoApp {
     memory_on: bool,
     /// misja: drabina silnikow i limity
     mission: ladder::Settings,
+    /// test stron i jego ostatnie wyniki
+    probe: probe::Probe,
     /// lista komend "/" (wbudowane + wlasne z plikow) i kiedy ja wczytano
     slash_items: Vec<SlashItem>,
     custom_cmds: Vec<custom::Command>,
@@ -376,6 +380,7 @@ impl OctoApp {
             vault_path: if p.vault_path.is_empty() { default_vault() } else { p.vault_path },
             memory_on: p.memory_on,
             mission: p.mission.clamped(),
+            probe: probe::Probe::load(),
             slash_items: slash_items(&[]),
             custom_cmds: Vec::new(),
             cmds_at: Instant::now(),
@@ -999,6 +1004,7 @@ impl OctoApp {
             }
             "/pamiec" => self.memory_cmd(arg),
             "/mission" | "/misja" => self.mission_cmd(arg),
+            "/test-stron" => self.probe_cmd(arg),
             "/komendy" => {
                 self.reload_commands();
                 let dirs: Vec<String> =
