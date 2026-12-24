@@ -283,7 +283,13 @@ pub fn shoot(look: &Look, cwd: &Path, approve: bool, cam: &Camera, h: &RunHandle
     let (w, high) = window(dims(Path::new(&look.pattern)).ok_or_else(|| Miss::Skip("nie ma już pliku wzoru".into()))?);
     let args = [target, "--szer".into(), w.to_string(), "--wys".into(), high.to_string(), "--czekaj".into(), "1500".into()];
     let out = cam(&args, cwd, h);
-    drop(server);
+    // sygnał nie czeka na koniec procesu: port milknie chwilę później, a następne zdjęcie nie może uznać go za cudzy
+    if let Some(p) = server.take().and_then(|_| port(t)) {
+        let since = Instant::now();
+        while answers(p) && since.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
     match out {
         _ if stop() => Err(Miss::Cancelled),
         Ok(o) => shots::made(&o, &[cwd]).pop().ok_or_else(|| Miss::Skip("zdjęcie nie powstało".into())),
