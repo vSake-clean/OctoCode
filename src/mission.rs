@@ -3,6 +3,8 @@
 //! dopiero po uruchomieniu komend sprawdzajacych.
 
 use crate::ladder::{self, Ladder, Settings};
+use crate::points::Store;
+use crate::ranking::{self, Board};
 use crate::*;
 use serde_json::{json, Value};
 use std::io::Read;
@@ -71,6 +73,27 @@ pub struct Task {
     pub helpers: Vec<Helper>,
     /// zdjecia zrobione przy zadaniu (pelne sciezki)
     pub shots: Vec<String>,
+    /// stan projektu sprzed pierwszej proby tego zadania
+    pub point: Mark,
+}
+
+/// Punkt przywracania i to, co bylo wtedy w misji.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mark {
+    /// pusty = nie ma do czego wracac
+    pub id: String,
+    /// zadania istniejace i zakonczone w tamtej chwili
+    pub known: Vec<String>,
+    pub done: Vec<String>,
+}
+
+/// Ostatnie cofniecie: punkt ze stanem sprzed niego i tytul zadania.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Undo {
+    pub point: String,
+    pub title: String,
 }
 
 /// Inny model wezwany przez agenta tego zadania.
@@ -116,6 +139,7 @@ pub struct State {
     /// plik raportu i paczki
     pub report: String,
     pub package: String,
+    pub undo: Option<Undo>,
 }
 
 impl State {
@@ -145,6 +169,35 @@ impl State {
     pub fn errors(&self) -> usize {
         self.tasks.iter().filter(|t| t.status != "completed" && t.kind != Kind::Verify && !t.error.is_empty()).count()
             + self.criteria.iter().filter(|c| c.state == "fail").count()
+    }
+
+    /// Co wraca do kolejki po cofnieciu do punktu zadania i ile pozniejszych napraw znika z listy.
+    fn rewinds(&self, t: &Task) -> Option<(Vec<&str>, usize)> {
+        let p = &t.point;
+        let moved = |x: &&Task| x.id == t.id || x.status != "pending" || !x.history.is_empty();
+        let (back, gone): (Vec<&Task>, Vec<&Task>) = self.tasks.iter().filter(|x| !p.done.contains(&x.id)).partition(|x| p.known.contains(&x.id));
+        (!p.id.is_empty()).then(|| (back.into_iter().filter(moved).map(|x| x.title.as_str()).collect(), gone.len()))
+    }
+
+    /// Stan sprzed zadania: jego lista zadan i kryteria do sprawdzenia od nowa. Zostaje historia prob, zeby
+    /// nastepna zaczal inny silnik.
+    fn rewind(&mut self, mut old: State, title: &str) {
+        release(&mut old);
+        for t in old.tasks.iter_mut().filter(|t| t.status != "completed") {
+            if let Some(x) = self.tasks.iter().find(|x| x.id == t.id) {
+                t.history = x.history.clone();
+                if let Some(h) = t.history.last_mut().filter(|_| x.status == "completed") {
+                    h.result.push_str(", potem cofnięte");
+                }
+            }
+        }
+        for c in &mut old.criteria {
+            (c.state, c.code, c.output) = Default::default();
+        }
+        (self.tasks, self.criteria, self.repairs) = (old.tasks, old.criteria, old.repairs);
+        self.package.clear();
+        self.status = "paused".into();
+        self.reason = format!("Cofnięto do stanu sprzed zadania „{title}”. Wznów misję, żeby zrobić je od nowa.");
     }
 
     pub fn finished(&self) -> bool {
@@ -681,6 +734,8 @@ pub type Exec = dyn Fn(&EngineSpec, Job, &RunHandle, &mut dyn FnMut(Engine)) -> 
 
 pub struct Ctx {
     pub ladder: Ladder,
+    /// gdzie zapisac wyniki silnikow
+    pub board: Arc<Board>,
     pub agents: usize,
     pub approve: bool,
     pub agent: String,
@@ -744,6 +799,73 @@ impl Live {
     fn get(&self) -> State {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
+
+    fn points(&self) -> Option<Store> {
+        self.file.as_deref().map(|f| Store::new(chats::points_dir(f)))
+    }
+
+    /// Punkt przywracania przed pierwsza proba zadania. Bez niego misja idzie dalej z uwaga.
+    fn mark(&self, id: &str, stop: &Arc<AtomicBool>) {
+        let s = self.get();
+        let Some(mut store) = self.points() else { return };
+        store.stop = stop.clone();
+        let ids = |done: bool| s.tasks.iter().filter(|t| !done || t.status == "completed").map(|t| t.id.clone()).collect();
+        match store.save(Path::new(&s.cwd), json!(s)) {
+            Ok(p) => self.change(|x| x.task(id).point = Mark { id: p.id, known: ids(false), done: ids(true) }),
+            Err(_) if stop.load(Ordering::SeqCst) => {}
+            Err(e) => self.change(|x| {
+                let n = format!("Bez punktu przywracania: {e}. Zadań bez punktu nie da się cofnąć, misja idzie dalej.");
+                if !x.notes.contains(&n) {
+                    x.notes.push(n);
+                }
+            }),
+        }
+    }
+
+    /// Przywraca pliki i stan misji: sprzed zadania `task` albo, bez niego, sprzed ostatniego cofniecia.
+    /// Najpierw zapisuje obecny stan, wiec kazde cofniecie da sie odwrocic.
+    fn restore(&self, task: Option<&str>) -> Result<String, String> {
+        let s = self.get();
+        let (to, title) = match task {
+            Some(id) => {
+                let t = s.tasks.iter().find(|t| t.id == id).ok_or("Nie ma takiego zadania")?;
+                if t.point.id.is_empty() {
+                    return Err(format!("Zadanie „{}” nie ma punktu przywracania", t.title));
+                }
+                (t.point.id.clone(), t.title.clone())
+            }
+            None => s.undo.clone().map(|u| (u.point, u.title)).ok_or("Nie ma cofnięcia do odwrócenia")?,
+        };
+        let cwd = allowed(Path::new(&s.cwd))?;
+        let store = self.points().ok_or("Ta misja nie ma punktów przywracania")?;
+        let old: State = serde_json::from_value(store.extra(&to)?).map_err(|_| "punkt przywracania jest uszkodzony")?;
+        let now = store.save(&cwd, json!(s)).map_err(|e| format!("Niczego nie cofnięto, bo nie udało się zapisać obecnego stanu: {e}"))?;
+        // zapisane przed zmiana plikow: przerwane cofniecie tez da sie odwrocic
+        self.change(|s| s.undo = Some(Undo { point: now.id.clone(), title: title.clone() }));
+        let r = store.restore(&cwd, &to, &now)?;
+        if !r.failed.is_empty() {
+            return Err(format!("Cofnięcie nie objęło wszystkich plików: {}. Usuń przeszkodę i spróbuj jeszcze raz.", few(&r.failed)));
+        }
+        self.show.store(false, Ordering::SeqCst);
+        self.change(|s| {
+            let undo = s.undo.take();
+            match task {
+                Some(_) => s.rewind(old, &title),
+                None => *s = old,
+            }
+            s.undo = undo;
+            if !r.left.is_empty() {
+                s.notes.push(format!("Przy cofaniu nie ruszono plików ignorowanych, z osobnych repozytoriów albo zmienionych w tej samej chwili: {}.", few(&r.left)));
+            }
+        });
+        let what = if task.is_some() { format!("cofnięto do stanu sprzed zadania „{title}”") } else { "przywrócono stan sprzed cofnięcia".into() };
+        Ok(format!("{what}: pliki przywrócone {}, usunięte {}", r.restored, r.removed))
+    }
+}
+
+/// Kilka pierwszych nazw z listy.
+fn few(v: &[String]) -> String {
+    format!("{}{}", v[..v.len().min(8)].join(", "), if v.len() > 8 { format!(" i jeszcze {}", v.len() - 8) } else { String::new() })
 }
 
 /// Zadania przerwane w polowie wracaja do kolejki.
@@ -757,7 +879,8 @@ fn release(s: &mut State) {
 }
 
 enum Out {
-    Done(String),
+    /// odpowiedz i czy przeszly wszystkie komendy sprawdzajace (false takze wtedy, gdy ich nie bylo)
+    Done(String, bool),
     Planned(Vec<Task>, Vec<Criterion>, String, String),
     Reviewed(String, Option<Verdict>),
     Verified(Vec<(usize, Check)>),
@@ -808,10 +931,12 @@ fn work(t: &Task, s: &State, spec: Option<&EngineSpec>, ctx: &Ctx, h: &RunHandle
     if !files.is_empty() && !files.iter().any(|f| cwd.join(f).exists()) {
         return Out::Failed(format!("Nie powstał żaden z zadeklarowanych plików: {}", files.join(", ")));
     }
+    let mut proven = !t.check.is_empty();
     for c in &t.check {
         on(Engine::Status(c.clone()));
         match run_check(c, cwd, ctx, h) {
-            Check::Ok | Check::Skipped => {}
+            Check::Ok => {}
+            Check::Skipped => proven = false,
             Check::Fail(code, out) => return Out::Failed(describe(c, code, &out)),
             Check::Cancelled => return Out::Cancelled,
         }
@@ -819,7 +944,21 @@ fn work(t: &Task, s: &State, spec: Option<&EngineSpec>, ctx: &Ctx, h: &RunHandle
     if t.kind == Kind::Review {
         return Out::Reviewed(clip(&reply, 4000), from_reply(&reply).ok());
     }
-    Out::Done(clip(&reply, 4000))
+    Out::Done(clip(&reply, 4000), proven)
+}
+
+/// Wynik proby do rankingu silnikow. Licza sie plany (sprawdza je program) i zadania z komenda sprawdzajaca,
+/// ktora przeszla albo nie. Sprawdzenie README niczego nie mowi o pracy, wiec dokumentacja sie nie liczy.
+fn mark(t: &Task, out: &Out) -> Option<ranking::Mark> {
+    use ranking::Mark::*;
+    let good = if t.error.is_empty() { First } else { Fixed };
+    let rated = t.kind == Kind::Plan || (t.kind == Kind::Work && t.id != "dokumentacja");
+    match out {
+        Out::Engine(_) => Some(Crash),
+        Out::Planned(..) | Out::Done(_, true) if rated => Some(good),
+        Out::Failed(_) if rated => Some(Failed),
+        _ => None,
+    }
 }
 
 fn node(t: &Task, ctx: &Ctx) -> TaskInfo {
@@ -860,7 +999,7 @@ pub fn run(live: &Live, ctx: &Ctx, tx: &Sender<Engine>, h: &RunHandle) {
         s.reason.clear();
         s.ended = None;
     });
-    let (etx, erx) = channel::<(String, Out)>();
+    let (etx, erx) = channel::<(String, Out, bool)>();
     let mut down: Vec<String> = Vec::new();
     let mut strikes: HashMap<String, usize> = HashMap::new();
     let mut flight: BTreeMap<String, (RunHandle, Instant)> = BTreeMap::new();
@@ -888,6 +1027,13 @@ pub fn run(live: &Live, ctx: &Ctx, tx: &Sender<Engine>, h: &RunHandle) {
                 spec = Some((level, e));
             }
             let id = t.id.clone();
+            if matches!(t.kind, Kind::Work | Kind::Review) && t.point.id.is_empty() {
+                let _ = tx.send(Engine::Status(format!("zapisuję punkt przywracania przed: {}", t.title)));
+                live.mark(&id, &h.cancel);
+                if h.cancel.load(Ordering::SeqCst) {
+                    break;
+                }
+            }
             live.change(|s| {
                 let t = s.task(&id);
                 t.status = "running".into();
@@ -904,7 +1050,12 @@ pub fn run(live: &Live, ctx: &Ctx, tx: &Sender<Engine>, h: &RunHandle) {
             let (snap, etx, txx, now) = (live.get(), etx.clone(), tx.clone(), live.now.clone());
             sc.spawn(move || {
                 let t = snap.tasks.iter().find(|t| t.id == id).expect("zadanie misji");
+                // uzytkownik odrzucil albo pominal polecenie modelu: wynik nie mowi nic o modelu
+                let mut refused = false;
                 let mut on = |e: Engine| {
+                    if let Engine::Tool { output, .. } = &e {
+                        refused |= output == web::REFUSED || output.ends_with(web::SKIPPED);
+                    }
                     let what = match e {
                         // wezwany model: wpis pod zadaniem i w drzewie rozmowy
                         Engine::Task(n) => {
@@ -954,23 +1105,31 @@ pub fn run(live: &Live, ctx: &Ctx, tx: &Sender<Engine>, h: &RunHandle) {
                     now.lock().unwrap().insert(id.clone(), what);
                 };
                 let out = work(t, &snap, spec.as_ref().map(|x| &x.1), ctx, &child, &mut on);
-                let _ = etx.send((id, out));
+                let _ = etx.send((id, out, refused));
             });
+        }
+        if !stop && h.cancel.load(Ordering::SeqCst) {
+            continue;
         }
         let _ = tx.send(Engine::Status(headline(&live.get())));
         if flight.is_empty() {
             finish(live, stop, live.pause.load(Ordering::SeqCst), halt.take());
             break;
         }
-        let Ok((id, out)) = erx.recv_timeout(Duration::from_millis(200)) else { continue };
-        let late = flight.remove(&id).is_some_and(|f| f.1.elapsed() > TURN);
+        let Ok((id, out, refused)) = erx.recv_timeout(Duration::from_millis(200)) else { continue };
+        let took = flight.remove(&id).map_or(Duration::ZERO, |f| f.1.elapsed());
+        let late = took > TURN;
         live.now.lock().unwrap().remove(&id);
         let out = match out {
             Out::Cancelled if late && !stop => Out::Engine("przekroczono czas tury".into()),
             o => o,
         };
         live.change(|s| {
-            let eng = s.task(&id).engine.clone();
+            let t = s.task(&id);
+            let eng = t.engine.clone();
+            if let Some(m) = mark(t, &out).filter(|_| !refused && !eng.is_empty()) {
+                ctx.board.add(&eng, t.level, m, took.as_secs());
+            }
             if !matches!(out, Out::Engine(_) | Out::Cancelled) {
                 strikes.remove(&eng);
             }
@@ -983,7 +1142,7 @@ pub fn run(live: &Live, ctx: &Ctx, tx: &Sender<Engine>, h: &RunHandle) {
             };
             match out {
                 Out::Cancelled => s.task(&id).status = "pending".into(),
-                Out::Done(text) => {
+                Out::Done(text, _) => {
                     let t = s.task(&id);
                     t.summary = text;
                     ends(t, "completed", "ok");
@@ -1259,14 +1418,16 @@ pub fn view(live: &Live, agents: usize) -> Value {
         .map(|t| {
             json!({"id": t.id, "title": t.title, "stage": t.stage, "status": t.status, "engine": t.engine, "deps": t.deps, "files": t.files,
                 "level": if t.kind == Kind::Verify { "" } else { ladder::NAMES[t.level.clamp(1, ladder::LEVELS) - 1] },
-                "tries": t.history.len(), "error": if t.status == "completed" { String::new() } else { clip(&t.error, 700) }, "now": now.get(&t.id), "helpers": t.helpers, "shots": t.shots})
+                "tries": t.history.len(), "error": if t.status == "completed" { String::new() } else { clip(&t.error, 700) }, "now": now.get(&t.id), "helpers": t.helpers, "shots": t.shots,
+                "undo": if active { None } else { s.rewinds(t).map(|(back, gone)| json!({"back": back, "gone": gone})) }})
         })
         .collect();
     json!({"goal": s.goal, "status": if active && live.pause.load(Ordering::SeqCst) { "pausing" } else { s.status.as_str() }, "reason": s.reason,
         "done": done, "total": total, "percent": done * 100 / total.max(1), "stages": stages, "tasks": tasks,
         "agents": s.tasks.iter().filter(|t| t.status == "running" && !t.engine.is_empty()).count(), "max": agents, "errors": s.errors(),
         "criteria": s.criteria.iter().map(|c| json!({"text": c.text, "cmd": c.cmd, "state": c.state, "code": c.code, "output": clip(&c.output, 700)})).collect::<Vec<_>>(),
-        "run": s.run, "report": s.report, "report_md": live.show.load(Ordering::SeqCst).then(|| report(&s)), "package": s.package, "notes": s.notes})
+        "run": s.run, "report": s.report, "report_md": live.show.load(Ordering::SeqCst).then(|| report(&s)), "package": s.package, "notes": s.notes,
+        "undone": s.undo.as_ref().filter(|_| !active).map(|u| &u.title)})
 }
 
 // ============================== APLIKACJA ==============================
@@ -1298,13 +1459,20 @@ impl OctoApp {
         v
     }
 
-    /// /mission <cel> | /mission [pauza|wznow|stop|raport]
+    /// /mission <cel> | /mission [pauza|wznow|stop|raport] | /mission cofnij <zadanie> | /mission przywroc
     pub(crate) fn mission_cmd(&mut self, arg: &str) {
+        let (word, rest) = arg.split_once(char::is_whitespace).map_or((arg, ""), |(a, b)| (a, b.trim()));
+        if word.eq_ignore_ascii_case("cofnij") && self.cur().mission.is_some() {
+            if let Err(e) = self.mission_undo(rest) {
+                self.say(e);
+            }
+            return;
+        }
         let act = match arg.to_lowercase().as_str() {
             "" => {
                 let m = match self.cur().mission.as_ref().map(|l| l.get()) {
                     Some(s) => format!("{} · misja {}. {}", headline(&s), status_name(&s.status), s.reason),
-                    None => "użycie: /mission <co zbudować>. Potem: /mission pauza, wznow, stop, raport".into(),
+                    None => "użycie: /mission <co zbudować>. Potem: /mission pauza, wznow, stop, raport, cofnij <zadanie>, przywroc".into(),
                 };
                 return self.say(m);
             }
@@ -1312,10 +1480,26 @@ impl OctoApp {
             "wznow" | "wznów" | "resume" => "missionResume",
             "stop" => "missionStop",
             "raport" | "report" => "missionReport",
+            "przywroc" | "przywróć" => "missionRedo",
             _ => return self.mission_start(arg),
         };
-        if let Err(e) = self.mission_act(act) {
+        if let Err(e) = self.mission_act(act, "") {
             self.say(e);
+        }
+    }
+
+    /// `name`: id albo tytul zadania, takze jego jednoznaczny fragment.
+    fn mission_undo(&mut self, name: &str) -> Result<(), String> {
+        let s = self.cur().mission.as_ref().map(|l| l.get()).ok_or("W tej rozmowie nie ma misji")?;
+        let q = name.to_lowercase();
+        let can: Vec<&Task> = s.tasks.iter().filter(|t| !t.point.id.is_empty()).collect();
+        let exact = can.iter().copied().find(|t| t.id.to_lowercase() == q || t.title.to_lowercase() == q);
+        let some: Vec<&Task> = can.iter().copied().filter(|t| !q.is_empty() && t.title.to_lowercase().contains(&q)).collect();
+        let only = if some.len() == 1 { some.first().copied() } else { None };
+        match exact.or(only) {
+            Some(t) => self.mission_act("missionUndo", &t.id),
+            _ if can.is_empty() => Err("ta misja nie ma jeszcze punktów przywracania".into()),
+            _ => Err(format!("użycie: /mission cofnij <zadanie>. Do wyboru: {}", can.iter().map(|t| format!("{} ({})", t.id, t.title)).collect::<Vec<_>>().join(", "))),
         }
     }
 
@@ -1339,7 +1523,11 @@ impl OctoApp {
     }
 
     /// Przyciski panelu.
-    pub(crate) fn mission_act(&mut self, action: &str) -> Result<(), String> {
+    pub(crate) fn mission_act(&mut self, action: &str, text: &str) -> Result<(), String> {
+        if action == "missionForget" {
+            self.board.clear();
+            return Ok(());
+        }
         let live = self.cur().mission.clone().ok_or("W tej rozmowie nie ma misji")?;
         let busy = self.cur().busy;
         match action {
@@ -1365,6 +1553,15 @@ impl OctoApp {
                 live.show.store(true, Ordering::SeqCst);
                 self.say(format!("raport misji: {p}"));
             }
+            "missionUndo" | "missionRedo" => {
+                let root = PathBuf::from(live.get().cwd);
+                let here = |c: &Conv| c.busy && Path::new(&c.cwd).canonicalize().is_ok_and(|d| d.starts_with(&root));
+                if busy || self.convs.iter().any(here) {
+                    return Err("W tym katalogu trwa praca. Zatrzymaj ją, zanim cofniesz pliki.".into());
+                }
+                let done = live.restore((action == "missionUndo").then_some(text))?;
+                self.say(done);
+            }
             "missionPack" => {
                 if !live.get().finished() {
                     return Err("Paczka powstaje po skończonej misji".into());
@@ -1389,11 +1586,11 @@ impl OctoApp {
         if clash {
             return self.say("w tym katalogu pracuje już inna misja");
         }
-        let ladder = Ladder::build(&self.mission, &self.found());
+        let ladder = Ladder::build(&self.mission, &self.found(), &self.board.table());
         if ladder.is_empty() {
             return self.say("misja nie ma żadnego silnika: sprawdź listę pominiętych w ustawieniach");
         }
-        let opts = self.opts();
+        let (opts, board) = (self.opts(), self.board.clone());
         let c = self.cur_mut();
         let (plan_only, approve) = (c.agent == "plan", opts.approve);
         let extra = orchestra::Extra {
@@ -1432,6 +1629,7 @@ impl OctoApp {
         });
         let ctx = Ctx {
             ladder,
+            board,
             agents: opts.max_agents,
             approve,
             agent: if plan_only { "build".into() } else { c.agent.clone() },

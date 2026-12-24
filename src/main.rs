@@ -14,6 +14,8 @@ mod memory;
 mod mission;
 mod orchestra;
 mod probe;
+mod points;
+mod ranking;
 mod shots;
 mod theme;
 mod todo;
@@ -272,6 +274,8 @@ struct OctoApp {
     mission: ladder::Settings,
     /// test stron i jego ostatnie wyniki
     probe: probe::Probe,
+    /// jak silniki wypadaja w misjach
+    board: Arc<ranking::Board>,
     /// lista komend "/" (wbudowane + wlasne z plikow) i kiedy ja wczytano
     slash_items: Vec<SlashItem>,
     custom_cmds: Vec<custom::Command>,
@@ -381,6 +385,7 @@ impl OctoApp {
             memory_on: p.memory_on,
             mission: p.mission.clamped(),
             probe: probe::Probe::load(),
+            board: Arc::new(ranking::Board::open(state_path().join("wyniki.json"))),
             slash_items: slash_items(&[]),
             custom_cmds: Vec::new(),
             cmds_at: Instant::now(),

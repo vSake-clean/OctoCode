@@ -3,13 +3,16 @@ export type Config = {
   max_agents: number, sub_engine: string, planner: string, reviewer: string, review_rounds: number,
   engines: string[], fallback_on: boolean, fallback: string[], fb_retries: number, fb_streak: number,
   vault_on: boolean, vault_path: string, memory_on?: boolean,
-  mission: { levels: string[], skip: string, tries: number, secs: number }
+  mission: { levels: string[], skip: string, tries: number, secs: number, ranked?: boolean }
 }
 export type Todo = { text: string, status: string }
+/** Wyniki silnika na jednym poziomie misji. */
+export type Rank = { engine: string, level: string, first: number, fixed: number, failed: number, crashes: number, secs: number | null, score: number | null }
 export type Mission = {
   goal: string, status: string, reason: string, done: number, total: number, percent: number, agents: number, max: number, errors: number,
   stages: { name: string, status: string }[], run: string, report: string, report_md?: string, package: string, notes: string[],
-  tasks: { id: string, title: string, stage: string, status: string, engine: string, level: string, tries: number, error: string, files: string[], now?: string | null, helpers?: { id: string, engine: string, title: string, status: string }[], shots?: string[] }[],
+  tasks: { id: string, title: string, stage: string, status: string, engine: string, level: string, tries: number, error: string, files: string[], now?: string | null, helpers?: { id: string, engine: string, title: string, status: string }[], shots?: string[], undo?: { back: string[], gone: number } | null }[],
+  undone?: string | null,
   criteria: { text: string, cmd: string, state: string, code: number | null, output: string }[]
 }
 export type Item = { uid?: number, id?: string, title: string, status: string, engine: string, cwd: string, unseen?: boolean, updated?: number | string }
@@ -25,7 +28,7 @@ export type State = {
   engines: { key: string, name: string, tag: string, online?: boolean }[], config: Config, history: string[],
   memory?: { project: boolean, files: { name: string, entries: number, text: string }[] },
   commands: Command[], messages: Message[], tasks: { id: string, parent: string | null, title: string, status: string, engine: string, started: number, ended?: number }[],
-  probe?: Probe, todo?: Todo[], mission?: Mission | null, ladder?: [number, string[]][],
+  probe?: Probe, todo?: Todo[], mission?: Mission | null, ladder?: [number, string[], [string, string][]?][], ranking?: Rank[],
   waiting: [number, string] | null, running: [number, string][], loop: { runs: number, seconds: number | null, dynamic: boolean } | null,
   attachments: string[], queue: string[], paused: boolean, busy: boolean, loading: boolean, connected: boolean,
   bridgeError?: string, error?: string, usage?: string, status: string, filter?: string, initial?: string, instructions?: string

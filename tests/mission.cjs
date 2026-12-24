@@ -2,7 +2,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs'), net = require('node:net'), path = require('node:path')
-const { spawn } = require('node:child_process')
+const { spawn, execFileSync } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { fixture } = require('./fixture.cjs')
 const root = path.join(__dirname, '..'), bin = process.env.OCTOCODE_BIN || path.join(root, 'target/debug/octocode')
@@ -34,6 +34,8 @@ async function main() {
     fs.writeFileSync('suma.js', app('-'))
   }
   if (task === 'Testy') fs.writeFileSync('suma.test.js', "require('node:test')('suma', () => require('node:assert').equal(require('./suma')([1, 2]), 3))\\n")
+  // zadanie rusza też pliki użytkownika: kasuje notatki i zmienia ignorowany .env
+  if (task === 'Testy' && fs.existsSync('.env')) { fs.writeFileSync('.env', 'KLUCZ=2'); fs.rmSync('moje notatki ą.txt', { force: true }) }
   if (task.startsWith('Naprawa') && model.endsWith('-pro')) fs.writeFileSync('suma.js', app('+'))
   if (task.startsWith('README')) fs.writeFileSync('README.md', '# Suma\\n\\nUruchom: node suma.js 1 2\\n')
   if (task === 'rozmowa') {
@@ -54,7 +56,7 @@ function start(t, f, extra = {}) {
   t.after(close)
   return {
     seen, close,
-    wait: ok => new Promise((done, fail) => { const w = { ok, done }; waits.push(w); setTimeout(() => fail(Error('Brak ramki: ' + ok + '\n' + JSON.stringify(seen.at(-1)?.mission || seen.at(-1)?.status))), 25000).unref() }),
+    wait: ok => new Promise((done, fail) => { const w = { ok, done }; waits.push(w); setTimeout(() => fail(Error('Brak ramki: ' + ok + '\n' + JSON.stringify(seen.at(-1)?.mission || seen.at(-1)?.status))), 90000).unref() }),
     send: (text, action = 'send', config) => child.stdin.write(JSON.stringify({ action, text, config }) + '\n')
   }
 }
@@ -86,6 +88,9 @@ test('/mission: od celu do działającej aplikacji, z porażką testów i napraw
   const steps = b.seen.map(s => s.mission).filter(Boolean)
   assert.ok(steps.every(x => x.percent === Math.floor(x.done * 100 / x.total))); assert.ok(steps.some(x => x.errors > 0) && steps.some(x => x.agents === 1 && x.max === 3))
   assert.ok(steps.some(x => x.tasks.some(y => y.now === 'write: suma.js')))
+  // Ranking: plan i zadania z komendą. „Testy” nie mają sprawdzenia, a recenzja i README nie mówią nic o pracy.
+  const rank = s => s.ranking.map(r => [r.engine, r.level, r.first, r.fixed, r.failed, r.crashes].join(' '))
+  assert.deepEqual(rank(end), ['atrapa/slaby-free Podstawa 1 0 0 0', 'atrapa/sredni Rozwój 1 0 0 0', 'atrapa/mocny-pro Wykończenie 1 0 0 0'])
   assert.match(end.messages.at(-1).content, /Misja gotowa i sprawdzona/); assert.equal(end.messages[0].content, '/mission Program sumujący liczby')
   b.send('', 'missionPack'); const packed = await b.wait(s => s.mission?.package)
   assert.ok(fs.statSync(path.join(f.app, packed.mission.package)).size > 100)
@@ -96,6 +101,41 @@ test('/mission: od celu do działającej aplikacji, z porażką testów i napraw
   c.send('', 'missionReport'); assert.match((await c.wait(s => s.mission.report_md)).mission.report_md, /# Raport misji/)
   c.send(id, 'delete'); await c.wait(s => !s.mission)
   assert.deepEqual(fs.readdirSync(f.data + '/missions'), [])
+})
+
+for (const own of [false, true]) test('/mission cofnij: pliki i kolejka wracają, ' + (own ? 'Git użytkownika zostaje bez zmian' : 'folder bez Gita'), async t => {
+  const f = project(); t.after(f.dispose)
+  const read = n => fs.existsSync(path.join(f.app, n)) ? fs.readFileSync(path.join(f.app, n), 'utf8') : null
+  const git = (...a) => execFileSync('git', a, { cwd: f.app, encoding: 'utf8', env: { ...process.env, HOME: f.home, GIT_OPTIONAL_LOCKS: '0' } })
+  f.write(f.app + '/.env', 'KLUCZ=1'); f.write(f.app + '/.gitignore', '.env\n'); f.write(f.app + '/moje notatki ą.txt', 'ważne\r\n')
+  if (own) {
+    git('init', '-q', '-b', 'main'); git('add', '.'); git('-c', 'user.name=T', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'start')
+    f.write(f.app + '/moje notatki ą.txt', 'w indeksie'); git('add', '.'); f.write(f.app + '/moje notatki ą.txt', 'ważne\r\n')
+  }
+  const look = () => own ? [fs.readFileSync(f.app + '/.git/index', 'hex'), git('log', '--all', '--format=%H %D'), git('stash', 'list'), git('status', '--porcelain', '-uall', '--', '.', ':!.octocode')].join('|') : ''
+  const before = look(), b = start(t, f); await b.wait(s => s.models.length === 3)
+  b.send('/mission Program sumujący liczby'); const end = (await b.wait(s => s.mission && !s.busy && s.mission.status !== 'running')).mission
+  assert.equal(end.status, 'done', JSON.stringify(end, null, 1)); assert.deepEqual(end.tasks.filter(x => x.undo).map(x => x.id), ['rdzen', 'testy', 'naprawa-1', 'recenzja', 'dokumentacja'])
+  assert.ok(b.seen.every(s => !s.mission || s.mission.status !== 'running' || s.mission.tasks.every(x => !x.undo)), 'w trakcie pracy nie ma cofania')
+  assert.equal(read('moje notatki ą.txt'), null)
+  // Komenda: fragment tytułu wystarcza, nieznana nazwa podaje wybór.
+  b.send('/mission cofnij nieznane'); await b.wait(s => s.status.includes('Do wyboru: rdzen (Rdzeń)'))
+  b.send('/mission cofnij naprawa'); const one = await b.wait(s => s.mission.undone); assert.match(one.status, /cofnięto do stanu sprzed zadania „Naprawa po sprawdzeniu”/)
+  assert.match(read('suma.js'), /a - b/); assert.equal(read('README.md'), null); assert.ok(read('suma.test.js'))
+  assert.deepEqual([one.mission.status, one.mission.done, one.mission.criteria.map(c => c.state).join('')], ['paused', 3, ''])
+  b.send('/mission przywroc'); const back = await b.wait(s => s.mission.status === 'done'); assert.match(read('suma.js'), /a \+ b/); assert.equal(back.mission.done, 8); assert.ok(read('README.md'))
+  // Przycisk przy pierwszym zadaniu: projekt jak przed misją, .env zostaje taki, jaki był.
+  b.send('rdzen', 'missionUndo'); const s = await b.wait(s => s.mission.undone === 'Rdzeń')
+  assert.deepEqual([read('suma.js'), read('suma.test.js'), read('README.md'), read('moje notatki ą.txt'), read('.env')], [null, null, null, 'ważne\r\n', 'KLUCZ=2'])
+  assert.equal(look(), before); assert.deepEqual(s.mission.tasks.map(x => x.status), ['completed', ...Array(6).fill('pending')])
+  // W trakcie pracy cofnięcie jest odrzucane, a wznowiona misja kończy się od nowa.
+  const runs = () => f.log().filter(l => l.endsWith('Rdzeń')).length, was = runs()
+  f.write(f.home + '/wolno', ''); b.send('', 'missionResume'); await b.wait(s => s.busy); b.send('rdzen', 'missionUndo'); await b.wait(s => s.error?.includes('trwa praca'))
+  while (runs() === was) await new Promise(r => setTimeout(r, 50))
+  b.send('', 'missionStop'); await b.wait(s => !s.busy && s.mission.status === 'stopped'); fs.rmSync(f.home + '/wolno')
+  b.send('', 'missionResume'); await b.wait(s => s.busy); const again = await b.wait(s => !s.busy); assert.equal(again.mission.status, 'done'); assert.ok(read('README.md'))
+  assert.equal(fs.readdirSync(f.data + '/missions').length, 2)
+  b.send(again.items.find(x => x.uid === again.uid).id, 'delete'); await b.wait(s => !s.mission); assert.deepEqual(fs.readdirSync(f.data + '/missions'), [])
 })
 
 test('/mission: zatrzymanie przerywa OpenCode przez SIGINT, a zamknięta misja czeka na wznowienie', async t => {
@@ -136,6 +176,23 @@ test('/mission: tryb plan tylko planuje, zgoda na sprawdzenia, odmowa w katalogu
   b.send('/new'); await b.wait(s => !s.mission)
   b.send('/cwd ' + f.home); await b.wait(s => s.cwd === f.home)
   b.send('/mission cokolwiek'); const no = await b.wait(s => s.status.includes('katalogu domowym')); assert.ok(!no.mission && !no.busy)
+})
+
+test('Ranking: wyniki układają silniki dopiero po włączeniu, a czyszczenie je usuwa', async t => {
+  const f = project(); t.after(f.dispose); const file = f.data + '/wyniki.json', n = (first, failed) => ({ first, fixed: 0, failed, crashes: 1, secs: 60 * (first + failed) })
+  f.write(file, { 'atrapa/slaby-free': { 1: n(14, 0) }, 'atrapa/sredni': { 2: n(1, 9) } })
+  const b = start(t, f), s = await b.wait(s => s.models.length === 3), names = s => s.ladder.map(x => x[1])
+  assert.deepEqual(names(s), [['atrapa/slaby-free'], ['atrapa/sredni'], [], ['atrapa/mocny-pro']]); assert.deepEqual(s.ranking[0], { engine: 'atrapa/slaby-free', level: 'Podstawa', first: 14, fixed: 0, failed: 0, crashes: 1, secs: 60, score: 78 })
+  const set = mission => b.send('', 'configure', { ...s.config, mission: { ...s.config.mission, ...mission } })
+  set({ ranked: true }); const on = await b.wait(s => s.config.mission.ranked)
+  assert.deepEqual(names(on), [['atrapa/sredni'], ['atrapa/slaby-free'], [], ['atrapa/mocny-pro']])
+  assert.deepEqual([on.ladder[0][2], on.ladder[1][2]], [[['atrapa/sredni', 'poziom niżej niż „Rozwój”, bo tam 1 z 10 prób zaliczonych']], [['atrapa/slaby-free', 'poziom wyżej niż „Podstawa”, bo tam 14 z 14 prób zaliczonych']]])
+  // Pełna nazwa wpisana przez użytkownika wygrywa z wynikami.
+  set({ ranked: true, levels: s.config.mission.levels.map((l, i) => i === 1 ? 'atrapa/sredni, ' + l : l) }); await b.wait(s => names(s)[1].join() === 'atrapa/sredni,atrapa/slaby-free')
+  set({ ranked: true }); await b.wait(s => names(s)[0][0] === 'atrapa/sredni')
+  b.send('/mission Program sumujący liczby'); await b.wait(s => !s.busy && s.mission?.status === 'done')
+  assert.deepEqual(f.log().slice(0, 3), ['atrapa/sredni PLAN', 'atrapa/slaby-free Rdzeń', 'atrapa/slaby-free Testy'])
+  b.send('', 'missionForget'); const off = await b.wait(s => !s.ranking.length); assert.deepEqual(names(off), names(s)); assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {})
 })
 
 test('TODO z OpenCode: jedna lista z todowrite, także po ponownym otwarciu', async t => {
@@ -180,7 +237,12 @@ test('React: panel misji i lista zadań, przyciski, brak surowego HTML', () => {
   assert.ok(!html.includes('<b>cel'))
   for (const [, attrs, body] of html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)) { assert.match(attrs, /title=/); assert.match(body, /<svg/) }
   controls.forEach(c => c.onClick()); assert.deepEqual(acts.splice(0), ['missionPause', 'missionReport', 'missionStop'])
-  assert.match(show({ status: 'blocked', reason: 'Limit prób' }), /Wznów[\s\S]+Limit prób/); assert.match(show({ status: 'done' }), /wymaga Twojej zgody/)
+  assert.match(show({ status: 'blocked', reason: 'Limit prób' }), /Wznów[\s\S]+Limit prób/)
+  // Pierwsze kliknięcie cofania tylko pyta, więc nic jeszcze nie wysyła.
+  const undone = show({ status: 'paused', undone: 'Widok', tasks: [{ ...m.tasks[0], status: 'completed', undo: { back: ['Widok'], gone: 0 } }] })
+  assert.match(undone, /title="Wróć do stanu sprzed tego zadania"/); assert.match(undone, /Odwróć cofnięcie/)
+  const ask = controls.filter(c => /Wróć do|sprzed cofnięcia/.test(c.title)); assert.equal(ask.length, 2); ask.forEach(c => c.onClick()); assert.deepEqual(acts, [])
+  assert.ok(!show({}).includes('Wróć do stanu')); assert.match(show({ status: 'done' }), /wymaga Twojej zgody/)
   controls.at(-1).onClick(); assert.match(acts.pop(), /dopiero po mojej zgodzie/)
   const list = renderToStaticMarkup(React.createElement(TodoList, { items: [{ text: '<i>a', status: 'completed' }, { text: 'b', status: 'running' }] }))
   assert.match(list, /1\/2/); assert.ok(!list.includes('<i>'))
