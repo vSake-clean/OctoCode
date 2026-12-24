@@ -19,6 +19,7 @@ exports.activate = (ctx, { api, waits, gap = 15000, second = 1000, now = Date.no
   const queue = [], asks = new Map(), runs = new Map()
   const rev = { ntfy: 0, telegram: 0, when: 0 }
   let busy = false, testing = ''
+  const born = Math.floor(now() / 1000), done = new Set()
 
   const kinds = () => Object.keys(NAME), active = () => kinds().filter(k => d[k].on)
   const ready = k => k === 'ntfy' ? d.ntfy.topic : d.telegram.token && d.telegram.chat
@@ -59,6 +60,7 @@ exports.activate = (ctx, { api, waits, gap = 15000, second = 1000, now = Date.no
     busy = true
     try {
       while (queue.length) {
+        await null // zdarzenia z tej samej chwili idą razem
         for (let ms; (ms = pause());) await new Promise(r => setTimeout(r, ms))
         const lines = queue.splice(0).filter(e => e.still?.() !== false).map(e => e.text), one = [...new Set(lines)], to = active()
         if (one.length && to.length) await out(to, one.slice(0, 5).map(t => { const n = lines.filter(x => x === t).length; return n > 1 ? `${t} (${n})` : t }).join('\n') + (one.length > 5 ? `\ni jeszcze ${one.length - 5}` : ''))
@@ -77,11 +79,11 @@ exports.activate = (ctx, { api, waits, gap = 15000, second = 1000, now = Date.no
     for (const x of p.items) {
       const m = x.mission, on = ['running', 'approval'].includes(x.status), key = x.ask
       open.add(x.uid)
-      // Skończona misja z historii nie jest zdarzeniem: liczy się tylko ta, którą widzieliśmy w toku.
+      // Skończona misja z historii nie jest zdarzeniem. Liczy się ta, którą widzieliśmy w toku, i nowa, która skończyła się, zanim przyszedł jej stan.
       if (m?.status === 'running') { if (!d.live.includes(m.created)) { d.live = [...d.live, m.created].slice(-50); ctx.save() } }
-      else if (m && d.live.includes(m.created)) {
-        d.live = d.live.filter(t => t !== m.created); ctx.save()
-        const [kind, text] = END[m.status] || []
+      else if (m && END[m.status] && (d.live.includes(m.created) || m.created >= born && !done.has(m.created))) {
+        done.add(m.created); d.live = d.live.filter(t => t !== m.created); ctx.save()
+        const [kind, text] = END[m.status]
         if (d.when[kind]) event(['misja', m.created, m.ended, m.status].join(':'), text, x.title)
       }
       if (key) {

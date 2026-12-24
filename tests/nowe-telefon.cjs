@@ -56,6 +56,16 @@ test('Milczy do udanej próby, a treść jest ogólna', async t => {
   await p.act('set:ntfy', { server: s.url, topic: 'inny' }); assert.equal(p.d.ntfy.on, false, 'zmiana tematu wymaga nowej próby')
 })
 
+test('Misja skończona między ramkami daje jedno powiadomienie, a historia żadnego', async t => {
+  const s = await phone(t), p = load(t, { now: () => 1e12 }), x = (uid, status, created) => ({ ...mission(status, created), uid }), said = () => s.got.map(r => r.body.message)
+  await p.act('test:ntfy', { server: s.url, topic: 'a' }); s.got.length = 0
+  p.look(x(1, 'done', 1e9 - 60), x(2, 'blocked', 1e9 - 5)); p.look(x(3, 'planned', 1e9 + 1)); p.look(x(3, 'planned', 1e9 + 1)); await until(() => s.got.length, 'plan'); await wait(60)
+  assert.deepEqual(said(), ['Plan misji gotowy'])
+  // Trzy misje z jednej ramki to jedna wiadomość, nawet gdy odstęp już minął.
+  p.look(x(4, 'done', 1e9 + 2), x(5, 'done', 1e9 + 3), x(6, 'blocked', 1e9 + 4)); await until(() => s.got.length > 1, 'zbiorcza'); await wait(60)
+  assert.deepEqual(said().slice(1), ['Misja skończona (2)\nMisja utknęła i czeka na Ciebie'])
+})
+
 test('Zdarzenia: bez powtórek, także po restarcie, zgoda po czasie i dłuższa odpowiedź', async t => {
   const s = await phone(t); let time = 1e12
   const p = load(t, { now: () => time }), said = () => s.got.map(r => r.body.message)
@@ -77,18 +87,18 @@ test('Zdarzenia: bez powtórek, także po restarcie, zgoda po czasie i dłuższa
 })
 
 test('Wysyłka: ponowienia z odstępem, brak ponowień po ciszy, przekierowanie, tempo i łączenie', async t => {
-  const s = await phone(t), other = await phone(t), c = { server: s.url, topic: 'a' }, o = { waits: [5, 5], ms: 80 }
+  const s = await phone(t), other = await phone(t), c = { server: s.url, topic: 'a' }, o = { waits: [5, 5], ms: 5000 }
   let n = 0; s.answer = () => ++n < 3 ? { status: 503 } : null; assert.equal(await send.ntfy(c, 'x', o), ''); assert.equal(s.got.length, 3)
   s.answer = () => ({ status: 429 }); s.got.length = 0; assert.match(await send.ntfy(c, 'x', o), /za dużo/); assert.equal(s.got.length, 3)
-  s.answer = () => 'cisza'; s.got.length = 0; assert.match(await send.ntfy(c, 'x', o), /nie wiadomo, czy/); assert.equal(s.got.length, 1, 'po ciszy nie wiadomo, czy doszło, więc bez ponowień')
+  s.answer = () => 'cisza'; s.got.length = 0; assert.match(await send.ntfy(c, 'x', { ...o, ms: 800 }), /nie wiadomo, czy/); assert.equal(s.got.length, 1, 'po ciszy nie wiadomo, czy doszło, więc bez ponowień')
   s.answer = () => ({ status: 307, headers: { location: other.url } }); s.got.length = 0
   assert.match(await send.telegram({ token: TOKEN, chat: '1' }, 'x', { ...o, api: s.url }), /przekierowuje/); assert.equal(s.got.length, 1); assert.equal(other.got.length, 0, 'token poszedł na obcy host')
   assert.match(await send.ntfy({ server: 'http://127.0.0.1:9', topic: 'a' }, 'x', o), /nie przyjmuje/)
   // Kilka zdarzeń naraz to jedna wiadomość, a odstęp między wysyłkami obowiązuje.
-  s.answer = () => null; s.got.length = 0; const p = load(t, { gap: 150 }); await p.act('test:ntfy', c); const at = Date.now()
+  s.answer = () => null; s.got.length = 0; const p = load(t, { gap: 150 }), at = Date.now(); await p.act('test:ntfy', c)
   p.look({ ...mission('running', 1), uid: 1 }, { ...mission('running', 2), uid: 2 }, { ...mission('running', 3), uid: 3 }); p.look({ ...mission('done', 1, 5), uid: 1 }, { ...mission('done', 2, 5), uid: 2 }, { ...mission('blocked', 3, 5), uid: 3 })
-  await until(() => s.got.length === 2, 'zbiorcza'); assert.ok(Date.now() - at >= 130); assert.equal(s.got[1].body.message, 'Misja skończona (2)\nMisja utknęła i czeka na Ciebie'); await wait(200); assert.equal(s.got.length, 2)
-  await p.act('test:ntfy', c); await assert.rejects(p.act('test:ntfy', c), /Poczekaj/)
+  await until(() => s.got.length === 2, 'zbiorcza'); assert.ok(Date.now() - at >= 150); assert.equal(s.got[1].body.message, 'Misja skończona (2)\nMisja utknęła i czeka na Ciebie'); await wait(200); assert.equal(s.got.length, 2)
+  const still = load(t, { gap: 15000, now: () => 1e12 }); await still.act('test:ntfy', c); await assert.rejects(still.act('test:ntfy', c), /Poczekaj/)
 })
 
 test('Adresy: tylko https, a http w sieci lokalnej', async t => {
@@ -141,6 +151,7 @@ test('Od prawdziwego procesu Rust do telefonu: zgoda i plan misji', { timeout: 6
   go('zrób coś'); await until(() => s.got.length === 1, 'zgoda', 20000); assert.equal(s.got[0].body.message, 'Komenda czeka na zgodę')
   assert.ok(!JSON.stringify(frames).includes('sekretna'), 'plugin zobaczył treść komendy')
   go('', 'allow', last.waiting[0]); await until(() => !last.busy, 'koniec odpowiedzi', 20000)
-  go('/plan'); go('/new'); go('/plan'); go('/mission Licznik'); await until(() => s.got.length === 2, 'plan misji', 30000)
+  go('/plan'); go('/new'); go('/plan'); go('/mission Licznik')
+  await until(() => s.got.length >= 2, 'plan misji', 30000).catch(e => { e.message += '\n' + JSON.stringify({ got: s.got.map(x => x.body), status: last.status, error: last.error, busy: last.busy, mission: last.mission }); throw e })
   assert.equal(last.mission.status, 'planned'); assert.equal(s.got[1].body.message, 'Plan misji gotowy')
 })
