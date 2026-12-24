@@ -90,7 +90,7 @@ W katalogu są 23 pluginy w działach AI, Kod, Praca i System, między innymi re
 
 Plugin wysyła krótką wiadomość przez [ntfy](https://ntfy.sh) albo Twojego bota Telegram, gdy misja się skończy lub utknie albo gdy komenda za długo czeka na zgodę. Możesz też włączyć powiadomienie o końcu dłuższej odpowiedzi. Nic nie wychodzi, dopóki nie ustawisz kanału i nie naciśniesz **Wyślij próbne**. Treść jest ogólna, np. „Misja skończona”, a tytuł rozmowy dodajesz osobnym przełącznikiem. Temat na ntfy.sh jest publiczny dla każdego, kto go zna, więc zostaw długi, wylosowany. Działa tylko, gdy OctoCode jest włączony, a zgody na komendę nie udzielisz z telefonu.
 
-Instrukcje obu pluginów i opis tworzenia własnych: [plugins/README.md](plugins/README.md).
+Instrukcje obu pluginów i opis tworzenia własnych: [plugins/README.pl.md](plugins/README.pl.md).
 
 ## Silniki
 
