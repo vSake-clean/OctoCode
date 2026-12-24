@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useLayoutEffect, type KeyboardEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Button, Choice, Diff, Icon, Turn, statuses } from './widgets'
+import { Button, Choice, Diff, Icon, Turn, statuses, type Glyph } from './widgets'
 import { SITES_TAB, Settings, applyLook, applyTheme, zoom } from './settings'
 import { PluginList, PluginPage, glyph } from './plugins'
 import { Octo } from './octo'
@@ -26,6 +26,13 @@ export function period(v: number | string | undefined, now = new Date()) {
   const t = stamp(v), today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
   return !t ? tr('Historia') : t >= today ? tr('Dzisiaj') : t >= today - DAY ? tr('Wczoraj') : t >= today - 6 * DAY ? tr('Ostatnie 7 dni') : t >= today - 29 * DAY ? tr('Ostatnie 30 dni') : tr('Starsze')
 }
+const folder = (cwd: string) => cwd.split('/').pop() || '/'
+/** Pierwsze zadania na ekranie startowym: klik wstawia treść do pola, a wysyła ją dopiero użytkownik. */
+const IDEAS: [Glyph, string, string][] = [
+  ['FolderOpen', tr('Poznaj projekt'), tr('Przejrzyj ten projekt i opisz, z czego się składa, jak go uruchomić i od czego zacząć.')],
+  ['CircleAlert', tr('Napraw błąd'), tr('Znajdź przyczynę błędu i ją usuń. Objaw: ')],
+  ['FileDiff', tr('Sprawdź zmiany'), tr('Przejrzyj niezatwierdzone zmiany w tym katalogu i wypisz błędy oraz ryzyka. Niczego nie zmieniaj.')],
+  ['CircleCheck', tr('Dopisz testy'), tr('Dopisz testy do najważniejszych funkcji, które ich nie mają, i uruchom je.')]]
 const time = (s: number | null) => s == null ? tr('trwa') : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
 function Main() {
   const [s, state] = useState<State>(), [d, diff] = useState<Changes>(), [error, fatal] = useState('')
@@ -73,6 +80,8 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
   const pick = (item: Item) => { act('open', item.id, item.uid); visit(''); if (tiny()) L(false); focus() }
   // Plugin wstawia tekst do pola wiadomości, a okno wraca do rozmowy.
   const paste = (text: string) => { write(draft.trim() ? draft.trimEnd() + '\n\n' + text : text); visit(''); focus() }
+  // Kolejny pomysł zastępuje poprzedni, ale własnego tekstu nie rusza.
+  const suggest = (text: string) => !draft.trim() || IDEAS.some(x => x[2] === draft) ? reset(text) : paste(text)
   useEffect(() => { if (insert) paste(insert.text) }, [insert])
   useEffect(() => { if (toast) tell(toast.text) }, [toast])
   const before = useRef<Record<number, string>>({})
@@ -174,29 +183,36 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
   useLayoutEffect(() => { document.querySelector('.suggest .selected')?.scrollIntoView({ block: 'nearest' }) }, [index, draft])
   const list = s.items.filter(x => (x.title + ' ' + x.engine + ' ' + x.cwd).toLowerCase().includes(query.toLowerCase()))
   const row = (x: Item) => {
-    const provider = s.engines.find(e => e.key === x.engine)
-    return <div className="item" key={x.uid || x.id}><button data-status={x.status} className={'session ' + (x.uid === s.uid && !view ? 'active' : '')} onClick={() => pick(x)} title={x.title + ' · ' + statuses[x.status] + ' · ' + x.cwd}>
-      <Icon name={x.status === 'approval' ? 'ShieldCheck' : x.status === 'running' ? 'Loader' : x.status === 'error' ? 'CircleAlert' : 'MessageSquare'} size={15} /><span className="ell">{x.title || tr('Bez tytułu')}</span>
-      {x.unseen && <span className="dot unseen" />}{x.engine !== 'opencode' && <em>{provider?.tag}</em>}
+    const provider = s.engines.find(e => e.key === x.engine), on = x.uid === s.uid && !view
+    const tag = x.engine !== 'opencode' && <em>{provider?.tag}</em>
+    // Drugi wiersz dostaje tylko sesja, która czegoś chce albo coś robi.
+    const note = !['ready', 'completed'].includes(x.status) ? tr(statuses[x.status]) : x.unseen ? tr('Nowa odpowiedź') : ''
+    return <div className="item" key={x.uid || x.id}><button data-status={x.status} aria-current={on || undefined} className={'session ' + (on ? 'active' : '')} onClick={() => pick(x)} title={x.title + ' · ' + statuses[x.status] + ' · ' + x.cwd}>
+      <Icon name={x.status === 'approval' ? 'ShieldCheck' : x.status === 'running' ? 'Loader' : x.status === 'error' ? 'CircleAlert' : x.status === 'loop' ? 'Repeat2' : 'MessageSquare'} size={15} />
+      <span className="label"><span className="ell">{x.title || tr('Bez tytułu')}</span>
+        {note && <small>{x.unseen && <span className="dot unseen" />}<span className="ell"><b>{note}</b>{x.cwd !== s.cwd && ' · ' + folder(x.cwd)}</span><i />{tag}</small>}</span>{!note && tag}
     </button>{x.id && <Button icon="Star" cls={'pin ' + (pinned(x) ? 'on' : '')} tip={(pinned(x) ? tr('Odepnij: ') : tr('Przypnij: ')) + x.title} click={() => pin(x.id!)} />}</div>
   }
+  const kinds = { act: { group: tr('Akcja'), many: tr('Akcje') }, engine: { group: tr('Silnik'), many: tr('Silniki') }, item: { group: tr('Sesja'), many: tr('Sesje') }, cmd: { group: tr('Komenda'), many: tr('Komendy') } }
   const entries = (): Entry[] => [
-    { group: tr('Akcja'), name: tr('Nowe zadanie'), hint: 'Ctrl N', icon: 'Plus', run: newChat },
-    { group: tr('Akcja'), name: tr('Załącz plik'), icon: 'Paperclip', run: () => { visit(''); void attach() } },
-    { group: tr('Akcja'), name: tr('Ustawienia'), hint: 'Ctrl ,', icon: 'Settings', run: () => openSettings(true) },
-    { group: tr('Akcja'), name: left ? tr('Zwiń sesje') : tr('Pokaż sesje'), hint: 'Ctrl B', icon: 'PanelLeft', run: () => side(true, !left) },
-    { group: tr('Akcja'), name: right ? tr('Zwiń zmiany') : tr('Pokaż zmiany'), icon: 'PanelRight', run: () => { visit(''); side(false, !right) } },
-    { group: tr('Akcja'), name: tr('Test stron'), icon: 'Globe', run: () => openSettings(SITES_TAB) },
-    { group: tr('Akcja'), name: tr('Pluginy'), icon: 'Plug', run: () => visit('plugins') },
-    { group: tr('Akcja'), name: tr('Scenki Octo'), icon: 'Smile', run: () => visit('octo') },
-    ...plugins.installed.filter(p => p.enabled).map((p): Entry => ({ group: 'Plugin', name: p.name, icon: glyph(p.icon), run: () => visit('plugin:' + p.id) })),
-    ...s.engines.map((e): Entry => ({ group: tr('Silnik'), name: e.name, hint: e.key === s.engine ? tr('wybrany') : '', icon: e.key === 'opencode' ? 'Terminal' : 'Globe', run: () => slash('/' + e.key) })),
-    ...s.items.map((x): Entry => ({ group: tr('Sesja'), name: x.title || tr('Bez tytułu'), hint: x.cwd.split('/').pop(), icon: 'MessageSquare', run: () => pick(x) })),
-    ...s.commands.map((c): Entry => ({ group: tr('Komenda'), name: c.name, hint: c.desc, icon: 'Command', run: () => { visit(''); reset(c.name + (c.takes_args ? ' ' : '')) } }))]
+    { ...kinds.act, name: tr('Nowe zadanie'), hint: 'Ctrl N', icon: 'Plus', run: newChat },
+    { ...kinds.act, name: tr('Załącz plik'), icon: 'Paperclip', run: () => { visit(''); void attach() } },
+    { ...kinds.act, name: tr('Ustawienia'), hint: 'Ctrl ,', icon: 'Settings', run: () => openSettings(true) },
+    { ...kinds.act, name: left ? tr('Zwiń sesje') : tr('Pokaż sesje'), hint: 'Ctrl B', icon: 'PanelLeft', run: () => side(true, !left) },
+    { ...kinds.act, name: right ? tr('Zwiń zmiany') : tr('Pokaż zmiany'), icon: 'PanelRight', run: () => { visit(''); side(false, !right) } },
+    { ...kinds.act, name: tr('Test stron'), icon: 'Globe', run: () => openSettings(SITES_TAB) },
+    { ...kinds.act, name: tr('Pluginy'), icon: 'Plug', run: () => visit('plugins') },
+    { ...kinds.act, name: tr('Scenki Octo'), icon: 'Smile', run: () => visit('octo') },
+    ...plugins.installed.filter(p => p.enabled).map((p): Entry => ({ group: 'Plugin', many: tr('Pluginy'), name: p.name, icon: glyph(p.icon), run: () => visit('plugin:' + p.id) })),
+    ...s.engines.map((e): Entry => ({ ...kinds.engine, name: e.name, hint: e.key === s.engine ? tr('wybrany') : '', icon: e.key === 'opencode' ? 'Terminal' : 'Globe', run: () => slash('/' + e.key) })),
+    ...s.items.map((x): Entry => ({ ...kinds.item, name: x.title || tr('Bez tytułu'), hint: folder(x.cwd), icon: 'MessageSquare', run: () => pick(x) })),
+    ...s.commands.map((c): Entry => ({ ...kinds.cmd, name: c.name, hint: c.desc, icon: 'Command', run: () => { visit(''); reset(c.name + (c.takes_args ? ' ' : '')) } }))]
   const pinned = (x: Item) => !!x.id && pins.includes(x.id)
   const sections: [string, Item[]][] = [[tr('Przypięte'), list.filter(pinned)], [tr('Otwarte'), list.filter(x => x.uid && !pinned(x))]]
   for (const x of list.filter(x => !x.uid && !pinned(x))) { const name = period(x.updated), old = sections.find(p => p[0] === name); old ? old[1].push(x) : sections.push([name, [x]]) }
   const order = [tr('Przypięte'), tr('Otwarte'), tr('Dzisiaj'), tr('Wczoraj'), tr('Ostatnie 7 dni'), tr('Ostatnie 30 dni'), tr('Starsze'), tr('Historia')]
+  // Ekran startowy podsuwa je tylko wtedy, gdy lewy panel jest schowany.
+  const recent = s.items.filter(x => x.id && x.uid !== s.uid).slice(0, 3)
   sections.sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))
   // Ostatnie narzędzie w toku decyduje o scence Octo.
   const tool = s.busy ? s.messages.at(-1)?.tools.filter(t => t.status === 'running').at(-1) || s.messages.at(-1)?.tools.at(-1) : undefined
@@ -212,26 +228,28 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
   }}>
     {left && <aside className="left">
       <header><Octo agent={s.agent} busy={s.busy} error={!!s.error} tool={tool} cell={3} intro title={'Octo · agent ' + s.agent} /><strong>OctoCode</strong><i /><Button icon="PanelLeft" tip={tr('Zwiń sesje (Ctrl+B)')} click={() => side(true, false)} /></header>
-      <nav><Button icon="Plus" tip={tr('Nowe zadanie (Ctrl+N)')} click={newChat}>{tr('Nowe zadanie')}<i /><kbd>Ctrl N</kbd></Button>
+      <nav><Button icon="Plus" cls="new" tip={tr('Nowe zadanie (Ctrl+N)')} click={newChat}>{tr('Nowe zadanie')}<i /><kbd>Ctrl N</kbd></Button>
         <Button icon="Command" tip={tr('Paleta poleceń (Ctrl+P)')} click={() => openPalette(true)}>{tr('Polecenia')}<i /><kbd>Ctrl P</kbd></Button>
         <Button icon="Plug" cls={view === 'plugins' ? 'active' : ''} tip={tr('Pluginy')} click={() => visit('plugins')}>{tr('Pluginy')}</Button>
         {plugins.installed.some(p => p.enabled) && <div className="subs scroll">{plugins.installed.filter(p => p.enabled).map(p => <button key={p.id} title={p.name} className={'sub ' + (plugin?.id === p.id ? 'active' : '')} onClick={() => visit('plugin:' + p.id)}>
           <Icon name={glyph(p.icon)} /><span className="ell">{p.name}</span><i />{p.error ? <span className="dot error" /> : p.view?.blocks.some(b => b.type === 'card' && b.badge?.tone === 'live') && <span className="dot running" />}</button>)}</div>}</nav>
       <label className="finder"><Icon name="Search" /><input ref={finder} value={query} onChange={e => search(e.target.value)} placeholder={tr('Szukaj sesji…')} aria-label={tr('Szukaj sesji')} />{query ? <Button icon="X" tip={tr('Wyczyść wyszukiwanie')} click={() => search('')} /> : <kbd>Ctrl K</kbd>}</label>
       <div className="scroll sessions">
-        {sections.map(([name, items]) => items.length > 0 && <section key={name}><h4>{name}<i />{items.length}</h4>{items.map(row)}</section>)}
-        {!list.length && <p>{tr('Brak pasujących sesji.')}</p>}
+        {sections.map(([name, items]) => items.length > 0 && <section key={name}><h4>{name}<span>{items.length}</span></h4>{items.map(row)}</section>)}
+        {!list.length ? <p>{tr('Brak pasujących sesji.')}</p> : !query && s.items.length === 1 && !current.id && <p>{tr('Tu znajdziesz swoje rozmowy, pogrupowane według dni.')}</p>}
       </div>
-      <footer><button title={tr('Zmień katalog roboczy · ') + s.cwd} onClick={() => openSettings(true)}><Icon name="FolderOpen" /><span className="ell">{s.cwd.split('/').pop() || '/'}</span></button>
+      <footer><button title={tr('Zmień katalog roboczy · ') + s.cwd} onClick={() => openSettings(true)}><Icon name="FolderOpen" />
+        <span className="label"><span className="ell">{folder(s.cwd)}</span><small className="branch"><Icon name="GitBranch" size={12} /><span className="ell">{d?.branch || d?.error || '…'}</span></small></span></button>
         <Button icon="Settings" tip={tr('Ustawienia')} click={() => openSettings(true)} />
-        <div className="branch" title={s.cwd}><Icon name="GitBranch" size={14} /><span className="ell">{d?.branch || d?.error || '…'}</span></div>
       </footer>
     </aside>}
     {left && <Grip side="left" />}
+    {(left || right && !view) && <div className={'veil ' + (right && !view ? 'wide' : '')} onClick={() => { if (tiny()) L(false); R(false); focus() }} />}
     <main className={view ? 'plain' : s.messages.length || s.loading || current.id ? '' : 'start'}>
       <header>
         {!left && <><Button icon="PanelLeft" tip={tr('Pokaż sesje (Ctrl+B)')} click={() => side(true, true)} /><Button icon="Plus" tip={tr('Nowe zadanie (Ctrl+N)')} click={newChat} /><Octo agent={s.agent} busy={s.busy} error={!!s.error} tool={tool} cell={2} title={'Octo · agent ' + s.agent} /></>}
-        <b className="ell">{plugin?.name || (view === 'octo' ? tr('Scenki Octo') : view ? tr('Pluginy') : s.title)}</b><i />
+        <b className="ell">{plugin?.name || (view === 'octo' ? tr('Scenki Octo') : view ? tr('Pluginy') : s.title)}</b>
+        {!left && !view && <button className="where" title={tr('Zmień katalog roboczy · ') + s.cwd} onClick={() => openSettings(true)}><Icon name="FolderOpen" size={14} /><span className="ell">{folder(s.cwd)}</span></button>}<i />
         {view && <Button icon="X" tip={tr('Wróć do rozmowy (Esc)')} click={() => { visit(''); focus() }} />}
         {!view && current.id && <><Button icon="Pencil" tip={tr('Zmień nazwę rozmowy')} click={() => reset('/rename ' + s.title)} />
           <Button icon="Download" tip={tr('Eksportuj rozmowę do Markdown')} click={() => slash('/export')} />
@@ -291,10 +309,13 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
             <Button cls="primary send" icon="ArrowUp" disabled={!draft.trim() || s.loading} tip={s.busy ? tr('Dodaj do kolejki') : tr('Wyślij (Enter)')} click={submit} />
           </div>
         </section>
-        {!s.messages.length && !current.id && <div className="row wrap starters"><Button icon="ListTree" tip={tr('Wybierz agenta plan')} click={() => slash('/plan')}>{tr('Zaplanuj')}</Button>
-          <Button icon="Code" tip={tr('Wybierz agenta build')} click={() => slash('/build')}>{tr('Programuj')}</Button>
+        {!s.messages.length && !current.id && <><div className="row wrap starters"><Button icon="ListTree" cls={s.agent === 'plan' ? 'on' : ''} tip={tr('Wybierz agenta plan')} click={() => slash('/plan')}>{tr('Zaplanuj')}</Button>
+          <Button icon="Code" cls={s.agent === 'build' ? 'on' : ''} tip={tr('Wybierz agenta build')} click={() => slash('/build')}>{tr('Programuj')}</Button>
           <Button icon="Plug" tip={tr('Otwórz pluginy')} click={() => visit('plugins')}>{tr('Dodaj plugin')}</Button>
-          <Button icon="Smile" tip={tr('Obejrzyj scenki Octo')} click={() => visit('octo')}>{tr('Scenki Octo')}</Button></div>}
+          <Button icon="Smile" tip={tr('Obejrzyj scenki Octo')} click={() => visit('octo')}>{tr('Scenki Octo')}</Button></div>
+          <section className="ideas"><h4>{tr('Od czego zacząć')}</h4>{IDEAS.map(([icon, name, text]) => <button key={name} title={tr('Wstaw do pola wiadomości: ') + text} onClick={() => suggest(text)}>
+            <Icon name={icon} /><span className="label"><b className="ell">{name}</b><small className="ell">{text}</small></span></button>)}</section>
+          {!left && recent.length > 0 && <section className="recent"><h4>{tr('Ostatnie rozmowy')}</h4>{recent.map(row)}</section>}</>}
         <div className="foot"><span className={'dot ' + current.status} /><span className="ell" title={s.status}>{s.status || statuses[current.status]}</span><i /><span className="ell" title={offline || s.usage || ''}>{web ? (offline || tr('Firefox · połączono')) : s.usage || 'OpenCode CLI'}</span></div>
       </div>
       </>}
