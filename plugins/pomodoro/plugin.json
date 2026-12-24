@@ -1,0 +1,14 @@
+{
+  "api": 1,
+  "id": "pomodoro",
+  "name": "Pomodoro",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "Clock",
+  "category": "Praca",
+  "description": "Minutnik pracy i przerw z licznikiem ukończonych rund.",
+  "main": "main.cjs",
+  "permissions": [
+    "notify"
+  ]
+}

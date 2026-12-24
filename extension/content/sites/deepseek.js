@@ -32,6 +32,16 @@
       return answers(last).length === 0;
     },
 
+    // Pasek pod odpowiedzia (kopiuj, ponow, ocena) strona rysuje dopiero, gdy status wiadomosci
+    // przestaje byc "w trakcie" (useShowAssistantActions w jej kodzie). Szukamy przyciskow za trescia.
+    finished(el) {
+      const msg = el.closest(".ds-message");
+      const box = el.closest("[data-virtual-list-item-key]") || (msg && msg.parentElement);
+      if (!box) return null;
+      return OCTO.$$('button, [role="button"]', box).some((b) =>
+        !b.closest(".ds-markdown, .ds-think-content") && !!(el.compareDocumentPosition(b) & 4));
+    },
+
     async setThinking(on) {
       const b = OCTO.$$(".ds-toggle-button").find((e) => /deep\s*think|深度思考|my[sś]l/i.test(e.innerText || ""));
       if (b && OCTO.isOn(b) !== on) {

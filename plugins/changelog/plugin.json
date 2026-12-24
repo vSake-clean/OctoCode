@@ -1,0 +1,17 @@
+{
+  "api": 1,
+  "id": "changelog",
+  "name": "Lista zmian",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "History",
+  "category": "Kod",
+  "description": "Zamienia historię Git od ostatniego wydania w czytelną listę zmian dla ludzi.",
+  "main": "main.cjs",
+  "permissions": [
+    "ask",
+    "project",
+    "system",
+    "chat"
+  ]
+}

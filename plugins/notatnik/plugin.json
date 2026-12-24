@@ -1,0 +1,15 @@
+{
+  "api": 1,
+  "id": "notatnik",
+  "name": "Notatnik projektu",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "Pencil",
+  "category": "Praca",
+  "description": "Osobna kartka na notatki dla każdego projektu. Zmienia się razem z katalogiem.",
+  "main": "main.cjs",
+  "permissions": [
+    "project",
+    "chat"
+  ]
+}

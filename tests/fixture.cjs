@@ -38,6 +38,7 @@ case "$1 $2" in
  "models ") echo test/small; echo test/large ;;
  run*)
   printf '%s\\n' "$@" >> "$HOME/args"
+  case "$*" in *test/limit*) echo '{"type":"retry","timestamp":1000,"nextRetryAt":1800000,"error":{"type":"provider.free-limit","message":"Free usage limit reached"}}'; sleep 5; exit ;; esac
   echo '{"sessionID":"ses_1","type":"text","part":{"id":"a","text":"start"}}'
   echo '{"type":"tool_use","part":{"callID":"call","tool":"read","state":{"status":"running","input":{"filePath":"cache.ts"}}}}'
   sleep 0.4
@@ -49,7 +50,7 @@ esac
   const env = {
     ...process.env, HOME: home, OCTO_OPEN: 'ds_12', OCTO_INPUT: '', OCTOCODE_DS_DIR: home + '/legacy',
     OCTOCODE_CHATS_DIR: data + '/chats', OCTOCODE_CONFIG_DIR: home + '/.config/octocode', XDG_DATA_HOME: home + '/.local/share',
-    OCTOCODE_OPENCODE: cli, OCTOCODE_PORT: '0'
+    OCTOCODE_OPENCODE: cli, OCTOCODE_PORT: '0', OCTOCODE_NO_BROWSER: '1'
   }
   return { env, home, cwd, data, write, git, dispose: () => fs.rmSync(home, { recursive: true, force: true }) }
 }

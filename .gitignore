@@ -3,3 +3,4 @@ extension/*.xpi
 
 /node_modules
 /dist
+/dist-paczki

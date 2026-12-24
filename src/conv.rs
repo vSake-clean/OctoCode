@@ -182,6 +182,8 @@ pub(crate) struct RunOpts {
     pub(crate) fallback: fallback::Policy,
     /// sejf Obsidian (sciezka, gdy wlaczony) - instrukcje dla agentow
     pub(crate) vault: Option<String>,
+    /// pamiec projektu (.octocode/*.md): czytanie i automatyczny zapis
+    pub(crate) memory: bool,
 }
 
 /// Skutki zdarzen rozmowy, ktore obsluguje aplikacja (maskotka, panel boczny).
@@ -230,6 +232,9 @@ pub(crate) struct Conv {
     pub(crate) ds_started: bool,
     /// agent, ktorego prompt strona ma juz w biezacym czacie
     pub(crate) ds_primed: Option<String>,
+    /// pamiec projektu: czy sesja opencode zna zasady zapisu i ktore zadania rozmowa juz widziala
+    pub(crate) mem_primed: bool,
+    pub(crate) mem_seen: memory::Seen,
     /// ruch w czacie na stronie od ostatniego pelnego promptu agenta (znaki)
     pub(crate) ds_since_prime: usize,
     /// adres czatu na stronie i czy przy najblizszej wiadomosci na niego wrocic
@@ -238,6 +243,8 @@ pub(crate) struct Conv {
     /// kanal karty tej rozmowy "<site>:<nazwa>" (przydzielany przy pierwszej wiadomosci)
     pub(crate) chan: Option<String>,
     pub(crate) loop_state: Option<LoopState>,
+    /// misja prowadzona w tej rozmowie (/mission)
+    pub(crate) mission: Option<mission::Live>,
     /// zalaczniki czekajace na wyslanie z nastepna wiadomoscia
     pub(crate) attachments: Vec<Attachment>,
     /// widok: pierwsza widoczna wiadomosc (/clear) i filtr tekstu (/search)
@@ -304,11 +311,14 @@ impl Conv {
             created: 0,
             ds_started: false,
             ds_primed: None,
+            mem_primed: false,
+            mem_seen: Default::default(),
             ds_since_prime: 0,
             ds_chat_url: None,
             ds_goto: false,
             chan: None,
             loop_state: None,
+            mission: None,
             attachments: Vec::new(),
             view_from: 0,
             chat_filter: None,
@@ -392,10 +402,13 @@ impl Conv {
         self.created = 0;
         self.ds_started = false;
         self.ds_primed = None;
+        self.mem_primed = false;
+        self.mem_seen = Default::default();
         self.ds_since_prime = 0;
         self.ds_chat_url = None;
         self.ds_goto = false;
         self.loop_state = None;
+        self.mission = None;
         self.reset_view();
         self.queue.clear();
         self.queue_paused = false;
@@ -525,6 +538,7 @@ impl Conv {
         }
         // tura w drzewie zadan i ustawienia delegacji (subagenci, druga opinia)
         let mode = if self.compacting { Mode::Solo } else { self.mode };
+        let root = if opts.memory { memory::project_root(&self.cwd) } else { None };
         let deleg = Deleg {
             default: opts.sub_engine.clone(),
             engines: opts.engines.clone(),
@@ -537,7 +551,10 @@ impl Conv {
             extra: orchestra::Extra {
                 web: custom::instructions_block(std::path::Path::new(&self.cwd), true, opts.vault.as_deref()),
                 oc: custom::instructions_block(std::path::Path::new(&self.cwd), false, opts.vault.as_deref()),
+                memory: root.clone(),
             },
+            memory: root.filter(|_| !self.compacting).map(|root| memory::Link { root, seen: self.mem_seen.clone() }),
+            rules: String::new(),
         };
         let orchestrator = (mode == Mode::Orkiestra).then(|| orchestra::orchestrator_prompt(&opts.engines, opts.max_agents));
         let task = text.clone();
@@ -617,6 +634,15 @@ impl Conv {
             }
             if self.session_id.is_none() && !deleg.extra.oc.is_empty() {
                 head.push_str(&orchestra::hidden(&deleg.extra.oc));
+            }
+            // pamiec projektu: na poczatku sesji albo gdy sesja nie zna jeszcze zasad zapisu (np. zaczeta w planie)
+            let write = deleg.memory.is_some() && self.agent != "plan";
+            if self.session_id.is_none() || (write && !self.mem_primed) {
+                self.mem_primed = write;
+                let mem = memory::prompt(deleg.extra.memory.as_deref(), deleg.memory.as_ref(), !write);
+                if !mem.is_empty() {
+                    head.push_str(&orchestra::hidden(&mem));
+                }
             }
             if let Some(o) = &orchestrator {
                 head.push_str(&orchestra::hidden(o));
@@ -726,7 +752,7 @@ impl Conv {
                 "\n\n[LOOP #{n}: to petla cykliczna. Gdy skonczysz ten przebieg, dodaj na samym koncu odpowiedzi osobna linie `[LOOP: 5m]` (wstaw czas wznowienia: 30s, 5m, 1h) albo `[LOOP: stop]`, jesli zadanie jest zakonczone.]"
             ),
             Some(d) => format!(
-                "\n\n[LOOP #{n}: petla co {}. Jesli zadanie jest zakonczone i dalsze przebiegi nie maja sensu, dodaj na koncu odpowiedzi linie `[LOOP: stop]`.]",
+                "\n\n[LOOP #{n}: petla co {}, ustawiona przez uzytkownika. Wykonaj ten przebieg; nastepny ruszy sam, takze gdy ten jest juz zrobiony. Linie `[LOOP: stop]` na koncu odpowiedzi dodaj tylko wtedy, gdy polecenie podaje warunek konca i jest on spelniony.]",
                 fmt_dur(d)
             ),
         };
@@ -870,7 +896,7 @@ impl Conv {
                     }
                     // AI sie zapetla: przerwij przebieg, po jego koncu zmien silnik
                     let p = &opts.fallback;
-                    if p.enabled && !p.chain.is_empty() && !self.stopped && self.fb_reason.is_none() {
+                    if name != "memory" && p.enabled && !p.chain.is_empty() && !self.stopped && self.fb_reason.is_none() {
                         let sig = match self.cur_assistant().and_then(|m| m.tools.iter().find(|t| t.id == id && !id.is_empty())) {
                             Some(t) => fallback::tool_sig(&t.input),
                             None => fallback::tool_sig(&input),
@@ -1273,6 +1299,7 @@ impl Conv {
         self.err_banner = None;
         self.loop_state = None;
         self.reset_view();
+        self.mission = mission::Live::load(chats::mission_file(&c.id));
         self.chat_id = Some(c.id);
         self.created = c.created;
         self.mode = c.mode;
@@ -1289,6 +1316,8 @@ impl Conv {
         self.ds_chat_url = c.chat_url;
         // strona mogla obciac poczatek rozmowy - przy nastepnej wiadomosci przypomnij prompt agenta
         self.ds_primed = Some(self.agent.clone());
+        self.mem_primed = false;
+        self.mem_seen = Default::default();
         self.ds_since_prime = web::REPRIME_CHARS + 1;
         self.status = "rozmowa wczytana".into();
     }

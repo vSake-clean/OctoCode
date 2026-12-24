@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::thread;
@@ -159,7 +159,6 @@ pub struct RunRequest {
 /// Uchwyt do dzialajacego `opencode run` - pozwala go przerwac.
 #[derive(Clone, Default)]
 pub struct RunHandle {
-    pid: Arc<AtomicU32>,
     /// Flaga anulowania (silnik DeepSeek nie ma procesu do zabicia).
     pub cancel: Arc<AtomicBool>,
     /// Zabij tylko biezaca komende (silnik DeepSeek) i kontynuuj petle agenta.
@@ -168,48 +167,60 @@ pub struct RunHandle {
     pub gate: Arc<std::sync::Mutex<()>>,
     pub waiting: Arc<std::sync::Mutex<Option<(u64, String)>>>,
     pub commands: Arc<std::sync::Mutex<std::collections::BTreeMap<u64, (String, Arc<AtomicBool>)>>>,
+    /// Misja: komendy publikujące i wdrażające są blokowane.
+    pub guard: Arc<AtomicBool>,
     /// 0 = brak decyzji, 1 = uruchom, 2 = odrzuć.
     pub approval: Arc<std::sync::atomic::AtomicU8>,
 }
 
 impl RunHandle {
-    /// Uchwyt dla rownoleglego przebiegu (subagent): wlasny proces, wspolne anulowanie i decyzje.
+    /// Uchwyt dla rownoleglego przebiegu (subagent): wspolne anulowanie i decyzje.
     pub fn child(&self) -> RunHandle {
-        RunHandle { pid: Arc::new(AtomicU32::new(0)), ..self.clone() }
+        self.clone()
     }
 
-    /// Przerywa proces opencode razem z jego dziecmi (cala grupa procesow).
+    /// Przerywa prace. Proces opencode zatrzymuje watek pilnujacy w `run_blocking`, zeby SIGINT
+    /// poszedl dokladnie raz (drugi zabilby klienta, zanim ten przerwie sesje w usludze).
     pub fn stop(&self) {
         self.cancel.store(true, Ordering::SeqCst);
-        let pid = self.pid.load(Ordering::SeqCst);
-        if pid == 0 {
+    }
+}
+
+/// Ile procesow `opencode run` jeszcze dziala.
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+/// Przed wyjsciem z aplikacji: poczekaj, az przerwane procesy opencode zatrzymaja swoje sesje.
+pub fn wait_stopped() {
+    for _ in 0..30 {
+        if RUNNING.load(Ordering::SeqCst) == 0 {
             return;
         }
-        let kill = |sig: &str| {
-            let _ = Command::new("kill")
-                .arg(sig)
-                .arg("--")
-                .arg(format!("-{pid}"))
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        };
-        kill("-TERM");
-        // gdyby cos zignorowalo SIGTERM - dobij po chwili
-        let pid_arc = self.pid.clone();
-        thread::spawn(move || {
-            thread::sleep(std::time::Duration::from_millis(1500));
-            if pid_arc.load(Ordering::SeqCst) == pid {
-                let _ = Command::new("kill")
-                    .arg("-KILL")
-                    .arg("--")
-                    .arg(format!("-{pid}"))
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            }
-        });
+        thread::sleep(std::time::Duration::from_millis(100));
     }
+}
+
+fn signal_group(sig: &str, pid: u32) {
+    let _ = Command::new("kill")
+        .args([sig, "--", &format!("-{pid}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Przerywa `opencode run`. OpenCode 2 pracuje w usludze w tle: SIGTERM zabija samego klienta, a model
+/// pisze i uruchamia narzedzia dalej. Dopiero po SIGINT klient przerywa sesje w usludze.
+/// Gdy proces nie konczy sie sam (`alive`), po 4 s dostaje SIGTERM, a po kolejnych 1,5 s SIGKILL.
+fn interrupt(pid: u32, alive: impl Fn() -> bool + Send + 'static) {
+    signal_group("-INT", pid);
+    thread::spawn(move || {
+        for (ms, sig) in [(4000, "-TERM"), (1500, "-KILL")] {
+            thread::sleep(std::time::Duration::from_millis(ms));
+            if !alive() {
+                return;
+            }
+            signal_group(sig, pid);
+        }
+    });
 }
 
 /// Wynik narzedzia: `state.output`, `state.metadata.output` albo tekst z `state.content`.
@@ -255,7 +266,6 @@ pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) -> RunHandle {
 /// Jeden `opencode run` w biezacym watku: zdarzenia ida kanalem (bez Done), zwraca kod wyjscia.
 /// Flaga `cancel` uchwytu zabija proces (takze gdy kilka przebiegow dzieli jedno anulowanie).
 pub fn run_blocking(req: RunRequest, tx: &Sender<Engine>, handle: &RunHandle) -> i32 {
-    let pid_slot = handle.pid.clone();
     {
         let bin = opencode_bin();
         let mut cmd = Command::new(bin);
@@ -282,6 +292,11 @@ pub fn run_blocking(req: RunRequest, tx: &Sender<Engine>, handle: &RunHandle) ->
         }
         if req.archived {
             cmd.arg("--archived");
+        }
+        // Usluga w tle nie widzi zmiennych klienta, wiec zakazy misji dzialaja tylko z wlasnym serwerem.
+        if handle.guard.load(Ordering::SeqCst) {
+            let own = std::env::var("OPENCODE_CONFIG_CONTENT").ok();
+            cmd.arg("--standalone").env("OPENCODE_CONFIG_CONTENT", crate::mission::deny_config(own.as_deref()));
         }
         for f in &req.files {
             cmd.arg("-f").arg(f);
@@ -314,19 +329,16 @@ pub fn run_blocking(req: RunRequest, tx: &Sender<Engine>, handle: &RunHandle) ->
                 return 1;
             }
         };
-        pid_slot.store(child.id(), Ordering::SeqCst);
-        // anulowanie (Stop) zabija ten proces, nawet gdy uchwyt ma w pid inny przebieg
+        // anulowanie (Stop) zabija ten proces
         let finished = Arc::new(AtomicBool::new(false));
+        RUNNING.fetch_add(1, Ordering::SeqCst);
         {
             let (fin, cancel, pid) = (finished.clone(), handle.cancel.clone(), child.id());
             thread::spawn(move || {
                 while !fin.load(Ordering::SeqCst) {
                     if cancel.load(Ordering::SeqCst) {
-                        let _ = Command::new("kill")
-                            .args(["-TERM", "--", &format!("-{pid}")])
-                            .stdout(Stdio::null())
-                            .stderr(Stdio::null())
-                            .status();
+                        let f = fin.clone();
+                        interrupt(pid, move || !f.load(Ordering::SeqCst));
                         break;
                     }
                     thread::sleep(std::time::Duration::from_millis(100));
@@ -407,6 +419,12 @@ pub fn run_blocking(req: RunRequest, tx: &Sender<Engine>, handle: &RunHandle) ->
                     ("error", _) => {
                         let _ = tx.send(Engine::Error(error_message(&v)));
                     }
+                    // limit konta: opencode czekaloby z ponowieniem pol godziny albo dluzej, w ciszy
+                    ("retry", _) if long_retry(&v) => {
+                        let _ = tx.send(Engine::Error(error_message(&v)));
+                        let f = finished.clone();
+                        interrupt(child.id(), move || !f.load(Ordering::SeqCst));
+                    }
                     _ => {
                         // Wykryj wszystko, co wyglada na narzedzie.
                         if part_type.contains("tool") || typ.contains("tool") {
@@ -440,7 +458,7 @@ pub fn run_blocking(req: RunRequest, tx: &Sender<Engine>, handle: &RunHandle) ->
 
         let code = child.wait().map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
         finished.store(true, Ordering::SeqCst);
-        let _ = pid_slot.compare_exchange(child.id(), 0, Ordering::SeqCst, Ordering::SeqCst);
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
         code
     }
 }
@@ -459,6 +477,12 @@ fn step_finish(part: &serde_json::Value) -> Engine {
     let context = ti + to + tok(&["reasoning"]) + tok(&["cache", "read"]) + tok(&["cache", "write"]);
     let cost = part.get("cost").and_then(|x| x.as_f64()).unwrap_or(0.0);
     Engine::StepFinish { tokens_in: ti, tokens_out: to, cost, context }
+}
+
+/// Ponowienie zaplanowane za ponad minute oznacza wyczerpany limit, a nie chwilowy blad.
+fn long_retry(v: &serde_json::Value) -> bool {
+    let at = |k: &str| v.get(k).and_then(|x| x.as_i64());
+    matches!((at("nextRetryAt"), at("timestamp")), (Some(next), Some(now)) if next - now > 60_000)
 }
 
 /// Tresc zdarzenia `{"type":"error"}` (np. niedostepny model lub wariant).
@@ -854,7 +878,7 @@ fn parse_history(s: &str) -> Option<Vec<HistMsg>> {
             }
         }
         // ukryte instrukcje OctoCode (delegacja, tryby) nie sa czescia rozmowy
-        let text = if is_user { crate::orchestra::strip_hidden(&text) } else { clean_text(&text) };
+        let text = if is_user { crate::orchestra::strip_hidden(&text) } else { crate::memory::visible(&clean_text(&text), false) };
         if text.trim().is_empty() && tools.is_empty() {
             continue;
         }

@@ -1,0 +1,17 @@
+{
+  "api": 1,
+  "id": "straznik-testow",
+  "name": "Strażnik testów",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "ShieldCheck",
+  "category": "Kod",
+  "description": "Pilnuje projektu, po każdej zmianie puszcza testy i odzywa się tylko wtedy, gdy coś się zepsuło albo naprawiło.",
+  "main": "main.cjs",
+  "permissions": [
+    "project",
+    "system",
+    "notify",
+    "chat"
+  ]
+}

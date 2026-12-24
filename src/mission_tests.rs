@@ -1,0 +1,376 @@
+use super::*;
+use std::sync::atomic::AtomicUsize;
+
+struct Dir(PathBuf);
+impl Dir {
+    fn new(name: &str) -> Self {
+        let d = std::env::temp_dir().join(format!("octo-misja-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("app")).unwrap();
+        Dir(d)
+    }
+    fn app(&self) -> PathBuf {
+        self.0.join("app")
+    }
+    fn live(&self) -> Live {
+        Live::new(State::new("zbuduj licznik", &self.app().to_string_lossy()), Some(self.0.join("stan/misja.json")))
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+type Log = Arc<Mutex<Vec<(String, String)>>>;
+
+/// Atrapa modeli: `f(silnik, prompt)` zwraca odpowiedz; dziennik pamieta kolejnosc wywolan.
+fn ctx(engines: &[&str], f: impl Fn(&str, &str) -> Result<String, String> + Send + Sync + 'static) -> (Ctx, Log) {
+    let log: Log = Default::default();
+    let l = log.clone();
+    let found: Vec<EngineSpec> = engines.iter().map(|e| EngineSpec::parse(e).unwrap()).collect();
+    let set = Settings { tries: 3, secs: 5, ..Default::default() };
+    let c = Ctx {
+        ladder: Ladder::build(&set, &found),
+        agents: 4,
+        approve: false,
+        agent: "build".into(),
+        plan_only: false,
+        set,
+        root: "t1".into(),
+        exec: Arc::new(move |spec, job, _h, _on| {
+            let what = job.text.lines().find_map(|x| x.strip_prefix("ZADANIE: ")).unwrap_or("PLAN").to_string();
+            l.lock().unwrap().push((spec.label(), what));
+            f(&spec.label(), &job.text)
+        }),
+    };
+    (c, log)
+}
+
+fn go(live: &Live, c: &Ctx) -> State {
+    let (tx, _rx) = channel();
+    run(live, c, &tx, &RunHandle::default());
+    live.get()
+}
+
+fn plan(tasks: Value, criteria: Value) -> String {
+    format!("Oto plan:\n```json\n{}\n```", json!({"summary": "s", "run": "sh app.sh", "tasks": tasks, "criteria": criteria}))
+}
+
+fn t(id: &str, deps: &[&str], files: &[&str]) -> Value {
+    json!({"id": id, "title": id, "stage": "Backend", "desc": "zrob", "deps": deps, "files": files})
+}
+
+fn parse(tasks: Value) -> Result<Vec<Task>, String> {
+    from_reply::<Plan>(&plan(tasks, json!([{"text": "ok", "cmd": "test -f a"}]))).and_then(accept_plan).map(|x| x.0)
+}
+
+/// Zwykle odpowiedzi: plan, README i pusta recenzja; reszta przez `f`.
+fn usual(app: PathBuf, p: String, f: impl Fn(&str, &str) -> Result<String, String> + Send + Sync + 'static) -> impl Fn(&str, &str) -> Result<String, String> + Send + Sync + 'static {
+    move |e, text| {
+        if text.contains("ANALIZA WYMAGAŃ") {
+            return Ok(p.clone());
+        }
+        if text.contains("ZADANIE: README") {
+            std::fs::write(app.join("README.md"), "# Licznik\nUruchom: sh app.sh").unwrap();
+            return Ok("README gotowe".into());
+        }
+        if text.contains("ZADANIE: RECENZJA") {
+            return Ok("Jest dobrze.\n```json\n{\"problems\": [], \"criteria\": []}\n```".into());
+        }
+        f(e, text)
+    }
+}
+
+fn names(log: &Log) -> Vec<String> {
+    log.lock().unwrap().iter().map(|x| x.1.clone()).collect()
+}
+
+#[test]
+fn plan_is_validated_by_program() {
+    let ok = parse(json!([t("a", &[], &["a"]), t("b", &["a"], &["b"])])).unwrap();
+    assert_eq!((ok[1].level, ok[1].stage.as_str(), ok[1].status.as_str()), (2, "Backend", "pending"));
+    let err = |v| parse(v).unwrap_err();
+    assert!(err(json!([t("a", &["c"], &[]), t("b", &["a"], &[]), t("c", &["b"], &[])])).contains("cykl: a, b, c"));
+    assert!(err(json!([t("a", &["a"], &[])])).contains("cykl"));
+    assert!(err(json!([t("a", &["brak"], &[])])).contains("nieistniejącego „brak”"));
+    assert!(err(json!([t("a", &[], &[]), t("a", &[], &[])])).contains("powtórzone id"));
+    assert!(err(json!([t("recenzja", &[], &[])])).contains("zajęta"));
+    assert!(err(json!([t("a", &[], &["../x"])])).contains("poza projektem"));
+    assert!(err(json!([])).contains("nie ma zadań"));
+    let many: Vec<Value> = (0..41).map(|i| t(&format!("z{i}"), &[], &[])).collect();
+    assert!(err(json!(many)).contains("za dużo zadań: 41"));
+    let crit = |c| from_reply::<Plan>(&plan(json!([t("a", &[], &[])]), c)).and_then(accept_plan).unwrap_err();
+    assert!(crit(json!([{"text": "ładnie", "cmd": ""}])).contains("żadne kryterium"));
+    assert!(crit(json!([{"text": "x", "cmd": "npm test || true"}])).contains("niczego nie sprawdza"));
+    assert!(crit(json!([{"text": "x", "cmd": "git push origin main"}])).contains("git push"));
+    assert!(from_reply::<Plan>("bez planu").is_err());
+}
+
+#[test]
+fn weak_and_publishing_commands_are_recognised() {
+    for c in ["true", "npm test; echo ok", "npm test || true", "echo ok", "npm test | tail -5", "npm test\ntrue"] {
+        assert!(proves_nothing(c), "{c}");
+    }
+    for c in ["npm test", "npm test && echo ok", "sh a.sh | grep -q 3", "test -f a"] {
+        assert!(!proves_nothing(c), "{c}");
+    }
+    for c in ["git push", "cd x && git -C . push origin", "npm run build; npx vercel --prod", "A=1 sudo rm x", "cargo publish --dry-run", "if true; then docker push a; fi"] {
+        assert!(publishes(c).is_some(), "{c}");
+    }
+    for c in ["git status", "npm test", "cat > README.md <<'EOF'\ngit push\nssh host\nEOF\nls", "echo push", "npm run deploy-check"] {
+        assert_eq!(publishes(c), None, "{c}");
+    }
+    assert!(publishes("bash <<EOF\ngit push\nEOF").is_some());
+}
+
+#[test]
+fn opencode_gets_the_same_bans_after_user_rules() {
+    let v = |own: Option<&str>| serde_json::from_str::<Value>(&deny_config(own)).unwrap();
+    let c = v(None);
+    for r in ["git push*", "git -* push*", "npx vercel *", "sudo *", "cargo publish*"] {
+        assert_eq!(c["permission"]["bash"][r], "deny", "{r}");
+    }
+    assert!(c["permission"]["bash"].get("git status*").is_none());
+    let c = v(Some(r#"{"model":"a/b","permission":{"edit":"ask","bash":{"git push*":"allow","sudo apt*":"allow","ls*":"allow"}}}"#));
+    assert_eq!((c["model"].as_str(), c["permission"]["edit"].as_str()), (Some("a/b"), Some("ask")));
+    assert_eq!((c["permission"]["bash"]["git push*"].as_str(), c["permission"]["bash"]["ls*"].as_str()), (Some("deny"), Some("allow")));
+    assert!(c["permission"]["bash"].get("sudo apt*").is_none());
+    for own in ["{zle", r#"{"permission":"allow"}"#, r#"{"permission":{"bash":"allow"}}"#, "[]"] {
+        assert_eq!(v(Some(own))["permission"]["bash"]["git push*"], "deny", "{own}");
+    }
+    assert_eq!(v(Some(r#"{"permission":{"bash":"allow"}}"#))["permission"]["bash"]["*"], "allow");
+}
+
+#[test]
+fn file_clashes_and_dependencies_decide_what_runs() {
+    let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(clash(&v(&["src/a.js"]), &v(&["./src/a.js"])) && clash(&v(&["src/**"]), &v(&["src/a.js"])) && clash(&v(&["src"]), &v(&["src/b/c.js"])));
+    assert!(!clash(&v(&["src/a.js"]), &v(&["src/ab.js", "srcs/a.js"])));
+    let mut s = State::new("x", "/tmp");
+    s.tasks = parse(json!([t("a", &[], &["src/a"]), t("b", &[], &["src"]), t("c", &[], &["lib"]), t("d", &["a"], &["x"]), t("e", &[], &[])])).unwrap();
+    let mut next = |st: Option<(&str, &str)>| {
+        if let Some((id, x)) = st {
+            s.task(id).status = x.into();
+        }
+        s.ready().map(|i| s.tasks[i].id.clone())
+    };
+    assert_eq!(next(None).as_deref(), Some("a"));
+    assert_eq!(next(Some(("a", "running"))).as_deref(), Some("c"), "b koliduje z a");
+    assert_eq!(next(Some(("c", "running"))), None, "d czeka na a, e bez plików idzie samo");
+    assert_eq!(next(Some(("a", "completed"))).as_deref(), Some("b"));
+    assert_eq!(next(Some(("b", "running"))).as_deref(), Some("d"));
+    next(Some(("b", "completed")));
+    next(Some(("c", "completed")));
+    assert_eq!(next(Some(("d", "completed"))).as_deref(), Some("e"));
+}
+
+/// Od celu do raportu: slaby model psuje test, wyzszy poziom naprawia, najmocniejszy konczy.
+#[test]
+fn whole_mission_with_failure_and_escalation() {
+    let d = Dir::new("calosc");
+    let app = d.app();
+    let p = plan(
+        json!([
+            {"id": "a", "title": "rdzen", "stage": "Architektura", "desc": "x", "deps": [], "files": ["app.sh"], "level": 1, "check": ["test \"$(sh app.sh)\" = 3"]},
+            {"id": "b", "title": "test", "stage": "Testy", "desc": "x", "deps": ["a"], "files": ["test.sh"], "level": 1}]),
+        json!([{"text": "Testy przechodzą", "cmd": "sh test.sh"}, {"text": "Wygląd jest czytelny", "cmd": ""}]),
+    );
+    let a2 = app.clone();
+    let (c, log) = ctx(&["x/m-free", "qwen", "gemini", "claude"], usual(app.clone(), p, move |e, text| {
+        if text.contains("ZADANIE: rdzen") {
+            // slaby model klamie, ze gotowe
+            std::fs::write(a2.join("app.sh"), if e == "x/m-free" { "echo 2" } else { "echo 3" }).unwrap();
+            assert_eq!(text.contains("POPRZEDNIA PRÓBA (x/m-free)"), e == "qwen", "{e}: {text}");
+        } else {
+            std::fs::write(a2.join("test.sh"), "test \"$(sh app.sh)\" = 3").unwrap();
+        }
+        Ok("GOTOWE, wszystko działa!".into())
+    }));
+    let live = d.live();
+    let s = go(&live, &c);
+    assert_eq!((s.status.as_str(), s.progress(), s.errors()), ("done", (7, 7), 0), "{s:#?}");
+    let calls: Vec<(String, String)> = log.lock().unwrap().clone();
+    let calls: Vec<(&str, &str)> = calls.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
+    assert_eq!(calls, [("x/m-free", "PLAN"), ("x/m-free", "rdzen"), ("qwen", "rdzen"), ("x/m-free", "test"), ("claude", "RECENZJA I POPRAWKI"), ("claude", "README i wykończenie")]);
+    let r = std::fs::read_to_string(app.join(".octocode/raport-misji.md")).unwrap();
+    assert!(r.contains("Stan: gotowa i sprawdzona") && r.contains("- [x] Testy przechodzą: przeszło, kod 0") && r.contains("Tego OctoCode nie sprawdził") && r.contains("- Wygląd jest czytelny"), "{r}");
+    assert!(r.contains("x/m-free · Podstawa: `test") && r.contains("Misja niczego nie opublikowała"), "{r}");
+    let v = view(&live, 8);
+    assert_eq!((v["percent"].as_u64(), v["max"].as_u64()), (Some(100), Some(8)));
+    let st: Vec<&str> = v["stages"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(st, ["Analiza wymagań", "Architektura", "Testy", "Recenzja", "Dokumentacja", "Odbiór"], "tylko etapy z zadaniami");
+}
+
+#[test]
+fn lying_model_never_gets_done_and_limits_stop_the_mission() {
+    let d = Dir::new("klamca");
+    let p = plan(json!([t("a", &[], &["a"])]), json!([{"text": "test", "cmd": "test -f nigdy"}]));
+    let app = d.app();
+    let (c, log) = ctx(&["x/m-free", "claude"], usual(d.app(), p, move |_, _| {
+        std::fs::write(app.join("a"), "").unwrap();
+        Ok("Gotowe w 100%, wszystkie testy zielone".into())
+    }));
+    let live = d.live();
+    let s = go(&live, &c);
+    assert_eq!(s.status, "blocked", "{s:#?}");
+    assert!(s.reason.contains("nie przeszło sprawdzenia mimo 3 prób") && s.errors() > 0, "{}", s.reason);
+    assert_eq!(names(&log).iter().filter(|n| n.starts_with("Naprawa")).count(), 3, "limit prób");
+    assert!(report(&s).contains("nie przeszło, kod 1"));
+    // wznowienie daje nowa pule, ale nadal nie "gotowe"
+    let s = go(&live, &c);
+    assert_eq!(s.status, "blocked");
+    // nieistniejace pliki tez nie przechodza
+    let d = Dir::new("pliki");
+    let p = plan(json!([t("a", &[], &["brak.txt"])]), json!([{"text": "test", "cmd": "test -d ."}]));
+    let (c, _) = ctx(&["qwen"], usual(d.app(), p, |_, _| Ok("Gotowe".into())));
+    let s = go(&d.live(), &c);
+    assert!(s.tasks.iter().any(|t| t.error.contains("Nie powstał żaden")), "{s:#?}");
+}
+
+#[test]
+fn engine_limit_moves_work_and_single_engine_is_enough() {
+    let d = Dir::new("limit");
+    let p = plan(json!([t("a", &[], &["a"])]), json!([{"text": "plik", "cmd": "test -f a"}]));
+    let app = d.app();
+    let make = move |p: String, app: PathBuf| {
+        let a2 = app.clone();
+        usual(app, p, move |_, _| {
+            std::fs::write(a2.join("a"), "").unwrap();
+            Ok("ok".into())
+        })
+    };
+    let ok = make(p.clone(), app.clone());
+    let (c, log) = ctx(&["x/one-free", "x/two-free", "claude"], move |e, t| if e == "x/one-free" { Err("Free usage limit reached".into()) } else { ok(e, t) });
+    let s = go(&d.live(), &c);
+    assert_eq!(s.status, "done", "{s:#?}");
+    let first: Vec<String> = log.lock().unwrap().iter().take(3).map(|x| x.0.clone()).collect();
+    assert_eq!(first, ["x/one-free", "x/two-free", "claude"], "limit: drugi silnik z tego samego poziomu; pusty poziom zadania: następny wyższy");
+    assert!(s.notes.iter().any(|n| n.starts_with("x/one-free: wyłączony")));
+    // jeden silnik robi wszystko
+    let d = Dir::new("jeden");
+    let (c, _) = ctx(&["qwen"], make(p, d.app()));
+    assert_eq!(go(&d.live(), &c).status, "done");
+    // wszystkie silniki padly: pauza z powodem, praca zostaje
+    let d = Dir::new("zero");
+    let (c, log) = ctx(&["qwen", "claude"], |_, _| Err("socket hang up".into()));
+    let s = go(&d.live(), &c);
+    assert_eq!((s.status.as_str(), s.tasks[0].status.as_str(), log.lock().unwrap().len()), ("paused", "pending", 4));
+    assert!(s.reason.contains("Żaden silnik"));
+}
+
+#[test]
+fn bad_plan_goes_to_better_engine() {
+    let d = Dir::new("plan");
+    let good = plan(json!([t("a", &[], &["a"])]), json!([{"text": "plik", "cmd": "test -d ."}]));
+    let ok = usual(d.app(), good, |_, _| Ok("ok".into()));
+    let (mut c, log) = ctx(&["x/m-free", "claude"], move |e, t| {
+        if e == "x/m-free" { Ok(plan(json!([{"id": "a", "title": "a", "deps": ["a"]}]), json!([]))) } else { ok(e, t) }
+    });
+    c.plan_only = true;
+    let s = go(&d.live(), &c);
+    assert_eq!((s.status.as_str(), log.lock().unwrap().len(), s.progress()), ("planned", 2, (1, 6)), "{s:#?}");
+    assert!(s.tasks[0].history[0].result.contains("Plan odrzucony"));
+    assert!(std::fs::read_dir(d.app()).unwrap().next().is_none(), "sam plan niczego nie tworzy");
+}
+
+#[test]
+fn pause_stop_and_resume_after_restart() {
+    let d = Dir::new("pauza");
+    let p = plan(json!([t("a", &[], &["a"]), t("b", &["a"], &["b"])]), json!([{"text": "pliki", "cmd": "test -f a && test -f b"}]));
+    let app = d.app();
+    let live = d.live();
+    let (seen, l2) = (Arc::new(AtomicUsize::new(0)), live.clone());
+    let n = seen.clone();
+    let (c, _) = ctx(&["qwen"], usual(d.app(), p, move |_, text| {
+        // pauza w trakcie pierwszego zadania: ono sie konczy, nastepne nie rusza
+        if n.fetch_add(1, Ordering::SeqCst) == 0 {
+            l2.pause.store(true, Ordering::SeqCst);
+            assert_eq!(view(&l2, 4)["status"], "pausing");
+        }
+        std::fs::write(app.join(if text.contains("ZADANIE: a") { "a" } else { "b" }), "").unwrap();
+        Ok("ok".into())
+    }));
+    let s = go(&live, &c);
+    let st = |s: &State, id: &str| s.tasks.iter().find(|t| t.id == id).unwrap().status.clone();
+    assert_eq!((s.status.as_str(), st(&s, "a").as_str(), st(&s, "b").as_str(), seen.load(Ordering::SeqCst)), ("paused", "completed", "pending", 1));
+    // zamkniecie programu w trakcie: na dysku "running"
+    live.change(|s| {
+        s.status = "running".into();
+        s.task("b").status = "running".into();
+    });
+    let back = Live::load(d.0.join("stan/misja.json")).unwrap();
+    let s = back.get();
+    assert_eq!((s.status.as_str(), st(&s, "b").as_str()), ("paused", "pending"), "po restarcie sama nie rusza");
+    assert!(s.reason.contains("zamknięto"));
+    // stop przerywa komende sprawdzajaca i zwraca zadanie do kolejki
+    let h = RunHandle::default();
+    let (h2, slow) = (h.clone(), back.clone());
+    slow.change(|s| s.criteria[0].cmd = "sleep 30 && test -f a".into());
+    let (tx, _rx) = channel();
+    let started = Instant::now();
+    let w = std::thread::spawn(move || {
+        while h2.commands.lock().unwrap().is_empty() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        h2.stop();
+    });
+    run(&back, &c, &tx, &h);
+    w.join().unwrap();
+    let s = back.get();
+    assert_eq!((s.status.as_str(), st(&s, "sprawdzenie").as_str()), ("stopped", "pending"));
+    assert!(started.elapsed() < Duration::from_secs(10), "przerwane, nie doczekane");
+    back.change(|s| s.criteria[0].cmd = "test -f a && test -f b".into());
+    assert_eq!(go(&back, &c).status, "done");
+}
+
+#[test]
+fn review_adds_criteria_and_repairs_and_timeout_is_a_failure() {
+    let d = Dir::new("recenzja");
+    let app = d.app();
+    let p = plan(json!([t("a", &[], &["a"])]), json!([{"text": "plik", "cmd": "test -f a"}]));
+    let ok = usual(d.app(), p, {
+        let app = app.clone();
+        move |_, text| {
+            std::fs::write(app.join(if text.contains("Naprawa uwag") { "log" } else { "a" }), "").unwrap();
+            Ok("ok".into())
+        }
+    });
+    let (mut c, log) = ctx(&["claude"], move |e, t| {
+        if t.contains("ZADANIE: RECENZJA") {
+            return Ok("```json\n{\"problems\": [\"brak logu\"], \"criteria\": [{\"text\": \"log\", \"cmd\": \"test -f log\"}, {\"text\": \"zle\", \"cmd\": \"git push\"}]}\n```".into());
+        }
+        ok(e, t)
+    });
+    let s = go(&d.live(), &c);
+    assert_eq!(s.status, "done", "{s:#?}");
+    assert!(names(&log).contains(&"Naprawa uwag z recenzji".to_string()));
+    assert_eq!(s.criteria.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["plik", "README z instrukcją uruchomienia", "log"]);
+    c.set.secs = 1;
+    let r = run_check("sleep 20", &app, &c, &RunHandle::default());
+    assert!(matches!(&r, Check::Fail(None, o) if o.contains("limit 1 s")), "{r:?}");
+    // zgoda: bez decyzji komenda czeka, odmowa oznacza brak dowodu, a nie sukces
+    c.approve = true;
+    let h = RunHandle::default();
+    let h2 = h.clone();
+    let w = std::thread::spawn(move || {
+        while h2.waiting.lock().unwrap().is_none() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        h2.approval.store(2, Ordering::SeqCst);
+    });
+    assert_eq!(run_check("touch nie", &app, &c, &h), Check::Skipped);
+    w.join().unwrap();
+    assert!(!app.join("nie").exists());
+}
+
+#[test]
+fn home_and_root_are_refused() {
+    let home = PathBuf::from(std::env::var("HOME").unwrap());
+    for d in [Path::new("/"), &home, home.parent().unwrap()] {
+        assert!(allowed(d).is_err(), "{d:?}");
+    }
+    let d = Dir::new("ok");
+    assert!(allowed(&d.app()).is_ok());
+    assert!(allowed(&d.0.join("brak")).is_err());
+}

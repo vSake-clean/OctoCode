@@ -1,0 +1,15 @@
+{
+  "api": 1,
+  "id": "szukacz",
+  "name": "Szukacz sesji",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "Search",
+  "category": "Praca",
+  "description": "Przeszukuje treść wszystkich zapisanych rozmów z OctoCode, Codexa i Claude Code naraz.",
+  "main": "main.cjs",
+  "permissions": [
+    "sessions",
+    "chat"
+  ]
+}

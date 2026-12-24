@@ -1,0 +1,17 @@
+{
+  "api": 1,
+  "id": "zaleznosci",
+  "name": "Zależności",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "Download",
+  "category": "Kod",
+  "description": "Sprawdza, które paczki npm i Cargo w projekcie mają nowsze wersje.",
+  "main": "main.cjs",
+  "permissions": [
+    "project",
+    "system",
+    "network",
+    "chat"
+  ]
+}

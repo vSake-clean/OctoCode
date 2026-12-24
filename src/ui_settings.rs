@@ -194,6 +194,12 @@ impl OctoApp {
         } else if self.vault_on && !p.join(".obsidian").is_dir() {
             ui.label(RichText::new("brak .obsidian/ - to na pewno sejf Obsidian?").size(11.5).color(theme::TEXT_MUTED));
         }
+        ui.add_space(12.0);
+        let mut on = self.memory_on;
+        if ui.checkbox(&mut on, "Pamiec projektu (.octocode/)").on_hover_text("/pamiec wl|wyl").changed() {
+            self.set_memory(on);
+            changed = true;
+        }
         changed
     }
 

@@ -1,4 +1,64 @@
-# OctoCode na Linuksie · weryfikacja z 20 grudnia 2026
+# OctoCode na Linuksie · weryfikacja
+
+## 22 grudnia 2026: próba na żywo w prawdziwym Firefoksie
+
+Okno OctoCode działało w Xvfb z osobną konfiguracją, a czaty otwierały się w Firefoksie użytkownika na jego kontach. Każdy silnik dostał to samo zadanie: policzyć jednym poleceniem sumę liczb z pliku, zapisać ją i podać (100), a potem bez narzędzi pomnożyć przez trzy (300).
+
+| Silnik | Wynik | Co było zepsute i co zmieniono |
+| --- | --- | --- |
+| OpenCode | działa | Stop zabijał tylko klienta, a model pracował dalej w usłudze OpenCode 2. Teraz Esc i zamknięcie okna przerywają sesję. Pod koniec prób skończył się darmowy limit |
+| DeepSeek | działa, także w karcie w tle | Przy zwolnieniu strony OctoCode brał odpowiedź w połowie i uruchamiał ucięte polecenie (samo `cat` zamiast `cat > OCTO.md <<…`). Od 1.15 koniec odpowiedzi rozpoznaje po pasku przycisków, który strona rysuje dopiero po zakończeniu pisania |
+| Claude | działa | Do odpowiedzi trafiał nagłówek czytnika ekranu i godzina. Na czystej wersji sprawdzono wynik 100, dopytanie (300) przeszło wcześniej |
+| Gemini | działa, także w karcie w tle | Edytor odrzucał wklejenie, a rozszerzenie uznawało wiadomość za wysłaną |
+| Z.ai | działa | Rozszerzenie czekało na pełne załadowanie strony. Wysyłki z karty w tle nie powtórzono po poprawce |
+| Qwen | działa | Do komendy trafiał numer wiersza, a długi kod mógł być ucięty |
+| ChatGPT | działa | Nowy układ strony dla zalogowanych nie ma znanych znaczników. Odpowiedź jest rozpoznawana po położeniu |
+| Kimi | nie sprawdzone | Pole i wpisywanie działają, ale użytkownik nie był zalogowany na www.kimi.ai. OctoCode zgłasza to wprost |
+
+| Zakres na żywo | Wynik | Uwagi |
+| --- | --- | --- |
+| Komendy, skróty, panele, powiększenie, paleta, historia pola | działa | `/plan`, `/build`, `/nyx` (samo przełączenie), `/tryb`, `/agents`, `/fallback` (przełącznik), `/approve`, `/sejf`, `/cwd`, `/rename`, `/export`, `/search`, `/clear`, `/attach` z tekstem, `/loop`, `/swarm`, `/instrukcje`, `/komendy`. Ctrl+PageDown przełącza rozmowy; pusta rozmowa po wyjściu znika z listy |
+| Kolejka wiadomości, Esc, wznowienie, zgoda i odmowa komendy | działa | Odrzucona komenda nie ruszyła |
+| Pętla co 30 s | działa po poprawce | Model kończył ją po pierwszym przebiegu |
+| Pluginy lokalne | działa | Monitor, statystyki, serwery, limity, pomodoro, notatnik, TODO, szukacz, sekrety, kopia, prompty, porządki, testy, zależności; wyłączanie, usuwanie, ponowna instalacja |
+| Pluginy z modelem | działa | Tłumacz, lista zmian, pisarz commitów i recenzent na DeepSeek (recenzent znalazł podłożony błąd), rada DeepSeek i Gemini z werdyktem, kolejka na Z.ai, Kronikarz w testowym sejfie |
+| Nadzorca Codex | nie sprawdzone na żywo | Pisałby w prawdziwej sesji ChatGPT użytkownika |
+| `/compact` | działa | Z.ai: nowy czat ze streszczeniem, model nadal znał hasło z poprzedniej rozmowy |
+| Załączony obraz | działa po poprawce | Gemini opisał czerwone koło i niebieski kwadrat. Wcześniej strona dostawała pusty plik albo trafiał on do pola na dokumenty. Na innych silnikach nie sprawdzono |
+| Orkiestra | działa po poprawce | Z.ai zlecił zadanie subagentowi DeepSeek i podał wynik. Wcześniej z nagłówka bloku ginęła nazwa silnika i zlecenie nie ruszało |
+| Zmiana silnika po błędzie | działa | OpenCode z nieistniejącym modelem, odpowiedź dał Z.ai |
+| Źle zapisane polecenie | testy automatyczne | `<bash>…</bash>`, blok bez języka znaczniki XML, doklejone rozumowanie albo źle zamknięty blok: nic nie rusza, a model najwyżej dwa razy w turze dostaje prośbę o poprawny zapis |
+| `/init` | działa po poprawkach | DeepSeek przeczytał projekt i zapisał cały OCTO.md w 39 s. Wcześniejsze próby kończyły się w połowie przez ucięte albo źle zapisane polecenia |
+| Instrukcja nyx | nie sprawdzone na żywo | Sprawdzono samo przełączenie agenta |
+
+## 22 grudnia 2026: pluginy i nowy wygląd
+
+**182 testy zaliczone**: Rust 105, proces desktopowy 6, adaptery 20, React i Octo 5, pluginy 6, Kronikarz 5, dodatki 8, Codex 1, pamięć 3, komendy 5, łączniki 5, silnik przejść 4, misja i TODO 6, zdjęcia i wzywanie modeli 3.
+
+| Zakres | Stan | Sposób sprawdzenia |
+| --- | --- | --- |
+| Okno Electron po zmianie wyglądu | działa | [screenshots.cjs](../tests/screenshots.cjs) w Xvfb: motyw jasny i ciemny, instalacja pluginu, uruchomienie i wstrzymanie nadzoru, ustawienia, wąskie okno |
+| 20 nowych pluginów | działa | [dodatki.test.cjs](../tests/dodatki.test.cjs): wszystkie startują jako osobne procesy, a logika działa na tymczasowych repozytoriach i atrapach modeli |
+| 80 scenek Octo i przejścia między nimi | działa | Pomiar co 1/60 s dla wszystkich scenek i trzech agentów, także przy przerwaniu w połowie: bez skoku na początku i końcu, oczy niezmienione. 15 tematycznych łączników. Klatki obejrzane w Electronie w Xvfb. Płynności na prawdziwym ekranie nie mierzono |
+| Scenki dobierane do komend | działa | [komendy.cjs](../tests/komendy.cjs) oraz komponent w oknie Electron: `commit && push`, `merge`, konflikt i `npm install` odpalają właściwe scenki po kolei, komenda czekająca na zgodę nie odpala nic |
+| Paleta, akcent, przypinanie, galeria, wstawianie z pluginu | działa | Kliknięcia w oknie Electron w Xvfb |
+| Przeciąganie szerokości paneli, wielkość interfejsu | działa | Mysz i skróty w oknie Electron w Xvfb |
+| Menedżer pluginów | działa | Instalacja, awaria procesu, dane po restarcie, usunięcie, odrzucenie złych manifestów i dowiązań |
+| Kolejka Codexa | działa | [codex.test.cjs](../tests/codex.test.cjs): prawdziwy Codex 0.179.0, osobny `CODEX_HOME`, atrapa modelu. Sesja otwarta w jednym procesie sama zaczyna turę z wiadomości dodanej przez drugi |
+| Logika nadzorcy | działa | Atrapa sesji i odpowiedzi: cel, temat, odmowa, limit, cykl, zgoda, błędy oceny |
+| Odczyt prawdziwych sesji Codex | działa | Tylko odczyt listy i ośmiu przebiegów |
+| Kronikarz Obsidian | działa | Tymczasowy sejf i atrapa silnika: trzy źródła, aktualizacja notatki, dziennik, wycinanie sekretów, awarie. Czytniki sprawdzone też na prawdziwych sesjach, bez wysyłania |
+| Pamięć projektu | działa na atrapach | [pamiec.test.cjs](../tests/pamiec.test.cjs): prawdziwy proces Rust i kod odczytu z rozszerzenia, atrapa OpenCode i strony DeepSeek. Jedna rozmowa zapisuje, nowa na obu silnikach dostaje notatki, także po restarcie. Tryb plan, subagent, wyłączanie, czyszczenie z kopią, katalog domowy. Testy Rust: równoległe zapisy, ręczne zmiany, limity, sekrety, złe nazwy i dowiązania. Nie sprawdzono, czy prawdziwe modele same dodają blok |
+| Misja i lista TODO | działa na atrapach | [mission.cjs](../tests/mission.cjs): od celu do raportu z trzema atrapami modeli, nieudane testy i naprawa na wyższym poziomie, zatrzymanie, wznowienie, tryb plan, TODO z OpenCode i z czatu WWW. Panel obejrzany w ciemnym, jasnym i wąskim oknie |
+| Zdjęcia robione przez agentów | działa na atrapach | [pomoc.test.cjs](../tests/pomoc.test.cjs): prawdziwe narzędzie robi zdjęcie bez okna, Gemini dostaje obraz, a po odmowie strony sam opis. DeepSeek dostaje opis i pokazuje zdjęcie Gemini. Nie sprawdzono, jak prawdziwe strony przyjmują takie zdjęcia |
+| Wzywanie modeli w misji | działa na atrapach | DeepSeek pyta Gemini i Qwena, wykluczony silnik nie dostaje nic, po limicie agent kończy sam |
+| Blokada publikacji w misji | częściowo sprawdzona | Komendy silników WWW blokuje OctoCode. Prawdziwy OpenCode 2.5.1 wczytuje przekazany zakaz `git push`; odrzucenia komendy na żywo nie sprawdzono |
+| Misja na prawdziwych modelach | nie sprawdzone | Zużywa limity kont użytkownika |
+| Prawdziwe odpowiedzi modeli w pluginach | działa | Patrz próba na żywo powyżej |
+| Wiadomość do sesji w działającej aplikacji ChatGPT | nie sprawdzone | Wymaga wysłania wiadomości z konta użytkownika |
+| Okno wyboru folderu pluginu i powiadomienia systemowe | nie sprawdzone | Wymagają sesji graficznej użytkownika |
+
+Poniżej pełny zakres z 20 grudnia.
 
 **Wynik lokalny** — 92 testy zaliczone. 17 grudnia uruchomiono okno Electron w Xvfb i zapisano dwa zrzuty. 20 grudnia po zmianach w interfejsie i rozszerzeniu ponownie sprawdzono kompilację i testy automatyczne. Środowisko testowe zablokowało powtórny start okna. Rozmowy z usługami zewnętrznymi wymagają odrębnej weryfikacji.
 
@@ -64,7 +124,7 @@ Dla Continue sprawdzono przyciski polskie i angielskie, pominięcie logowania, o
 
 ## Kontrola w sesji graficznej
 
-1. Uruchom `npm run screenshots` po zainstalowaniu zależności. Skrypt tworzy tymczasowy projekt Git, uruchamia Electron z przykładową historią i zapisuje `docs/electron.png` oraz `docs/electron-waskie.png`.
+1. Uruchom `npm run screenshots` po zainstalowaniu zależności. Skrypt tworzy tymczasowy projekt Git, uruchamia Electron z przykładową historią i zapisuje obrazy w `docs/screenshots/`.
 2. Uruchom `./run.sh`. Zmień rozmiar, zwiń i otwórz panele, wyszukaj rozmowę, sprawdź dymki, Ctrl+N, strzałki, Shift+Enter i Esc. Przetestuj upuszczenie przykładowego pliku tekstowego.
 3. Dla każdej usługi użyj pustego projektu testowego i agenta plan. Sprawdź pierwszą i kolejną wiadomość oraz otwarcie rozmowy po restarcie. Dla czatów WWW wczytaj [rozszerzenie](../extension/README.md) w Firefoksie. Porównaj stan karty, tekst strumienia i odpowiedź końcową.
 4. W testowym katalogu sprawdź tryb build z `/approve on` i nieszkodliwym poleceniem `pwd`. Sprawdź odrzucenie i akceptację w osobnych turach. Przy dłuższej odpowiedzi zweryfikuj zachowanie Continue.

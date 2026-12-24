@@ -1,0 +1,16 @@
+{
+  "api": 1,
+  "id": "rada-modeli",
+  "name": "Rada modeli",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "Workflow",
+  "category": "AI",
+  "description": "Jedno pytanie do kilku modeli naraz. Sędzia zestawia odpowiedzi, pokazuje różnice i daje werdykt.",
+  "main": "main.cjs",
+  "permissions": [
+    "ask",
+    "notify",
+    "chat"
+  ]
+}

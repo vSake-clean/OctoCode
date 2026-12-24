@@ -1,0 +1,16 @@
+{
+  "api": 1,
+  "id": "kopia-rozmow",
+  "name": "Kopia rozmów",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "Save",
+  "category": "System",
+  "description": "Codzienna kopia rozmów i ustawień OctoCode do jednego archiwum, z limitem starych kopii.",
+  "main": "main.cjs",
+  "permissions": [
+    "files",
+    "system",
+    "notify"
+  ]
+}

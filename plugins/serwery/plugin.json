@@ -1,0 +1,15 @@
+{
+  "api": 1,
+  "id": "serwery",
+  "name": "Lokalne serwery",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "Globe",
+  "category": "System",
+  "description": "Pokazuje, co nasłuchuje na portach tego komputera i czy jest widoczne z sieci.",
+  "main": "main.cjs",
+  "permissions": [
+    "system",
+    "chat"
+  ]
+}

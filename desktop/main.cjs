@@ -1,8 +1,11 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen } = require('electron')
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, screen, shell } = require('electron')
 const { spawn } = require('node:child_process')
+const fs = require('node:fs/promises')
+const os = require('node:os')
 const path = require('node:path')
 const readline = require('node:readline')
 const { inspect } = require('./git.cjs')
+const { Plugins, manifest, PERMISSIONS } = require('./plugins.cjs')
 const root = path.join(__dirname, '..')
 
 async function start() {
@@ -11,7 +14,7 @@ async function start() {
   const win = new BrowserWindow({
     title: 'OctoCode', width: Math.min(width, 1340), height: Math.min(height, 840),
     minWidth: 390, minHeight: 480,
-    backgroundColor: '#121217', icon: path.join(root, 'assets/octocode-256.png'),
+    backgroundColor: '#17181b', icon: path.join(root, 'assets/octocode-256.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   })
   const web = win.webContents
@@ -36,12 +39,34 @@ async function start() {
   child.on('error', fatal)
   child.stdin.on('error', fatal)
   child.on('exit', fatal)
+  const rust = v => { if (child.stdin.writable) child.stdin.write(JSON.stringify(v) + '\n') }
+  let queued = false
+  const plugins = new Plugins({
+    config: process.env.OCTOCODE_CONFIG_DIR || path.join(os.homedir(), '.config/octocode'),
+    catalog: path.join(root, 'plugins'),
+    ask: (id, engine, text) => rust({ action: 'pluginAsk', id, engine, text }),
+    cancel: id => rust({ action: 'pluginCancel', id }),
+    notify: (title, body) => { if (!closed && !win.isFocused() && Notification.isSupported()) new Notification({ title, body, icon: path.join(root, 'assets/octocode-128.png') }).show() },
+    chat: (kind, text) => {
+      if (kind === 'copy') clipboard.writeText(text)
+      else if (kind === 'insert') send('insert', text)
+      else { rust({ action: 'new' }); rust({ action: 'send', text: text.replace(/^[\s/]+/, '') }) }
+      if (kind !== 'insert') send('toast', kind === 'copy' ? 'Skopiowano do schowka' : 'Zlecono zadanie w nowej rozmowie')
+    },
+    changed: () => {
+      if (queued || closed) return
+      queued = true
+      setTimeout(() => { queued = false; if (!closed) send('plugins', plugins.list()) }, 60)
+    }
+  })
   readline.createInterface({ input: child.stdout }).on('line', line => {
     let s
     try { s = JSON.parse(line) } catch { return }
+    if ('reply' in s) return plugins.answer(s.reply, s.ok, s.text)
     if ('initial' in s) { initial = s.initial; instructions = s.instructions }
     const changed = !last || last.cwd !== s.cwd || (last.busy && !s.busy)
     last = s
+    plugins.state(s)
     send('state', s)
     if (changed) void refresh()
   })
@@ -50,13 +75,38 @@ async function start() {
     if (!valid(e)) return
     if (last) send('state', { ...last, initial, instructions })
     if (diff) send('diff', diff)
+    send('plugins', plugins.list())
     if (child.exitCode !== null || child.signalCode) fatal()
   })
   ipcMain.on('action', (e, v) => {
-    if (!valid(e) || !v || typeof v.action !== 'string') return
+    if (!valid(e) || !v || typeof v.action !== 'string' || v.action.startsWith('plugin')) return
     if (v.action === 'refresh') void refresh()
     if (v.action === 'instructions') instructions = v.text
-    if (child.stdin.writable) child.stdin.write(JSON.stringify(v) + '\n')
+    rust(v)
+  })
+  // Zwraca opis błędu albo pusty tekst. Plugin z folderu wymaga zgody, bo to kod uruchamiany z prawami użytkownika.
+  ipcMain.handle('plugin', async (e, op, id, name, value) => {
+    if (!valid(e)) return 'Odrzucono'
+    try {
+      if (op === 'action') plugins.action(id, name, value)
+      else if (op === 'enable' || op === 'disable') await plugins.enable(id, op === 'enable')
+      else if (op === 'remove') await plugins.remove(id)
+      else if (op === 'install') {
+        if (!plugins.scan(plugins.o.catalog).some(p => p.id === id && !p.broken)) throw Error('Nie ma takiego pluginu w katalogu')
+        await plugins.install(path.join(root, 'plugins', id))
+      } else if (op === 'folder') {
+        const { filePaths: [dir] } = await dialog.showOpenDialog(win, { title: 'Folder pluginu', properties: ['openDirectory'] })
+        if (!dir) return ''
+        const m = manifest(dir)
+        const { response } = await dialog.showMessageBox(win, {
+          type: 'warning', buttons: ['Anuluj', 'Zainstaluj'], defaultId: 0, cancelId: 0, title: 'Instalacja pluginu',
+          message: `Zainstalować ${m.name} ${m.version}?`,
+          detail: `${dir}\n\nDeklarowane działania:\n${m.permissions.map(p => '• ' + PERMISSIONS[p]).join('\n') || '• brak'}\n\nPlugin to program uruchamiany z Twoimi uprawnieniami. Zainstaluj go tylko wtedy, gdy ufasz autorowi.`
+        })
+        if (response === 1) await plugins.install(dir)
+      } else return 'Nieznana operacja'
+      return ''
+    } catch (error) { return error.message }
   })
   // Schowek przez proces główny: okno odrzuca wszystkie prośby o uprawnienia, także clipboard-write.
   ipcMain.handle('copy', (e, text) => {
@@ -64,6 +114,17 @@ async function start() {
     clipboard.writeText(text)
     return true
   })
+  // Podgląd zdjęcia zrobionego przez agenta. Tylko pliki narzędzia octo-zdjecie, bez dowiązań.
+  ipcMain.handle('shot', async (e, file) => {
+    if (!valid(e) || typeof file !== 'string' || !/^\/.+\/\.octocode\/zdjecia\/zdjecie-\d+-\d+\.png$/.test(file)) return ''
+    try {
+      if (await fs.realpath(file) !== path.normalize(file) || (await fs.stat(file)).size > 8 << 20) return ''
+      const data = await fs.readFile(file)
+      return data.subarray(1, 4).toString() === 'PNG' ? 'data:image/png;base64,' + data.toString('base64') : ''
+    } catch { return '' }
+  })
+  // Odnośniki z odpowiedzi otwierają się w przeglądarce dopiero po kliknięciu i tylko dla http(s).
+  ipcMain.on('open', (e, url) => { if (valid(e) && typeof url === 'string' && url.length < 4000 && /^https?:\/\/[^\s]+$/i.test(url) && URL.canParse(url)) void shell.openExternal(url) })
   ipcMain.handle('pick', async (e, dir) => {
     if (!valid(e)) return []
     const result = await dialog.showOpenDialog(win, { defaultPath: last?.cwd, properties: dir ? ['openDirectory'] : ['openFile', 'multiSelections'] })
@@ -72,8 +133,10 @@ async function start() {
   win.on('closed', () => {
     closed = true
     clearInterval(clock)
+    void plugins.stopAll()
     child.stdin.end()
   })
+  plugins.startAll()
   await win.loadFile(path.join(root, 'dist/index.html'))
 }
 if (!app.requestSingleInstanceLock()) app.quit()

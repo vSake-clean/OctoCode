@@ -93,6 +93,16 @@ fn chats_dir() -> PathBuf {
     data_dir("OCTOCODE_CHATS_DIR", "chats")
 }
 
+/// Katalog roboczy pytan pluginow (konfiguracja OpenCode bez narzedzi).
+pub fn ask_dir() -> PathBuf {
+    data_dir("OCTOCODE_ASK_DIR", "ask")
+}
+
+/// Stan misji rozmowy (`id` z pliku rozmowy).
+pub fn mission_file(id: &str) -> PathBuf {
+    data_dir("OCTOCODE_MISSIONS_DIR", "missions").join(format!("{id}.json"))
+}
+
 fn path_of(id: &str) -> PathBuf {
     let d = if id.starts_with("ds_") { legacy_dir() } else { chats_dir() };
     d.join(format!("{id}.json"))
@@ -139,6 +149,7 @@ pub fn load(id: &str) -> Option<SavedChat> {
 pub fn delete(id: &str) {
     if valid_id(id) {
         let _ = std::fs::remove_file(path_of(id));
+        let _ = std::fs::remove_file(mission_file(id));
     }
 }
 
@@ -187,6 +198,12 @@ pub fn local_offset_secs() -> i64 {
 pub fn local_offset_secs_cached() -> i64 {
     static OFF: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
     *OFF.get_or_init(local_offset_secs)
+}
+
+/// Dzisiejsza data lokalna: RRRR-MM-DD.
+pub fn today() -> String {
+    let (y, m, d) = civil_from_days((now_secs() + local_offset_secs_cached()).div_euclid(86_400));
+    format!("{y}-{m:02}-{d:02}")
 }
 
 /// Data w formacie z `opencode session list` ("11/14/2023, 22:13:20"), by dzialalo grupowanie dat.

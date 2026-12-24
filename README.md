@@ -27,6 +27,10 @@ git clone https://github.com/vSake-clean/OctoCode.git && cd OctoCode && ./run.sh
 | New task | Settings |
 | --- | --- |
 | ![New task](docs/screenshots/start.png) | ![Settings](docs/screenshots/settings.png) |
+| Mission | Plugins |
+| ![Mission](docs/screenshots/mission.png) | ![Plugins](docs/screenshots/plugins.png) |
+| Light theme | Octo scenes |
+| ![Light theme](docs/screenshots/light.png) | ![Octo scenes](docs/screenshots/octo.png) |
 
 <img src="docs/screenshots/narrow.png" width="370" alt="Narrow window">
 
@@ -43,13 +47,31 @@ Run `./run.sh` from the project directory. The first run installs npm packages, 
 | `./build.sh` | Build both parts without opening a window |
 | `./install-desktop.sh` | Add the OctoCode shortcut to the menu and desktop |
 | `./test.sh` | Build, check the extension package and run Rust, Node and React tests |
-| `npm run screenshots` | Use a graphical session to capture the sample project as PNGs in `docs/` |
+| `npm run screenshots` | Use a graphical session to capture the sample project as PNGs in `docs/screenshots/` |
 
 Close one version before opening the other. They share conversation files and a bridge port. New profiles start in plan mode with web command approval enabled. Existing profiles keep their saved settings.
 
 ## Window
 
-The sidebar lists open tasks and history. The `ds ·` prefix means DeepSeek. Sessions in the active directory share its Git change count. Expand tool rows in the conversation to inspect input and logs. The collapsible right panel compares the working tree with HEAD and includes untracked files. Previews are limited to 60 files and long diffs are truncated. Changes appear in a drawer below 1040 px. The sidebar becomes a drawer below 740 px. Hover over SVG buttons for a description.
+The sidebar lists open tasks and history. The `ds` tag means DeepSeek. Choose a light, dark or system theme in settings. Expand tool rows in the conversation to inspect input and logs. The collapsible right panel compares the working tree with HEAD and includes untracked files. Previews are limited to 60 files and long diffs are truncated. Changes appear in a drawer below 1040 px. The sidebar becomes a drawer below 740 px. Hover over SVG buttons for a description.
+
+## Octo
+
+The octopus has 80 scenes: work, commands, sea, weather, play, space, holidays and moods. Octo stands below the last message and plays scenes back to back while the agent works, starting with one that matches the running command. `git merge` joins branches, `git push` sends packages to the cloud, `npm install` opens a box, and a `commit && push` chain plays in order. Merge conflicts and failed tests have their own scenes. A command waiting for approval triggers nothing. Between tasks it takes longer breaks and follows the calendar. Scenes blend smoothly into each other. Click Octo for a random one. Adjust frequency and all animations in **Ustawienia → Wygląd**.
+
+![Octo scene gallery](docs/screenshots/octo.png)
+
+## Plugins
+
+Use **Pluginy** to install, disable and remove add-ons, either bundled or from your own folder. The first one is **Nadzorca Codex** (Codex Supervisor). DeepSeek reads a chosen Codex session from the ChatGPT app and writes to it until your instructions are met. It steers the session back on topic, resumes after a usage limit resets and can write on a schedule, for example every 300 minutes. After a refusal it sends at most two factual clarifications, then asks you.
+
+The catalogue has 22 plugins for AI, code, work and system tasks, including a change reviewer, model council, task queue, test guard, secret scanner and statistics. Their interface is in Polish.
+
+![Plugin list with search and categories](docs/screenshots/plugins.png)
+
+**Kronikarz Obsidian** (Obsidian Chronicler) asks DeepSeek to summarize each finished session, saves the note in your vault and links it from the daily note.
+
+Plugin guides and API, in Polish: [plugins/README.md](plugins/README.md).
 
 ## Engines
 
@@ -143,6 +165,52 @@ Create a note about: $ARGUMENTS
 
 The body supports `$ARGUMENTS` and `$1`…`$9`. If it has none of them, the arguments are appended at the end. `/komendy` shows the directories and the list.
 
+## Mission (`/mission`)
+
+`/mission <what to build>` takes the work from a goal to a checked app. An engine writes the plan, while OctoCode enforces order, file ownership and limits, and runs the check commands itself.
+
+![Mission panel with progress, stages, active agents and a failed attempt passed to a stronger model](docs/screenshots/mission.png)
+
+- **Engine choice**: the weakest engines lay the groundwork, stronger ones take later stages, and the strongest available one reviews and finishes. A task that fails its check moves to an engine one level up. An engine that hits its limit is dropped for that run.
+- **Levels** are set in the „Misja” tab. The default split is the authors' choice, not a measured ranking. Paid models are billed to your account, so list the ones to avoid under „Nie używaj w misji”.
+- **Parallel work**: tasks on different files run together, up to the agent limit in settings.
+- **Help from other models**: the agent on a task, such as DeepSeek, can ask another model or hand it part of the work on that task's files. Called models appear under the task. Up to 4 rounds of 4 requests, only engines from the mission's list.
+- **Finish**: a mission is done only when every check command passes. If one was not run, the panel says „Bez pełnego sprawdzenia” (not fully checked).
+- **Controls**: Pauza, Raport and Zatrzymaj buttons, or `/mission pauza`, `wznow`, `stop`, `raport`. After you close the app, the mission waits to be resumed. The report is saved in `.octocode/raport-misji.md`.
+- **Release**: a mission ends with a finished app on disk and, on request, a `tar.gz` package. Known publishing commands such as `git push` and `npm publish` are blocked. This guards against model mistakes; it is not a sandbox.
+
+Missions do not run in the home directory. In plan mode only the plan is written.
+
+### Screenshots taken by agents
+
+An agent can capture what it builds or a page you point it to: `bin/octo-zdjecie <address | file>`, with `--telefon` (phone size), `--cala` (full page), `--szer`, `--wys` (width, height) and `--czekaj` (wait in ms). Images are saved in `.octocode/zdjecia`, outside Git, and appear in the chat. ChatGPT, Claude, Gemini, Qwen and Kimi receive the image. DeepSeek and Z.ai get a description with dimensions, overflow, console errors and visible text, and can show the image to another model. The tool runs without a window or your cookies, so it cannot see pages behind a login or your desktop.
+
+### Task list in the chat
+
+For work with three or more steps the model keeps a task list, shown above the message box. It works with every engine, including in plan mode.
+
+## Project memory
+
+Every project has its own memory in `<working directory>/.octocode/`, so a new conversation on any engine knows where the work stopped.
+
+| file | what it holds |
+|---|---|
+| `progress.md` | what is left to do |
+| `preferences.md` | how you like to work |
+| `memory.md` | how the project works, how to run the app and tests |
+| `decisions.md` | your decisions and the reasons |
+| `known-errors.md` | errors, fixes and failed attempts |
+| `architecture.md` | the main parts of the project |
+
+- The agent saves on its own, without asking. The chat then shows a `memory` row with the file name. The folder appears on the first save.
+- You can edit the files. The agent only appends to them. In `progress.md` it replaces its own list between the `octo` markers and keeps your lines, at most ticking them off.
+- Plan mode saves nothing and subagents only read. The home directory and `/` have no memory.
+- Common keys and passwords are cut before saving and before anything goes to the model. An unusual secret can slip through.
+- At most about 12 KB of notes goes into the prompt, and one file can hold 64 KB. The notes are read by the model you talk to, including one on a website.
+- OctoCode does not change `.gitignore`. To keep the notes out of the repository, add `.octocode/*.md` and `.octocode/kopia-*/`.
+
+`/pamiec` shows the state, `/pamiec wl` and `/pamiec wyl` turn memory on and off, and `/pamiec wyczysc` moves the notes to a backup once you confirm. The same controls are in ⚙ → Pamięć.
+
 ## Obsidian vault
 
 When the vault is on (default `~/Projekty/Obsidian`), every agent gets rules for working with it:
@@ -174,6 +242,8 @@ Type `/` and a list appears above the input (filtered as you type). Arrows selec
 | `/swarm <goal>`, `/agents [1-50]` | subagent swarm, parallel limit |
 | `/fallback [on\|off]` | automatic engine switching |
 | `/instrukcje`, `/init` | instruction files, new OCTO.md |
+| `/mission <goal>`, `/mission [pauza\|wznow\|stop\|raport]` | mission from a goal to a checked app |
+| `/pamiec [wl\|wyl\|wyczysc]` | project memory |
 | `/komendy` | custom commands |
 | `/sejf [on\|off\|path]` | Obsidian vault |
 | `/loop [30s\|5m\|1h] <prompt>`, `/loop stop` | repeating loop |
@@ -209,6 +279,9 @@ Images, PDFs and Office files up to 8 MB are uploaded to the site's chat by the 
 | Ctrl+PageUp / PageDown | previous / next conversation |
 | Ctrl+B | collapse / show the sidebar |
 | Ctrl+K | search sessions |
+| Ctrl+P | command palette: sessions, plugins, engines, commands |
+| Ctrl+, | settings |
+| Ctrl++, Ctrl+-, Ctrl+0 | interface size |
 
 ## Files and environment variables
 

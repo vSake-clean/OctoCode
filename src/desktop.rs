@@ -49,16 +49,16 @@ impl OctoApp {
             }
             seen.insert(h.id.clone());
             seen.extend(h.session.clone());
-            items.push(json!({"id":h.id,"title":self.aliases.get(&h.id).unwrap_or(&h.title),"engine":h.engine,"status":"ready","cwd":h.cwd}));
+            items.push(json!({"id":h.id,"title":self.aliases.get(&h.id).unwrap_or(&h.title),"engine":h.engine,"status":"ready","cwd":h.cwd,"updated":h.updated}));
         }
         for s in &self.sessions {
             if seen.insert(s.id.clone()) {
-                items.push(json!({"id":s.id,"title":self.session_title(s),"engine":"opencode","status":"ready","cwd":self.cwd}));
+                items.push(json!({"id":s.id,"title":self.session_title(s),"engine":"opencode","status":"ready","cwd":self.cwd,"updated":s.date}));
             }
         }
         let messages:Vec<_> = c.messages.iter().skip(c.view_from)
             .filter(|m| c.chat_filter.as_ref().is_none_or(|q|msg_matches(m,q)))
-            .map(|m|json!({"user":m.role==Role::User,"content":m.content,"reasoning":m.reasoning,"tools":m.tools})).collect();
+            .map(|m|json!({"user":m.role==Role::User,"content":todo::split(&m.content).0.trim_start_matches('\n'),"reasoning":m.reasoning,"tools":m.tools})).collect();
         let running: Vec<_> = c
             .run
             .iter()
@@ -80,7 +80,7 @@ impl OctoApp {
         let config = json!({"approve":self.approve, "max_agents":self.max_agents,"sub_engine":self.sub_engine,
             "planner":self.planner,"reviewer":self.reviewer,"review_rounds":self.review_rounds,
             "engines":self.engines,"fallback_on":self.fallback_on,"fallback":self.fallback,"fb_retries":self.fb_retries,
-            "fb_streak":self.fb_streak,"vault_on":self.vault_on,"vault_path":self.vault_path,
+            "fb_streak":self.fb_streak,"vault_on":self.vault_on,"vault_path":self.vault_path,"memory_on":self.memory_on,"mission":self.mission,
             "show_thinking":c.show_thinking,"web_thinking":c.web_thinking});
         let mut data = json!({"uid":c.uid,"cwd":c.cwd,"title":c.title(&self.aliases),"items":items,
             "engines":engines,"engine":c.engine,"agent":c.agent,"mode":c.mode,"model":c.model,"models":self.models,
@@ -91,7 +91,12 @@ impl OctoApp {
             "connected":b.connected(),"bridgeError":b.error(),"recent":self.recent});
         data["attachments"] = json!(c.attachments.iter().map(|a| &a.name).collect::<Vec<_>>());
         data["queue"] = json!(c.queue.iter().map(|q| &q.display).collect::<Vec<_>>());
+        let root = memory::project_root(&c.cwd);
+        data["memory"] = json!({"project":root.is_some(),"files":root.map(|r| memory::view(&r)).unwrap_or_default()});
         data["paused"] = json!(c.queue_paused);
+        data["todo"] = json!(todo::current(&c.messages));
+        data["mission"] = json!(c.mission.as_ref().map(|m| mission::view(m, self.max_agents)));
+        data["ladder"] = json!(ladder::Ladder::build(&self.mission, &self.found()).labels().iter().map(|l| (l.len(), &l[..l.len().min(8)])).collect::<Vec<_>>());
         data["loop"]=json!(c.loop_state.as_ref().map(|l|json!({"runs":l.runs,"seconds":l.next_at.map(|t|t.saturating_duration_since(Instant::now()).as_secs()),"dynamic":l.interval.is_none()})));
         data
     }
@@ -173,6 +178,7 @@ impl OctoApp {
                 self.cur_mut().effort = text.into();
                 self.remember_settings();
             }
+            a if a.starts_with("mission") => self.mission_act(a)?,
             "attach" => self.add_attachment(std::path::Path::new(text)),
             "detach" => {
                 if i < self.cur().attachments.len() {
@@ -235,6 +241,8 @@ impl OctoApp {
                 self.fb_streak = p.fb_streak.clamp(2, 20);
                 self.vault_on = p.vault_on.unwrap_or(false);
                 self.vault_path = p.vault_path;
+                self.set_memory(p.memory_on);
+                self.mission = p.mission.clamped();
                 self.cur_mut().show_thinking = p.show_thinking;
                 self.cur_mut().web_thinking = p.web_thinking;
                 self.remember_settings();
@@ -259,6 +267,32 @@ impl OctoApp {
     }
 }
 
+/// Pytanie pluginu do wybranego silnika. Odpowiedź jest tylko tekstem: bloki poleceń nie są wykonywane.
+/// OpenCode dostaje osobny katalog i agenta z zakazem wszystkich narzędzi, bo treść pochodzi z zewnątrz.
+fn plugin_ask(engine: &str, text: String, h: &engine::RunHandle) -> Result<String, String> {
+    let spec = EngineSpec::parse(engine).ok_or(format!("Nieznany silnik: {engine}"))?;
+    let dir = chats::ask_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let deny = json!({"*":"deny"});
+    let conf = json!({"$schema":"https://opencode.ai/config.json","permission":deny,"agent":{"octo-ask":{
+        "description":"Odpowiedzi tekstowe dla pluginów OctoCode","mode":"primary","permission":deny,
+        "prompt":"Odpowiadasz wyłącznie tekstem. Nie używasz narzędzi."}}});
+    std::fs::write(dir.join("opencode.json"), conf.to_string()).map_err(|e| e.to_string())?;
+    let req = orchestra::TaskReq {
+        text,
+        agent: "octo-ask".into(),
+        cwd: dir,
+        dry: true,
+        prompt: false,
+        approve: true,
+        chan: None,
+        extra: Default::default(),
+        deleg: None,
+        shots: Vec::new(),
+    };
+    orchestra::run_task(&spec, req, h, &mut |_| {})
+}
+
 pub(super) fn run() {
     let ctx = egui::Context::default();
     let mut app = OctoApp::new();
@@ -272,6 +306,8 @@ pub(super) fn run() {
             }
         }
     });
+    let (reply_tx, reply_rx) = channel::<(String, Result<String, String>)>();
+    let mut asks: std::collections::HashMap<String, engine::RunHandle> = Default::default();
     let mut last = String::new();
     let mut first = true;
     let mut dirty = true;
@@ -305,7 +341,29 @@ pub(super) fn run() {
             dirty = false;
             heartbeat = Instant::now();
         }
+        while let Ok((id, r)) = reply_rx.try_recv() {
+            asks.remove(&id);
+            let ok = r.is_ok();
+            let frame = json!({"reply":id,"ok":ok,"text":r.unwrap_or_else(|e| e)});
+            if writeln!(out, "{frame}").and_then(|_| out.flush()).is_err() {
+                break;
+            }
+        }
         match rx.recv_timeout(Duration::from_millis(if active { 100 } else { 250 })) {
+            Ok(v) if v["action"] == "pluginAsk" => {
+                let get = |k: &str| v[k].as_str().unwrap_or("").to_string();
+                let (id, name, text) = (get("id"), get("engine"), get("text"));
+                let (h, tx) = (engine::RunHandle::default(), reply_tx.clone());
+                asks.insert(id.clone(), h.clone());
+                std::thread::spawn(move || {
+                    let _ = tx.send((id, plugin_ask(&name, text, &h)));
+                });
+            }
+            Ok(v) if v["action"] == "pluginCancel" => {
+                if let Some(h) = asks.get(v["id"].as_str().unwrap_or("")) {
+                    h.stop();
+                }
+            }
             Ok(v) => {
                 if let Err(e) = app.desktop_action(&ctx, v) {
                     app.cur_mut().err_banner = Some(e);
@@ -316,8 +374,12 @@ pub(super) fn run() {
             Err(RecvTimeoutError::Timeout) => {}
         }
     }
+    for h in asks.values() {
+        h.stop();
+    }
     for c in &mut app.convs {
         c.close();
     }
     std::thread::sleep(Duration::from_millis(200));
+    engine::wait_stopped();
 }

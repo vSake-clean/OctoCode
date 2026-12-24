@@ -1,0 +1,15 @@
+{
+  "api": 1,
+  "id": "prompty",
+  "name": "Biblioteka promptów",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "FileText",
+  "category": "AI",
+  "description": "Szablony z polami do wypełnienia, wstawiane jednym kliknięciem do pola wiadomości.",
+  "main": "main.cjs",
+  "permissions": [
+    "chat",
+    "project"
+  ]
+}

@@ -5,12 +5,13 @@
   "private": true,
   "main": "desktop/main.cjs",
   "scripts": {
-    "build": "tsc --noEmit && vite build --base=./",
+    "build": "tsc --noEmit && vite build --base=./ --assetsInlineLimit 0",
     "start": "electron .",
-    "test": "node tests/desktop.test.cjs && node tests/adapters.test.cjs && node tests/render.cjs",
-    "screenshots": "./build.sh && electron tests/screenshots.cjs"
+    "test": "node --test tests/desktop.test.cjs tests/adapters.test.cjs tests/render.cjs tests/plugins.test.cjs tests/kronikarz.test.cjs tests/dodatki.test.cjs tests/codex.test.cjs tests/pamiec.test.cjs tests/mission.cjs tests/pomoc.test.cjs tests/komendy.cjs tests/laczniki.cjs tests/przejscia-silnik.cjs",
+    "screenshots": "./build.sh && electron tests/screenshots.cjs && electron tests/misja-zrzuty.cjs"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "5.3.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

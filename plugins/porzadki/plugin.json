@@ -1,0 +1,16 @@
+{
+  "api": 1,
+  "id": "porzadki",
+  "name": "Porządki na dysku",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "Trash2",
+  "category": "System",
+  "description": "Znajduje node_modules, target i inne ciężkie foldery budowania. Pokazuje rozmiar i wiek, niczego nie kasuje.",
+  "main": "main.cjs",
+  "permissions": [
+    "files",
+    "system",
+    "chat"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "api": 1,
+  "id": "statystyki",
+  "name": "Statystyki",
+  "version": "1.0.1",
+  "author": "OctoCode",
+  "icon": "Sparkles",
+  "category": "Praca",
+  "description": "Ile rozmawiasz z AI: sesje według dni, narzędzi, silników i projektów.",
+  "main": "main.cjs",
+  "permissions": [
+    "sessions"
+  ]
+}

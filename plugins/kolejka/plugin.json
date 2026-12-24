@@ -1,0 +1,16 @@
+{
+  "api": 1,
+  "id": "kolejka",
+  "name": "Kolejka zadań",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "ListTree",
+  "category": "AI",
+  "description": "Wrzucasz listę zadań, a OctoCode robi je po kolei w osobnych rozmowach i na końcu daje znać.",
+  "main": "main.cjs",
+  "permissions": [
+    "project",
+    "chat",
+    "notify"
+  ]
+}

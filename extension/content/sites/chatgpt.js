@@ -46,8 +46,13 @@
         const ms = OCTO.$$(sel).filter((m) => OCTO.visible(m) && !m.parentElement?.closest(sel));
         if (ms.length) return ms.map((m) => m.querySelector("[data-assistant-markdown], .markdown") || m);
       }
-      return [];
+      // uklad dla zalogowanych nie ma zadnego z tych znacznikow
+      return OCTO.answerAfterSent().map((m) => {
+        const mds = OCTO.$$(".markdown, .prose, [class*='markdown']", m).filter((x) => OCTO.visible(x));
+        return mds[mds.length - 1] || m;
+      });
     },
+    clean: (md) => md.replace(/^\s*(?:(?:#{1,6} )?(?:ChatGPT (?:said|powiedzia[lł]|odpowiada|is responding|is thinking|my[sś]li)|Powiedzia[lł]\S* ChatGPT|ChatGPT(?=[ \t]*:?[ \t]*(?:\n|$))):?[ \t]*(?:\n+|$))+/i, "").trim(),
     probe: ['[data-message-role="assistant"]', '[data-message-role="user"]', "[data-assistant-markdown]", '[data-message-author-role="assistant"]',
       '[data-turn="assistant"]', ".markdown", "[data-message-streaming]", "[data-conversation-transcript]", "[data-composer-submit]", "#prompt-textarea", "iframe"],
 
@@ -56,6 +61,8 @@
       "[data-message-role='assistant'][data-message-streaming]",
       "[data-assistant-reasoning-active]",
       "[data-testid='stop-button']",
+      "main button[aria-label^='Stop ' i]",
+      "main button[aria-label^='Zatrzymaj' i]",
     ].join(", ")),
 
     // best-effort: "Myślenie" to pozycja menu "+" przy polu; wybrana pokazuje sie jako

@@ -1,15 +1,39 @@
 import { useState } from 'react'
-import { Button, Icon } from './widgets'
+import { Button, Icon, type Glyph } from './widgets'
 import type { State, Action, Config } from './types'
 
-export function Settings({ s, act, close, notes, saveNotes }: { s: State, act: Action, close: () => void, notes: string, saveNotes: (v: string) => void }) {
+const themes: [string, string][] = [['auto', 'Jak w systemie'], ['light', 'Jasny'], ['dark', 'Ciemny']]
+export const accents: [string, string, string][] = [['violet', 'Fiolet Octo', '#7d57ea'], ['blue', 'Niebieski', '#2f6fe4'], ['teal', 'Morski', '#0b7f8c'], ['green', 'Zielony', '#12805a'], ['orange', 'Pomarańczowy', '#b9530d'], ['pink', 'Różowy', '#c93f86']]
+/** Wygląd trzymany lokalnie w oknie: akcent, ruch, wielkość i szerokości paneli. */
+export function applyLook() {
+  const root = document.documentElement, get = (k: string) => localStorage.getItem(k)
+  root.dataset.accent = get('accent') || 'violet'
+  root.dataset.motion = get('motion') || 'on'
+  for (const k of ['--left', '--right']) if (/^\d+px$/.test(get(k) || '')) root.style.setProperty(k, get(k))
+  zoom(0)
+}
+export function zoom(step: number, reset = false) {
+  const now = Number(localStorage.getItem('zoom')) || 1, next = reset ? 1 : Math.min(1.6, Math.max(.7, Math.round((now + step) * 10) / 10))
+  localStorage.setItem('zoom', String(next)); window.octo.zoom(next)
+  return next
+}
+export function applyTheme(name = localStorage.getItem('theme') || 'auto') {
+  document.documentElement.dataset.theme = name
+  localStorage.setItem('theme', name)
+}
+const tabs: [string, Glyph][] = [['Ogólne', 'SlidersHorizontal'], ['Wygląd', 'Sparkles'], ['Agenci', 'Bot'], ['Silniki zapasowe', 'RotateCcw'], ['Instrukcje', 'FileText'], ['Pamięć', 'Brain'], ['Misja', 'Workflow']]
+
+export function Settings({ s, act, close, notes, saveNotes, gallery }: { gallery: () => void, s: State, act: Action, close: () => void, notes: string, saveNotes: (v: string) => void }) {
   const [p, set] = useState({ ...s.config }), [model, setModel] = useState(s.model), [cwd, setCwd] = useState(s.cwd)
   const [fallback, chain] = useState(p.fallback.join(', ')), [instructions, edit] = useState(notes)
+  const [tab, show] = useState(0), [wipe, ask] = useState(false), [, redraw] = useState(0)
+  const look = (key: string, value: string) => { localStorage.setItem(key, value); applyLook(); applyTheme(); redraw(n => n + 1) }, has = (key: string, or: string) => localStorage.getItem(key) || or
   const field = (k: keyof Config, label: string, min?: number, max?: number) => <label>{label}
-    <input type={min == null ? 'text' : 'number'} value={String(p[k])} min={min} max={max} list={['planner', 'reviewer', 'sub_engine'].includes(k) ? 'engines' : undefined}
+    <input spellCheck={false} type={min == null ? 'text' : 'number'} value={String(p[k])} min={min} max={max} list={['planner', 'reviewer', 'sub_engine'].includes(k) ? 'engines' : undefined}
       onChange={e => set({ ...p, [k]: min == null ? e.target.value : Number(e.target.value) })} />
   </label>
   const toggle = (k: keyof Config, label: string) => <label className="check"><input type="checkbox" checked={!!p[k]} onChange={e => set({ ...p, [k]: e.target.checked })} />{label}</label>
+  const plan = (v: Partial<Config['mission']>) => set({ ...p, mission: { ...p.mission, ...v } })
   function save() {
     act('configure', '', undefined, { ...p, fallback: fallback.split(',').map(x => x.trim()).filter(Boolean) })
     if (model !== s.model) act('model', model)
@@ -20,17 +44,30 @@ export function Settings({ s, act, close, notes, saveNotes }: { s: State, act: A
   return <div className="shade" onMouseDown={e => { if (e.currentTarget === e.target) close() }}>
     <section className="modal" role="dialog" aria-modal aria-label="Ustawienia">
       <header><Icon name="Settings" /><b>Ustawienia</b><i /><Button icon="X" tip="Zamknij ustawienia" click={close} /></header>
+      <div className="tabs"><nav>{tabs.map(([name, icon], i) => <Button key={name} icon={icon} cls={i === tab ? 'active' : ''} tip={name} click={() => show(i)}>{name}</Button>)}</nav>
       <div className="fields scroll">
-        <label>Katalog roboczy<div className="row"><input autoFocus value={cwd} onChange={e => setCwd(e.target.value)} list="recent" />
+        {tab === 0 && <>
+        <label>Katalog roboczy<div className="row"><input autoFocus spellCheck={false} value={cwd} onChange={e => setCwd(e.target.value)} list="recent" />
           <Button icon="FolderOpen" tip="Wybierz folder" click={async () => { const [f] = await window.octo.pick(true); if (f) setCwd(f) }} /></div></label>
         <datalist id="recent">{s.recent.map(x => <option key={x}>{x}</option>)}</datalist>
-        <label>Model OpenCode<input placeholder="Domyślny model CLI" list="models" value={model} onChange={e => setModel(e.target.value)} /></label>
+        <label>Model OpenCode<input spellCheck={false} placeholder="Domyślny model CLI" list="models" value={model} onChange={e => setModel(e.target.value)} /></label>
         <datalist id="models">{s.models.map(x => <option key={x}>{x}</option>)}</datalist>
-        <datalist id="engines">{[...s.engines.map(e => e.key), ...s.models].map(x => <option key={x}>{x}</option>)}</datalist>
         {toggle('show_thinking', 'Pokaż rozumowanie OpenCode')}
         {toggle('approve', 'Pytaj przed uruchomieniem poleceń z czatów WWW')}
         <p>OpenCode sam zarządza narzędziami CLI. Tryb build korzysta z uprawnień automatycznych. Tryb plan służy do analizy.</p>
-        <details><summary>Agenci i orkiestracja</summary>
+        </>}
+        <datalist id="engines">{[...s.engines.map(e => e.key), ...s.models].map(x => <option key={x}>{x}</option>)}</datalist>
+        {tab === 1 && <>
+          <label>Motyw<select value={has('theme', 'auto')} onChange={e => look('theme', e.target.value)}>{themes.map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select></label>
+          <p>Kolor akcentu</p>
+          <div className="row wrap swatches">{accents.map(([k, name, color]) => <button key={k} type="button" title={name} aria-label={name} aria-pressed={has('accent', 'violet') === k} style={{ background: color }} onClick={() => look('accent', k)}>{has('accent', 'violet') === k && <Icon name="Check" />}</button>)}</div>
+          <label>Wielkość interfejsu<div className="row"><Button icon="ChevronDown" tip="Zmniejsz" click={() => { zoom(-.1); redraw(n => n + 1) }}>Mniejszy</Button><b>{Math.round(Number(has('zoom', '1')) * 100)}%</b><Button icon="Plus" tip="Powiększ" click={() => { zoom(.1); redraw(n => n + 1) }}>Większy</Button></div></label>
+          <label>Octo odgrywa scenki<select value={has('octo', 'normal')} onChange={e => look('octo', e.target.value)}><option value="often">Często</option><option value="normal">Od czasu do czasu</option><option value="off">Tylko po kliknięciu</option></select></label>
+          <label className="check"><input type="checkbox" checked={has('motion', 'on') === 'on'} onChange={e => look('motion', e.target.checked ? 'on' : 'off')} />Animacje w całym oknie</label>
+          <Button icon="Smile" tip="Obejrzyj scenki Octo" click={() => { close(); gallery() }}>Obejrzyj wszystkie scenki Octo</Button>
+          <p>Zmiany wyglądu działają od razu.</p>
+        </>}
+        {tab === 2 && <>
           {field('max_agents', 'Równoległe zadania', 1, 50)}
           {field('sub_engine', 'Silnik subagentów (puste = jak w rozmowie)')}
           {field('planner', 'Planer')}{field('reviewer', 'Recenzent (puste = bez recenzji)')}{field('review_rounds', 'Rundy recenzji', 1, 5)}
@@ -38,17 +75,33 @@ export function Settings({ s, act, close, notes, saveNotes }: { s: State, act: A
           <div className="row wrap">{s.engines.map(e => <label key={e.key} className="check">
             <input type="checkbox" checked={p.engines.includes(e.key)} onChange={ev => set({ ...p, engines: ev.target.checked ? [...p.engines, e.key] : p.engines.filter(x => x !== e.key) })} />{e.name}
           </label>)}</div>
-        </details>
-        <details><summary>Zmiana silnika po błędach</summary>
+        </>}
+        {tab === 3 && <>
           {toggle('fallback_on', 'Ponawiaj zadania i używaj zapasowych silników')}
           <label>Kolejność silników lub modeli, oddziel przecinkami<input value={fallback} placeholder="opencode, qwen, claude" onChange={e => chain(e.target.value)} /></label>
           {field('fb_retries', 'Ponowienia', 0, 5)}{field('fb_streak', 'Próg błędów', 2, 20)}
-        </details>
-        <details><summary>Instrukcje i Obsidian</summary>
-          <label>Globalny OCTO.md<textarea rows={7} value={instructions} onChange={e => edit(e.target.value)} /></label>
+        </>}
+        {tab === 4 && <>
+          <label>Globalny OCTO.md<textarea rows={12} value={instructions} onChange={e => edit(e.target.value)} /></label>
           {toggle('vault_on', 'Dołącz instrukcje sejfu')}{field('vault_path', 'Ścieżka do sejfu')}
-        </details>
-      </div>
+        </>}
+        {tab === 6 && <>
+          <p>Misja zaczyna od pierwszego poziomu, a po nieudanym sprawdzeniu przechodzi wyżej. To ustawienie domyślne, nie zmierzony ranking. Wpisz po przecinku nazwę strony, pełną nazwę modelu albo słowo z jego nazwy. Pełna nazwa ma pierwszeństwo, potem najniższy pasujący poziom. Reszta trafia na drugi.</p>
+          {['1. Podstawa', '2. Rozwój', '3. Trudne części i integracja', '4. Recenzja, naprawy, wykończenie'].map((name, i) => { const [n, list] = s.ladder?.[i] || [0, []]; return <label key={name}>{name}
+            <input spellCheck={false} value={p.mission.levels[i] || ''} onChange={e => plan({ levels: p.mission.levels.map((x, k) => k === i ? e.target.value : x) })} />
+            <small>{n ? 'Teraz dostępne: ' + list.join(', ') + (n > list.length ? ' i jeszcze ' + (n - list.length) : '') : 'Teraz nic tu nie ma, misja weźmie następny wyższy poziom, a gdy go brak, niższy.'}</small></label> })}
+          <label>Nie używaj w misji<input spellCheck={false} value={p.mission.skip} onChange={e => plan({ skip: e.target.value })} /><small>Modele płatne obciążają Twoje konto u dostawcy. Wpisz tu te, których misja ma nie ruszać.</small></label>
+          <label>Próby na zadanie<input type="number" min={1} max={8} value={p.mission.tries} onChange={e => plan({ tries: Number(e.target.value) })} /></label>
+          <label>Limit komendy sprawdzającej w sekundach<input type="number" min={10} max={1800} value={p.mission.secs} onChange={e => plan({ secs: Number(e.target.value) })} /></label>
+        </>}
+        {tab === 5 && <>
+          {toggle('memory_on', 'Pamiętaj projekty między rozmowami')}
+          <p>Agent sam dopisuje, jak działa projekt, co ustalono i co zostało do zrobienia. Notatki leżą w folderze .octocode i możesz je edytować. Tryb plan niczego nie zapisuje.</p>
+          {s.memory?.files.map(f => <details key={f.name} className="memo"><summary><Icon name="ChevronRight" size={14} />{f.name}<em>{f.entries}</em></summary><pre>{f.text}</pre></details>)}
+          {!s.memory?.files.length ? <p>{s.memory?.project === false ? 'Ten katalog nie jest projektem, więc nie ma pamięci.' : 'Pamięć tego projektu jest jeszcze pusta.'}</p>
+            : <Button icon="Trash2" tip="Przenieś notatki do kopii w folderze .octocode" click={() => { if (wipe) act('send', '/pamiec wyczysc tak'); ask(!wipe) }}>{wipe ? 'Na pewno? Notatki trafią do kopii' : 'Wyczyść pamięć projektu'}</Button>}
+        </>}
+      </div></div>
       <footer><Button icon="X" tip="Anuluj zmiany" click={close}>Anuluj</Button><Button icon="Save" tip="Zapisz ustawienia" cls="primary" click={save}>Zapisz</Button></footer>
     </section>
   </div>

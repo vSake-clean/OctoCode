@@ -1,0 +1,190 @@
+// Lista TODO i misja od celu do raportu. Modele to atrapy: skrypt udający OpenCode i symulowana karta przeglądarki.
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs'), net = require('node:net'), path = require('node:path')
+const { spawn } = require('node:child_process')
+const { createInterface } = require('node:readline')
+const { fixture } = require('./fixture.cjs')
+const root = path.join(__dirname, '..'), bin = process.env.OCTOCODE_BIN || path.join(root, 'target/debug/octocode')
+
+/** Trzy modele o różnej sile. Średni zostawia błąd w programie, mocny go naprawia. Każde wywołanie trafia do dziennika. */
+const CLI = `#!${process.execPath}
+const fs = require('fs'), a = process.argv.slice(2), log = process.env.HOME + '/wywolania'
+if (a[0] === 'models') { console.log('atrapa/slaby-free\\natrapa/sredni\\natrapa/mocny-pro'); process.exit() }
+if (a[0] === 'session') { console.log('[]'); process.exit() }
+const text = a.at(-1), model = a[a.indexOf('-m') + 1], out = v => console.log(JSON.stringify({ sessionID: 'ses_9', ...v }))
+const say = t => out({ type: 'text', part: { id: 'a', text: t } })
+const task = text.includes('ANALIZA WYMAGAŃ') ? 'PLAN' : (text.match(/^ZADANIE: (.*)$/m) || [])[1] || 'rozmowa'
+fs.appendFileSync(log, model + ' ' + task + '\\n')
+// misja daje zakazy publikacji i własny serwer, zwykła rozmowa nie
+const bans = a.includes('--standalone') && JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || '{}').permission?.bash['git push*'] === 'deny'
+if (bans === (task === 'rozmowa')) { console.error('Zła blokada publikacji: ' + task); process.exit(3) }
+process.on('SIGINT', () => { fs.appendFileSync(log, 'SIGINT\\n'); process.exit(130) })
+const plan = { summary: 'Sumowanie liczb w wierszu poleceń.', run: 'node suma.js 1 2', tasks: [
+  { id: 'rdzen', title: 'Rdzeń', stage: 'Backend', desc: 'suma.js', deps: [], files: ['suma.js'], check: ['node --check suma.js'] },
+  { id: 'testy', title: 'Testy', stage: 'Testy', desc: 'suma.test.js', deps: ['rdzen'], files: ['suma.test.js'] }],
+  criteria: [{ text: 'Testy przechodzą', cmd: 'node --test suma.test.js' }, { text: 'Komunikaty są zrozumiałe', cmd: '' }] }
+const app = op => 'const suma = l => l.reduce((a, b) => a ' + op + ' b, 0)\\nmodule.exports = suma\\nif (require.main === module) console.log(suma(process.argv.slice(2).map(Number)))\\n'
+async function main() {
+  if (task === 'PLAN') return say('\`\`\`json\\n' + JSON.stringify(plan) + '\\n\`\`\`')
+  if (task === 'Rdzeń') {
+    if (fs.existsSync(process.env.HOME + '/wolno')) await new Promise(r => setTimeout(r, 60000))
+    out({ type: 'tool_use', part: { callID: 'c', tool: 'write', state: { status: 'running', input: { filePath: 'suma.js' } } } })
+    await new Promise(r => setTimeout(r, 300))
+    fs.writeFileSync('suma.js', app('-'))
+  }
+  if (task === 'Testy') fs.writeFileSync('suma.test.js', "require('node:test')('suma', () => require('node:assert').equal(require('./suma')([1, 2]), 3))\\n")
+  if (task.startsWith('Naprawa') && model.endsWith('-pro')) fs.writeFileSync('suma.js', app('+'))
+  if (task.startsWith('README')) fs.writeFileSync('README.md', '# Suma\\n\\nUruchom: node suma.js 1 2\\n')
+  if (task === 'rozmowa') {
+    const todos = s => out({ type: 'tool_use', part: { callID: 'todo' + s, tool: 'todowrite', state: { status: 'completed', input: { todos: [{ content: 'Odczyt', status: 'completed' }, { content: 'Zmiana', status: s }] }, output: 'ok' } } })
+    todos('pending'); todos('in_progress')
+  }
+  say('GOTOWE. Wszystko działa i jest przetestowane.' + (task.startsWith('RECENZJA') ? '\\n\`\`\`json\\n{"problems":[],"criteria":[]}\\n\`\`\`' : ''))
+}
+main()
+`
+function start(t, f, extra = {}) {
+  const child = spawn(bin, ['--bridge'], { cwd: root,
+    // NODE_TEST_CONTEXT zmienia zachowanie node --test w sprawdzeniach misji
+    env: { ...f.env, NODE_TEST_CONTEXT: undefined, OCTO_OPEN: '', ...extra }, stdio: ['pipe', 'pipe', 'inherit'] })
+  const seen = [], waits = []
+  createInterface({ input: child.stdout }).on('line', l => { const s = JSON.parse(l); seen.push(s); for (const w of [...waits]) if (w.ok(s)) { waits.splice(waits.indexOf(w), 1); w.done(s) } })
+  const close = () => new Promise(r => { if (child.exitCode !== null || child.signalCode) return r(); child.once('exit', r); child.stdin.end() })
+  t.after(close)
+  return {
+    seen, close,
+    wait: ok => new Promise((done, fail) => { const w = { ok, done }; waits.push(w); setTimeout(() => fail(Error('Brak ramki: ' + ok + '\n' + JSON.stringify(seen.at(-1)?.mission || seen.at(-1)?.status))), 25000).unref() }),
+    send: (text, action = 'send', config) => child.stdin.write(JSON.stringify({ action, text, config }) + '\n')
+  }
+}
+function project(state = {}) {
+  const f = fixture()
+  f.write(f.env.OCTOCODE_OPENCODE, CLI)
+  f.app = path.join(f.home, 'aplikacja'); fs.mkdirSync(f.app)
+  f.write(f.data + '/state.json', { agent: 'build', engine: 'opencode', cwd: f.app, approve: false, memory_on: false, fallback_on: false, max_agents: 3, ...state })
+  f.log = () => fs.existsSync(f.home + '/wywolania') ? fs.readFileSync(f.home + '/wywolania', 'utf8').trim().split('\n') : []
+  return f
+}
+
+test('/mission: od celu do działającej aplikacji, z porażką testów i naprawą na wyższym poziomie', async t => {
+  const f = project(); t.after(f.dispose)
+  const b = start(t, f)
+  const first = await b.wait(s => s.models.length === 3)
+  assert.deepEqual(first.ladder.map(x => x[1]), [['atrapa/slaby-free'], ['atrapa/sredni'], [], ['atrapa/mocny-pro']])
+  assert.ok(first.commands.some(c => c.name === '/mission'))
+  b.send('/mission'); await b.wait(s => s.status.startsWith('użycie: /mission'))
+  b.send('/mission Program sumujący liczby')
+  const end = await b.wait(s => s.mission && !s.busy && s.mission.status !== 'running'), m = end.mission
+  assert.equal(m.status, 'done', JSON.stringify(m, null, 1)); assert.deepEqual([m.percent, m.done, m.total, m.errors], [100, 8, 8, 0])
+  assert.deepEqual(f.log(), ['atrapa/slaby-free PLAN', 'atrapa/sredni Rdzeń', 'atrapa/sredni Testy', 'atrapa/mocny-pro Naprawa po sprawdzeniu', 'atrapa/mocny-pro RECENZJA I POPRAWKI', 'atrapa/mocny-pro README i wykończenie'])
+  const out = spawn(process.execPath, ['suma.js', '4', '5'], { cwd: f.app }); let said = ''; for await (const x of out.stdout) said += x
+  assert.equal(said.trim(), '9')
+  const report = fs.readFileSync(f.app + '/.octocode/raport-misji.md', 'utf8')
+  assert.match(report, /gotowa i sprawdzona/); assert.match(report, /\[x\] Testy przechodzą: przeszło, kod 0/); assert.match(report, /nie sprawdził[\s\S]+Komunikaty są zrozumiałe/)
+  // Postęp rośnie z zadaniami, a porażka testów była widoczna jako błąd.
+  const steps = b.seen.map(s => s.mission).filter(Boolean)
+  assert.ok(steps.every(x => x.percent === Math.floor(x.done * 100 / x.total))); assert.ok(steps.some(x => x.errors > 0) && steps.some(x => x.agents === 1 && x.max === 3))
+  assert.ok(steps.some(x => x.tasks.some(y => y.now === 'write: suma.js')))
+  assert.match(end.messages.at(-1).content, /Misja gotowa i sprawdzona/); assert.equal(end.messages[0].content, '/mission Program sumujący liczby')
+  b.send('', 'missionPack'); const packed = await b.wait(s => s.mission?.package)
+  assert.ok(fs.statSync(path.join(f.app, packed.mission.package)).size > 100)
+  await b.close()
+  // Po ponownym otwarciu rozmowy misja nadal jest widoczna i nic nie rusza samo.
+  const id = end.items.find(x => x.uid === end.uid).id, c = start(t, f, { OCTO_OPEN: id })
+  const again = await c.wait(s => s.mission); assert.deepEqual([again.mission.status, again.busy], ['done', false])
+  c.send('', 'missionReport'); assert.match((await c.wait(s => s.mission.report_md)).mission.report_md, /# Raport misji/)
+  c.send(id, 'delete'); await c.wait(s => !s.mission)
+  assert.deepEqual(fs.readdirSync(f.data + '/missions'), [])
+})
+
+test('/mission: zatrzymanie przerywa OpenCode przez SIGINT, a zamknięta misja czeka na wznowienie', async t => {
+  const f = project(); t.after(f.dispose)
+  f.write(f.home + '/wolno', '')
+  const b = start(t, f); await b.wait(s => s.models.length === 3)
+  b.send('/mission Program sumujący liczby'); await b.wait(s => s.mission?.tasks.some(x => x.title === 'Rdzeń' && x.status === 'running'))
+  while (!f.log().some(l => l.endsWith('Rdzeń'))) await new Promise(r => setTimeout(r, 50))
+  await new Promise(r => setTimeout(r, 200))
+  b.send('', 'missionStop')
+  const s = await b.wait(s => !s.busy && s.mission?.status === 'stopped')
+  assert.ok(f.log().includes('SIGINT')); assert.equal(s.mission.tasks.find(x => x.id === 'rdzen').status, 'pending'); assert.deepEqual([s.mission.done, s.mission.agents], [1, 0])
+  b.send('/mission inny cel'); await b.wait(s => s.status.includes('niedokończoną misję'))
+  // Wznowienie i zamknięcie programu w trakcie zadania.
+  b.send('/mission wznow'); await b.wait(s => s.busy && s.mission.tasks.some(x => x.title === 'Rdzeń' && x.status === 'running'))
+  const id = s.items.find(x => x.uid === s.uid).id; await b.close()
+  fs.rmSync(f.home + '/wolno')
+  const c = start(t, f, { OCTO_OPEN: id }), back = await c.wait(s => s.mission && s.models.length === 3)
+  assert.ok(['paused', 'stopped'].includes(back.mission.status) && !back.busy)
+  const before = f.log().length; await new Promise(r => setTimeout(r, 700)); assert.equal(f.log().length, before)
+  c.send('', 'missionResume'); await c.wait(s => s.busy)
+  c.send('', 'missionPause'); const p = await c.wait(s => !s.busy && s.mission.status === 'paused')
+  assert.equal(p.mission.agents, 0); assert.ok(p.mission.done < p.mission.total)
+  c.send('', 'missionResume'); assert.equal((await c.wait(s => !s.busy && s.mission.status !== 'paused')).mission.status, 'done')
+})
+
+test('/mission: tryb plan tylko planuje, zgoda na sprawdzenia, odmowa w katalogu domowym', async t => {
+  const f = project({ agent: 'plan', approve: true }); t.after(f.dispose)
+  const b = start(t, f); await b.wait(s => s.models.length === 3)
+  b.send('/mission Program sumujący liczby')
+  const s = await b.wait(s => !s.busy && s.mission?.status === 'planned')
+  assert.deepEqual([f.log(), fs.readdirSync(f.app), s.mission.total], [['atrapa/slaby-free PLAN'], [], 7])
+  b.send('', 'missionResume'); await b.wait(s => s.error?.includes('Przełącz agenta na build'))
+  b.send('/build'); await b.wait(s => s.agent === 'build')
+  b.send('', 'missionResume')
+  const ask = await b.wait(s => s.waiting); assert.equal(ask.waiting[1], 'node --check suma.js'); assert.equal(ask.items.find(x => x.uid === ask.uid).status, 'approval')
+  b.send('/stop'); await b.wait(s => !s.busy && s.mission.status === 'stopped')
+  b.send('/new'); await b.wait(s => !s.mission)
+  b.send('/cwd ' + f.home); await b.wait(s => s.cwd === f.home)
+  b.send('/mission cokolwiek'); const no = await b.wait(s => s.status.includes('katalogu domowym')); assert.ok(!no.mission && !no.busy)
+})
+
+test('TODO z OpenCode: jedna lista z todowrite, także po ponownym otwarciu', async t => {
+  const f = project(); t.after(f.dispose)
+  const b = start(t, f); await b.wait(s => s.models.length === 3)
+  b.send('zrób to'); const s = await b.wait(s => !s.busy && s.todo?.length)
+  const want = [{ text: 'Odczyt', status: 'completed' }, { text: 'Zmiana', status: 'running' }]
+  assert.deepEqual(s.todo, want); await b.close()
+  const c = start(t, f, { OCTO_OPEN: s.items.find(x => x.uid === s.uid).id }); assert.deepEqual((await c.wait(s => s.todo?.length)).todo, want)
+})
+
+test('TODO z czatu WWW: blok ```todo przez most rozszerzenia, także w trybie plan', async t => {
+  const f = project({ agent: 'plan', engine: 'qwen' }); t.after(f.dispose)
+  const port = await new Promise(r => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)) }) })
+  const post = (url, body) => fetch(`http://127.0.0.1:${port}${url}`, { method: 'POST', headers: { Origin: 'moz-extension://test', 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json())
+  const b = start(t, f, { OCTOCODE_PORT: String(port) }); await b.wait(s => s.engine === 'qwen')
+  const chan = 'qwen:main'; let job, prompt
+  const poll = async () => { for (;;) { job = (await post('/poll', { chan })).job; if (job) return job.text } }
+  const asked = poll(); await b.wait(s => s.connected); b.send('zaplanuj trzy kroki')
+  prompt = await asked; assert.match(prompt, /blok ```todo/); assert.match(prompt, /3 lub wiecej krokow/)
+  const seen = b.wait(s => s.messages.at(-1)?.content.startsWith('Plan'))
+  await post('/reply', { chan, id: job.id, text: 'Plan:\n```todo\n[x] Odczyt\n[~] Zmi', done: false })
+  const half = await seen; assert.equal(half.messages.at(-1).content, 'Plan:'); assert.deepEqual(half.todo, [])
+  const full = b.wait(s => !s.busy && s.todo.length === 3)
+  await post('/reply', { chan, id: job.id, text: 'Plan:\n```todo\n[x] Odczyt\n[~] Zmiana\n[ ] Test\n```\nCzekam na zgodę.', done: true })
+  const s = await full
+  assert.deepEqual(s.todo.map(x => x.status), ['completed', 'running', 'pending']); assert.equal(s.messages.at(-1).content, 'Plan:\nCzekam na zgodę.'); assert.equal(s.messages.at(-1).tools.length, 0)
+})
+
+test('React: panel misji i lista zadań, przyciski, brak surowego HTML', () => {
+  const ts = require('typescript'), React = require('react'), { renderToStaticMarkup } = require('react-dom/server')
+  let controls = []
+  global.record = (type, props, ...kids) => { if (type === 'button') controls.push(props); return React.createElement(type, props, ...kids) }
+  require.extensions['.tsx'] = (mod, file) => mod._compile('const record = globalThis.record, React = require("react");\n' + ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+    fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, jsxFactory: 'record', jsxFragmentFactory: 'React.Fragment', target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText, file)
+  const { Turn } = require('../desktop/widgets.tsx'), { TodoList } = require('../desktop/todo.tsx'), { MissionPanel, missionAt } = require('../desktop/mission.tsx')
+  const m = { goal: '<b>cel</b>', status: 'running', reason: '', done: 18, total: 29, percent: 62, agents: 4, max: 8, errors: 2, run: '', report: '', package: '', notes: [], stages: [{ name: 'Backend', status: 'completed' }, { name: 'Frontend', status: 'running' }, { name: 'Testy', status: 'pending' }],
+    tasks: [{ id: 'ui', title: 'Widok', stage: 'Frontend', status: 'running', engine: 'qwen', level: 'Rozwój', tries: 1, error: 'kod 1', files: ['a.js'], now: 'bash: ls' }], criteria: [{ text: 'Testy', cmd: 'npm test', state: 'fail', code: 1, output: 'FAIL' }] }
+  const acts = [], show = x => { controls = []; return renderToStaticMarkup(React.createElement(MissionPanel, { m: { ...m, ...x }, act: a => acts.push(a), insert: v => acts.push(v), root: 't1' })) }
+  const html = show({})
+  for (const want of [/aria-valuenow="62"/, /62%/, /4\/8/, /18\/29/, /Błędy do rozwiązania<\/dt><dd>2/, /Rozwój · qwen · próba 2/, /id="task-t1-ui"/, /kod 1/]) assert.match(html, want)
+  assert.ok(!html.includes('<b>cel'))
+  for (const [, attrs, body] of html.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)) { assert.match(attrs, /title=/); assert.match(body, /<svg/) }
+  controls.forEach(c => c.onClick()); assert.deepEqual(acts.splice(0), ['missionPause', 'missionReport', 'missionStop'])
+  assert.match(show({ status: 'blocked', reason: 'Limit prób' }), /Wznów[\s\S]+Limit prób/); assert.match(show({ status: 'done' }), /wymaga Twojej zgody/)
+  controls.at(-1).onClick(); assert.match(acts.pop(), /dopiero po mojej zgodzie/)
+  const list = renderToStaticMarkup(React.createElement(TodoList, { items: [{ text: '<i>a', status: 'completed' }, { text: 'b', status: 'running' }] }))
+  assert.match(list, /1\/2/); assert.ok(!list.includes('<i>'))
+  const turn = renderToStaticMarkup(React.createElement(Turn, { engine: 'x', m: { user: false, content: 'ok', reasoning: '', tools: [{ id: '1', name: 'todowrite', status: 'completed', input: {}, output: '' }, { id: '2', name: 'bash', status: 'completed', input: null, output: '' }] } }))
+  assert.ok(!turn.includes('todowrite') && turn.includes('bash'))
+  assert.equal(missionAt([{ user: true, content: 'a' }, { user: false, content: '' }, { user: true, content: '/mission x' }, { user: false, content: '' }, { user: true, content: 'b' }]), 4); assert.equal(missionAt([]), 0)
+})

@@ -9,6 +9,7 @@
 //! Origin rozszerzenia (moz-extension://...). Zadna strona www nie moze go podrobic.
 
 use crate::engine::{Engine, RunHandle};
+use crate::memory;
 use crate::orchestra::{self, Deleg, EngineSpec};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -192,6 +193,10 @@ struct State {
     ext_seen: Option<Instant>,
     /// karty otwarte, ale bez pola do pisania (logowanie, okienko): kanal -> (od kiedy, ostatni ping)
     no_input: HashMap<String, (Instant, Instant)>,
+    /// co karta bez pola pokazuje zamiast niego (opis z rozszerzenia)
+    notes: HashMap<String, String>,
+    /// kiedy karta ostatnio zglosila, ze strona pracuje (dlugie myslenie bez tekstu)
+    working: HashMap<String, Instant>,
 }
 
 /// Po tylu sekundach od pierwszego kontaktu wiadomo, ze karty, ktore mialy sie odezwac, juz to
@@ -330,6 +335,16 @@ impl Bridge {
     fn waiting_input(&self, chan: &str) {
         let now = Instant::now();
         self.lock().no_input.entry(chan.to_string()).or_insert((now, now)).1 = now;
+    }
+
+    /// Strona wlasnie generuje: karta zglosila to w ostatnich 25 s.
+    fn page_working(&self, chan: &str) -> bool {
+        self.lock().working.get(chan).is_some_and(|t| t.elapsed() < Duration::from_secs(25))
+    }
+
+    /// Karta kanalu odzywala sie w ostatnich 30 s.
+    fn tab_alive(&self, chan: &str) -> bool {
+        self.lock().last_poll.get(chan).is_some_and(|t| t.elapsed() < Duration::from_secs(30))
     }
 
     /// Od jak dawna karta kanalu czeka na pole do pisania (gdy wciaz sie zglasza).
@@ -736,8 +751,14 @@ fn handle_http(b: Arc<Bridge>, stream: impl Read, mut w: impl Write) {
         }
         "/ping" => {
             b.touch(&chan);
+            if v.get("working").and_then(|x| x.as_bool()) == Some(true) {
+                b.lock().working.insert(chan.clone(), Instant::now());
+            }
             if v.get("wait").and_then(|x| x.as_str()) == Some("input") {
                 b.waiting_input(&chan);
+                if let Some(n) = v.get("note").and_then(|x| x.as_str()) {
+                    b.lock().notes.insert(chan.clone(), n.chars().take(400).collect());
+                }
             }
             json!({"ok": true})
         }
@@ -778,7 +799,10 @@ fn all_engines() -> Vec<String> {
 }
 
 fn protocol(cwd: &str, sub: bool, d: &Deleg, own: &str) -> String {
-    let delegate = if sub {
+    let todo = if sub { "" } else { crate::todo::WEB_HELP };
+    let calls = !sub || d.crew();
+    let shots = crate::shots::help(Some(crate::shots::sees(own)), calls);
+    let delegate = if !calls {
         String::new()
     } else {
         let engines = if d.engines.is_empty() { all_engines() } else { d.engines.clone() };
@@ -794,6 +818,8 @@ PROTOKOL NARZEDZI:\n\
 - Katalog roboczy zachowuje sie miedzy komendami (cd dziala). Pliki tworz przez heredoc (cat > plik <<'EOF' ... EOF). Nie uzywaj polecen interaktywnych (vim, nano, less) ani wymagajacych potwierdzenia (uzywaj -y). Sciezki ze spacjami zawsze bierz w cudzyslow (\"/tmp/moj katalog/plik\").\n\
 - Dlugosc komendy nie jest ograniczona - nawet bardzo dlugie pliki wpisuj jednym heredocem. Jesli tresc zawiera potrojne backticki (```), otocz caly blok bash czterema: ````bash ... ````.\n\
 - Gdy zadanie jest skonczone, podsumuj je krotko BEZ bloku bash.\n\
+{shots}\
+{todo}\
 {delegate}\
 - Odpowiadaj w jezyku uzytkownika."
     )
@@ -833,7 +859,10 @@ fn build_prompt(agent: &str, cwd: &str, sub: bool, d: &Deleg, own: &str) -> Resu
         }
     };
     let extra = if d.extra.web.is_empty() { String::new() } else { format!("\n\n{}", d.extra.web) };
-    Ok(format!("{}\n\n{}{extra}", protocol(cwd, sub, d, own), mode))
+    // subagent czyta pamiec projektu, ale nie dostaje zasad zapisu
+    let mem = memory::prompt(d.extra.memory.as_deref(), d.memory.as_ref().filter(|_| !sub), agent == "plan");
+    let mem = if mem.is_empty() { mem } else { format!("\n\n{mem}") };
+    Ok(format!("{}\n\n{}{extra}{mem}", protocol(cwd, sub, d, own), mode))
 }
 
 // ============================== PARSOWANIE / WYKONANIE ==============================
@@ -863,6 +892,27 @@ fn bash_blocks(text: &str) -> Vec<String> {
     blocks_of(text, &["bash", "sh", "shell", "zsh"])
 }
 
+/// Odpowiedz wyglada na polecenie zapisane w zlym formacie: <bash>...</bash> albo konczacy ja blok bez
+/// jezyka, ktory zaczyna sie od znanego programu. Takiego tekstu nie uruchamiamy, tylko prosimy o poprawke.
+fn malformed_command(text: &str) -> bool {
+    let low = text.to_lowercase();
+    if ["bash", "sh", "shell"].iter().any(|t| low.contains(&format!("<{t}>")) && low.contains(&format!("</{t}>"))) {
+        return true;
+    }
+    // wywolanie narzedzia w XML, ktorego OctoCode nie zna: liczy sie tylko na koncu odpowiedzi
+    if ["</invoke>", "</tool_call>", "</function_calls>", "</tool_calls>"].iter().any(|t| low.trim_end().ends_with(t)) {
+        return true;
+    }
+    const FIRST: [&str; 27] = [
+        "cat", "ls", "cd", "grep", "rg", "find", "sed", "awk", "mkdir", "printf", "echo", "git", "npm", "npx", "cargo", "python3",
+        "python", "node", "tee", "touch", "cp", "mv", "head", "tail", "test", "chmod", "make",
+    ];
+    text.trim_end().ends_with("```")
+        && fenced_blocks(text).last().is_some_and(|(info, body)| {
+            info.is_empty() && body.split_whitespace().next().is_some_and(|w| FIRST.contains(&w))
+        })
+}
+
 fn blocks_of(text: &str, langs: &[&str]) -> Vec<String> {
     fenced_blocks(text)
         .into_iter()
@@ -874,10 +924,25 @@ fn blocks_of(text: &str, langs: &[&str]) -> Vec<String> {
 /// Zamkniete bloki kodu najwyzszego poziomu: (naglowek po ```, tresc). Wewnetrzne ```jezyk
 /// (np. markdown wpisywany heredocem) nie zamykaja zewnetrznego bloku.
 pub(crate) fn fenced_blocks(text: &str) -> Vec<(String, String)> {
+    fences(text).into_iter().filter(|f| f.closed && !f.body.trim().is_empty()).map(|f| (f.info, f.body)).collect()
+}
+
+/// Blok kodu z polozeniem: wiersze `from..to` razem z plotkami. Niezamkniety siega konca tekstu.
+pub(crate) struct Fence {
+    pub info: String,
+    pub body: String,
+    pub from: usize,
+    pub to: usize,
+    pub closed: bool,
+}
+
+pub(crate) fn fences(text: &str) -> Vec<Fence> {
     // (naglowek, dlugosc plotka, glebokosc wewnetrznych blokow ```jezyk, tresc)
     let mut out = Vec::new();
     let mut cur: Option<(String, usize, usize, String)> = None;
-    for line in text.lines() {
+    let (mut from, mut end) = (0, 0);
+    for (at, line) in text.lines().enumerate() {
+        end = at + 1;
         let t = line.trim_start();
         let ticks = t.chars().take_while(|&c| c == '`').count();
         let rest = t[ticks..].trim();
@@ -885,6 +950,7 @@ pub(crate) fn fenced_blocks(text: &str) -> Vec<(String, String)> {
         match cur.as_mut() {
             None => {
                 if is_fence {
+                    from = at;
                     cur = Some((rest.to_string(), ticks, 0, String::new()));
                 }
             }
@@ -894,9 +960,7 @@ pub(crate) fn fenced_blocks(text: &str) -> Vec<(String, String)> {
                         // koniec wewnetrznego bloku (np. markdown wpisywany do pliku)
                         *depth -= 1;
                     } else {
-                        if !body.trim().is_empty() {
-                            out.push((std::mem::take(info), body.trim_end().to_string()));
-                        }
+                        out.push(Fence { info: std::mem::take(info), body: body.trim_end().to_string(), from, to: end, closed: true });
                         cur = None;
                         continue;
                     }
@@ -908,6 +972,9 @@ pub(crate) fn fenced_blocks(text: &str) -> Vec<(String, String)> {
                 body.push('\n');
             }
         }
+    }
+    if let Some((info, _, _, body)) = cur {
+        out.push(Fence { info, body, from, to: end, closed: false });
     }
     out
 }
@@ -924,14 +991,33 @@ fn incomplete_cmd(cmd: &str) -> bool {
         .output();
     let Ok(out) = out else { return false };
     let err = String::from_utf8_lossy(&out.stderr);
-    err.contains("unexpected EOF") || err.contains("unexpected end of file") || err.contains("delimited by end-of-file")
+    // `cat > plik <<` albo `ls >`: urwane na przekierowaniu
+    err.contains("unexpected token `newline'") || err.contains("unexpected EOF") || err.contains("unexpected end of file") || err.contains("delimited by end-of-file")
+}
+
+/// Model nie zamknal bloku i dopisal do komendy rozumowanie albo opis: jest w niej znacznik myslenia,
+/// a skladnia sie nie zgadza. (Poprawny skrypt, ktory tylko zawiera taki tekst, przechodzi.)
+fn mixed_with_thoughts(cmd: &str) -> bool {
+    if !["<think>", "</think>", "<thinking>", "</thinking>"].iter().any(|t| cmd.contains(t)) {
+        return false;
+    }
+    Command::new("bash")
+        .args(["-n", "-c", cmd])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| !s.success())
 }
 
 /// Ile razy prosic karte o ponowny odczyt, gdy komenda wyglada na urwana (kazdy odczyt czeka,
 /// az tekst na stronie przestanie sie zmieniac).
 const MAX_REREADS: usize = if cfg!(test) { 2 } else { 8 };
 
-fn kill_group(pid: u32) {
+/// Ile razy w jednej turze prosic model o poprawny zapis polecenia.
+const MAX_REMINDERS: usize = 2;
+
+pub(crate) fn kill_group(pid: u32) {
     let _ = Command::new("kill")
         .args(["-KILL", "--", &format!("-{pid}")])
         .stdout(Stdio::null())
@@ -1111,10 +1197,10 @@ impl DsRequest {
     }
 }
 
-static COMMAND_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+pub(crate) static COMMAND_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Jak `await_approval`, ale tylko jedna komenda naraz (subagenci dziela jeden przycisk).
-fn await_approval_locked(h: &RunHandle, cmd: &str, announce: impl FnOnce()) -> Option<bool> {
+pub(crate) fn await_approval_locked(h: &RunHandle, cmd: &str, announce: impl FnOnce()) -> Option<bool> {
     let cancel = &h.cancel;
     let _g = loop {
         if cancel.load(Ordering::SeqCst) {
@@ -1179,7 +1265,7 @@ pub fn spawn_run(req: DsRequest, tx: Sender<Engine>) -> RunHandle {
 static LAST_OPEN: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 
 fn open_browser(home: String) {
-    if cfg!(test) {
+    if cfg!(test) || std::env::var_os("OCTOCODE_NO_BROWSER").is_some() {
         return; // testy nie moga otwierac prawdziwej przegladarki
     }
     // nie otwieraj kolejnej karty tej strony, jesli niedawno juz otwierano (np. Firefox sie jeszcze laduje)
@@ -1233,6 +1319,8 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
     let chan = req.chan();
     let site = site(chan_site(&chan)).unwrap_or(&SITES[0]);
     let px = req.id_prefix.clone();
+    // zapis pamieci projektu: tylko glowny agent, nigdy subagent ani odpowiedz bez narzedzi
+    let mem = req.deleg.memory.clone().filter(|_| !req.sub && !req.dry && !req.plain);
 
     if !cfg!(test) {
         if let Some(err) = b.error() {
@@ -1294,13 +1382,25 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
     let mut goto = req.chat_url.clone().filter(|u| valid_chat_url_of(site.key, u));
     let mut last_url = String::new();
     let mut files = req.files.clone();
+    // zdjecia z polecen agenta; gdy strona ich nie przyjmie, ta sama wiadomosc idzie bez nich
+    let mut shots: Vec<PathBuf> = Vec::new();
+    let mut rounds = 0usize;
     let mut thinking = req.thinking;
     let mut last_text = String::new();
+    let mut reminders = 0usize;
     for step in 0usize.. {
         let _ = tx.send(Engine::StepStart);
+        let mut with_shots = false;
+        if !shots.is_empty() && crate::shots::sees(site.key) {
+            let up = crate::shots::uploads(&shots);
+            with_shots = !up.is_empty();
+            files.extend(up);
+        }
+        shots.clear();
         let mut id = b.submit(&chan, outgoing.clone(), new_chat, goto.take(), std::mem::take(&mut files), thinking.take());
         new_chat = false;
         let mut rereads = 0usize;
+        let mut broken = false;
 
         let mut seen = 0u64;
         let mut last_act = Instant::now();
@@ -1317,6 +1417,13 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                     last_act = Instant::now();
                     if let Some(e) = r.error {
                         b.cancel(id);
+                        if std::mem::take(&mut with_shots) && r.text.trim().is_empty() {
+                            let _ = tx.send(Engine::Status(format!("{} nie przyjal zdjecia, wysylam sam opis", site.name)));
+                            outgoing.push_str("\n[OCTOCODE] Strona nie przyjela zdjecia, masz tylko opis powyzej.\n");
+                            id = b.submit(&chan, outgoing.clone(), false, None, Vec::new(), None);
+                            seen = 0;
+                            continue;
+                        }
                         let _ = tx.send(Engine::Error(e));
                         return (1, last_text);
                     }
@@ -1335,13 +1442,20 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                     let lead = if !px.is_empty() && step == 0 { "\n\n" } else { prefix };
                     let _ = tx.send(Engine::Text {
                         id: format!("{px}ds{step:03}"),
-                        text: format!("{lead}{}", r.text),
+                        text: format!("{lead}{}", if mem.is_some() { memory::visible(&r.text, !r.done) } else { r.text.clone() }),
                     });
                     if r.done {
                         // urwana komenda: strona jeszcze pisala (przerwa w strumieniu, karta w tle) -
                         // odczytaj odpowiedz jeszcze raz, zamiast wykonywac polowe komendy
                         let runs = !req.dry && req.agent != "plan";
                         if runs && bash_blocks(&r.text).iter().any(|c| incomplete_cmd(c)) {
+                            if rereads >= MAX_REREADS && reminders < MAX_REMINDERS {
+                                // to juz cala odpowiedz: model zle zamknal blok (np. ``` w tresci pliku)
+                                b.cancel(id);
+                                broken = true;
+                                final_text = r.text;
+                                break;
+                            }
                             if rereads >= MAX_REREADS {
                                 b.cancel(id);
                                 let _ = tx.send(Engine::Error(format!("Po {MAX_REREADS} ponownych odczytach komenda nadal jest niekompletna. Nie wykonano poleceń z tej odpowiedzi.")));
@@ -1364,9 +1478,10 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                     // karta jest, ale nie ma pola do pisania (niezalogowany, okienko zgody, captcha)
                     if let Some(d) = b.no_input_for(&chan) {
                         let msg = format!(
-                            "Karta {} jest otwarta, ale nie widze pola do pisania - zaloguj sie na stronie ({}) albo zamknij okienko, ktore je zaslania.",
+                            "Karta {} jest otwarta, ale nie widze pola do pisania - zaloguj sie na stronie ({}) albo zamknij okienko, ktore je zaslania.{}",
                             site.name,
-                            b.home_url(site)
+                            b.home_url(site),
+                            b.lock().notes.get(&chan).map(|n| format!(" [{n}]")).unwrap_or_default()
                         );
                         if d > Duration::from_secs(120) {
                             b.cancel(id);
@@ -1378,11 +1493,16 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                             let _ = tx.send(Engine::Status(msg));
                         }
                     }
+                    // rozszerzenie samo konczy po 10 min myslenia
+                    if b.page_working(&chan) {
+                        last_act = Instant::now();
+                    }
                     if last_act.elapsed() > Duration::from_secs(240) {
                         b.cancel(id);
                         let _ = tx.send(Engine::Error(format!(
-                            "Brak odpowiedzi z rozszerzenia (240 s). Sprawdz karte {}.",
-                            site.name
+                            "Brak odpowiedzi z rozszerzenia (240 s). Sprawdz karte {}{}.",
+                            site.name,
+                            if b.tab_alive(&chan) { ": jest otwarta, ale strona nic nie odpisuje" } else { ": nie odzywa sie, mogla zostac zamknieta albo uspiona" }
                         )));
                         return (1, last_text);
                     }
@@ -1391,10 +1511,26 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
         }
 
         *since += outgoing.chars().count() + final_text.chars().count();
-        last_text = final_text.clone();
+        last_text = if mem.is_some() { memory::visible(&final_text, false) } else { final_text.clone() };
 
         let cmds = bash_blocks(&final_text);
-        let dels = if req.sub || req.dry { Vec::new() } else { orchestra::delegations(&final_text) };
+        let dels = if (req.sub && !req.deleg.crew()) || req.dry { Vec::new() } else { orchestra::delegations(&final_text) };
+        // zle zapisana komenda konczylaby zadanie w polowie: raz na ture popros o poprawny zapis
+        let runs = !req.dry && req.agent != "plan";
+        let mixed = runs && cmds.iter().any(|c| mixed_with_thoughts(c));
+        if mixed && reminders >= MAX_REMINDERS {
+            let _ = tx.send(Engine::Error("Model dokleil do komendy wlasne rozumowanie. Nic nie uruchomiono.".into()));
+            return (1, last_text);
+        }
+        if broken || mixed || (runs && reminders < MAX_REMINDERS && cmds.is_empty() && dels.is_empty() && malformed_command(&last_text)) {
+            reminders += 1;
+            let _ = tx.send(Engine::Status("komenda w zlym formacie - prosze o poprawny zapis".into()));
+            outgoing = "[OCTOCODE] Nic z tej odpowiedzi nie zostalo uruchomione: polecenie nie bylo w poprawnie zamknietym bloku ```bash. Jesli chcesz je wykonac, wyslij je jeszcze raz w bloku ```bash, bez tekstu w srodku. Jesli tresc zawiera potrojne backticki, otocz caly blok czterema: ````bash ... ````. Jesli to nie bylo polecenie, dokoncz odpowiedz zwyklym tekstem.".into();
+            continue;
+        }
+        if let Some(l) = &mem {
+            memory::absorb(&final_text, l, req.agent == "plan", &format!("{px}mem{step}"), tx);
+        }
         if (cmds.is_empty() && dels.is_empty()) || req.dry {
             return (0, last_text);
         }
@@ -1425,6 +1561,12 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
         for (i, c) in cmds.iter().enumerate() {
             let tid = format!("{px}ds{step}-{i}");
             let input = json!({ "command": c });
+            // misja niczego nie publikuje sama
+            if let Some(p) = h.guard.load(Ordering::SeqCst).then(|| crate::mission::publishes(c)).flatten() {
+                let _ = tx.send(Engine::Tool { id: tid, name: "bash".into(), status: "error".into(), input, output: format!("zablokowane w misji: {p}") });
+                report.push_str(&format!("[WYNIK] Komenda nie ruszyla: misja nie moze uzywac \"{p}\". Publikacje i wdrozenie uzytkownik zrobi sam.\n"));
+                continue;
+            }
             if req.approve {
                 let decision = await_approval_locked(h, c, || {
                     let _ = tx.send(Engine::Status("czekam na zatwierdzenie komendy".into()));
@@ -1492,6 +1634,7 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                 return (0, last_text);
             }
             let label = if cmds.len() > 1 { format!(" #{}", i + 1) } else { String::new() };
+            shots.extend(crate::shots::made(&out, &[&req.cwd, &cwd]));
             let shown = if out.is_empty() { "(brak wyjscia)" } else { out.as_str() };
             report.push_str(&format!(
                 "[WYNIK{label}] (exit {rc}, cwd: {})\n```text\n{shown}\n```\n",
@@ -1500,7 +1643,7 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
         }
         if !dels.is_empty() && !cancel.load(Ordering::SeqCst) {
             // delegacje dziela anulowanie, pomijanie komend i zatwierdzanie z glowna petla
-            report.push_str(&orchestra::run_delegations(&dels, step, &deleg, &own, &cwd, tx, h));
+            report.push_str(&orchestra::delegate(&dels, step, &mut rounds, &deleg, &own, &cwd, tx, h));
             if cancel.load(Ordering::SeqCst) {
                 return (0, last_text);
             }
@@ -1520,6 +1663,28 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_mixed_with_thoughts_is_not_run() {
+        let doc = "cat > a.md <<'EOF'\nopis\nEOF\ncat a.md";
+        assert!(mixed_with_thoughts(&format!("{doc}</think>\n\n<thinking>\nNow summary.\n</thinking>Utworzylem `a.md` (plik)")));
+        assert!(!mixed_with_thoughts(doc));
+        assert!(!mixed_with_thoughts("grep -c '</think>' a.md"));
+        assert!(!mixed_with_thoughts("cat > b.md <<'EOF'\n<think>x</think>\nEOF"));
+        assert!(!mixed_with_thoughts("if true; then"));
+        assert!(incomplete_cmd("cat > OCTO.md <<") && incomplete_cmd("ls >") && !incomplete_cmd("cat a <<< x"));
+    }
+
+    #[test]
+    fn malformed_commands_are_recognised_but_never_run() {
+        for t in ["Sprawdzam:\n<bash> cat a.txt</bash>", "```bash\nls\n```\n```\ncat README.md; file x.png\n```", "```\ngit log\n```\n", "Czytam. <invoke name=\"bash\"> <parameter name=\"command\">ls</parameter> </invoke>\n"] {
+            assert!(malformed_command(t), "{t}");
+        }
+        assert!(bash_blocks("<bash>ls</bash>\n```\nls\n```").is_empty());
+        for t in ["Wynik:\n```\n100\n```", "Uruchom `ls`.", "```\nls\n```\nTo byl przyklad.", "```json\n{}\n```", "Tag <bash> bez konca", "Znacznik </invoke> zamyka wywolanie.", ""] {
+            assert!(!malformed_command(t), "{t}");
+        }
+    }
 
     #[test]
     fn parses_only_bash_blocks() {
@@ -1544,7 +1709,7 @@ mod tests {
     #[test]
     fn user_instructions_go_into_the_agent_prompt() {
         let d = Deleg {
-            extra: crate::orchestra::Extra { web: "[INSTRUKCJE UZYTKOWNIKA]\nmow po polsku".into(), oc: String::new() },
+            extra: crate::orchestra::Extra { web: "[INSTRUKCJE UZYTKOWNIKA]\nmow po polsku".into(), ..Default::default() },
             ..Default::default()
         };
         let p = build_prompt("build", "/tmp", false, &d, "qwen").unwrap();
@@ -1754,18 +1919,31 @@ mod tests {
     fn incomplete_command_after_last_reread_stops_the_whole_step() {
         let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let partial = "```bash\necho first\n```\n```bash\ncat <<'EOF'\npartial\n```";
-        let (got, events) = run_agent("build", vec![partial; MAX_REREADS + 1]);
-        assert_eq!(got.len(), MAX_REREADS + 1);
-        assert!(got[1..].iter().all(|job| job == "<<REREAD>>"));
+        let (got, events) = run_agent("build", vec![partial; (MAX_REREADS + 1) * (MAX_REMINDERS + 1)]);
+        assert_eq!(got.len(), (MAX_REREADS + 1) * (MAX_REMINDERS + 1));
+        assert_eq!(got.iter().filter(|job| *job == "<<REREAD>>").count(), MAX_REREADS * (MAX_REMINDERS + 1));
+        assert_eq!(got.iter().filter(|job| job.starts_with("[OCTOCODE]") && job.contains("````bash")).count(), MAX_REMINDERS);
         assert!(!events.iter().any(|event| matches!(event, Engine::Tool { .. })));
         assert!(events.iter().any(|event| matches!(event, Engine::Error(msg) if msg.contains("niekompletna"))));
         assert!(matches!(events.last(), Some(Engine::Done(1))));
     }
 
     #[test]
+    fn badly_closed_block_is_asked_for_again_and_then_runs() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let bad = "```bash\ncat <<'EOF'\nopis\n```";
+        let mut replies = vec![bad; MAX_REREADS + 1];
+        replies.extend(["<bash>echo zle</bash>", "```bash\necho dobrze\n```", "Gotowe."]);
+        let (got, evs) = run_agent("build", replies);
+        assert_eq!(got.iter().filter(|j| j.starts_with("[OCTOCODE]")).count(), 2);
+        assert!(got.last().unwrap().contains("dobrze") && !got.iter().any(|j| j.contains("[WYNIK") && j.contains("zle")));
+        assert!(matches!(evs.last(), Some(Engine::Done(0))));
+    }
+
+    #[test]
     fn rejects_incomplete_after_last_retry() {
         let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let (_, evs) = run_agent("build", vec!["```bash\necho 'test\n```"; MAX_REREADS+1]);
+        let (_, evs) = run_agent("build", vec!["```bash\necho 'test\n```"; (MAX_REREADS + 1) * (MAX_REMINDERS + 1)]);
         assert!(evs.iter().any(|e|matches!(e, Engine::Error(s) if s.contains("niekompletna"))));
         assert!(!evs.iter().any(|e|matches!(e, Engine::Tool { .. })));
     }
@@ -2273,6 +2451,10 @@ mod tests {
         let _ = post("/ping", Some("moz-extension://t"), r#"{"chan":"chatgpt:c4","wait":"input"}"#);
         assert!(b.no_input_for("chatgpt:c4").is_some());
         assert!(b.site_connected("chatgpt"), "karta sie melduje, wiec nie otwieramy drugiej");
+        // dlugie myslenie: karta zglasza prace strony
+        assert!(!b.page_working("chatgpt:c4") && b.tab_alive("chatgpt:c4") && !b.tab_alive("chatgpt:c5"));
+        let _ = post("/ping", Some("moz-extension://t"), r#"{"chan":"chatgpt:c4","working":true}"#);
+        assert!(b.page_working("chatgpt:c4"));
         // stary meldunek (karta zamknieta) juz sie nie liczy
         let old = Instant::now() - Duration::from_secs(60);
         b.lock().no_input.insert("chatgpt:c4".into(), (old, old));

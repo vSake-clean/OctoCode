@@ -42,7 +42,8 @@ function start(t, env) {
     child.stdin.write(JSON.stringify({ action, text, key, config, uid }) + '\n')
     return wait(pred)
   }
-  return { wait, send, close }
+  const raw = value => child.stdin.write(JSON.stringify(value) + '\n')
+  return { wait, send, close, raw }
 }
 
 test('Stan, starszy format, komendy, eksport, zmiana nazwy i usuwanie', async t => {
@@ -140,4 +141,20 @@ test('Zapis ustawień, odrzucenie akcji ze starego okna rozmowy i zachowanie mod
   assert.equal(restored.config.sub_engine, 'gemini')
   assert.equal(restored.config.web_thinking, true)
   assert.equal(restored.config.max_agents, 9)
+})
+
+test('Pytania pluginów: odpowiedź silnika, zakaz narzędzi, wyczerpany limit i nieznany silnik', async t => {
+  const f = fixture(); t.after(f.dispose)
+  const { wait, raw, close } = start(t, { ...f.env, OCTO_OPEN: '' })
+  await wait(s => s.models?.length > 0)
+  const ask = (id, engine) => { raw({ action: 'pluginAsk', id, engine, text: 'pytanie pluginu' }); return wait(x => x.reply === id) }
+  const ok = await ask('a', 'test/small')
+  assert.equal(ok.ok, true); assert.match(ok.text, /^gotowe/)
+  assert.match(fs.readFileSync(f.home + '/args', 'utf8'), /--agent\nocto-ask\n--archived\n--\npytanie pluginu/)
+  const conf = JSON.parse(fs.readFileSync(f.home + '/.local/share/octocode/ask/opencode.json', 'utf8'))
+  assert.deepEqual(conf.agent['octo-ask'].permission, { '*': 'deny' })
+  const limit = await ask('b', 'test/limit')
+  assert.deepEqual([limit.ok, limit.text], [false, 'Free usage limit reached'])
+  assert.match((await ask('c', 'nieznany')).text, /Nieznany silnik/)
+  await close()
 })

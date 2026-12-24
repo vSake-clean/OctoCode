@@ -8,9 +8,14 @@ mod chats;
 mod custom;
 mod engine;
 mod fallback;
+mod ladder;
 mod markdown;
+mod memory;
+mod mission;
 mod orchestra;
+mod shots;
 mod theme;
+mod todo;
 mod ui_chat;
 mod ui_input;
 mod ui_settings;
@@ -38,7 +43,7 @@ use ui_widgets::*;
 use util::*;
 
 /// Komendy z "/": (nazwa, argumenty, opis, czy przyjmuje argumenty).
-const SLASH: [(&str, &str, &str, bool); 32] = [
+const SLASH: [(&str, &str, &str, bool); 34] = [
     ("/loop", "[30s|5m|1h] <prompt>", "Powtarzaj zadanie w stałych odstępach lub według decyzji agenta", true),
     ("/loop stop", "", "Zatrzymaj pętlę", false),
     ("/new", "", "nowy czat (Ctrl+N)", false),
@@ -66,9 +71,11 @@ const SLASH: [(&str, &str, &str, bool); 32] = [
     ("/instrukcje", "", "aktywne pliki instrukcji (OCTO.md globalny i projektu) i sejf", false),
     ("/init", "", "agent pisze OCTO.md z instrukcjami dla tego projektu", false),
     ("/sejf", "[on|off|sciezka]", "sejf Obsidian: agenci szukaja w nim wiedzy, tworza i edytuja notatki", true),
+    ("/pamiec", "[wl|wyl|wyczysc]", "pamięć projektu w .octocode/: stan, włączenie, czyszczenie z kopią", true),
     ("/komendy", "", "Wyświetl własne komendy z plików Markdown", false),
     ("/fallback", "[on|off]", "Zmień silnik po błędzie", true),
     ("/swarm", "<cel>", "Rozdziel cel między subagentów", true),
+    ("/mission", "<co zbudować>", "Misja: plan, budowa, testy i odbiór całej aplikacji na coraz lepszych modelach", true),
     ("/agents", "[1-50]", "Ustaw liczbę równoległych subagentów", true),
     ("/attach", "<plik>", "Dołącz plik do następnej wiadomości", true),
 ];
@@ -186,6 +193,12 @@ struct Persisted {
     fb_retries: usize,
     #[serde(default = "default_streak")]
     fb_streak: usize,
+    /// pamiec projektu w .octocode/ (domyslnie wlaczona)
+    #[serde(default = "yes")]
+    memory_on: bool,
+    /// misja: drabina silnikow i limity
+    #[serde(default)]
+    mission: ladder::Settings,
     /// sejf Obsidian: wlaczony (None = gdy katalog istnieje) i sciezka ("" = ~/Projekty/Obsidian)
     #[serde(default)]
     vault_on: Option<bool>,
@@ -251,6 +264,10 @@ struct OctoApp {
     /// sejf Obsidian dla agentow
     vault_on: bool,
     vault_path: String,
+    /// pamiec projektu w .octocode/
+    memory_on: bool,
+    /// misja: drabina silnikow i limity
+    mission: ladder::Settings,
     /// lista komend "/" (wbudowane + wlasne z plikow) i kiedy ja wczytano
     slash_items: Vec<SlashItem>,
     custom_cmds: Vec<custom::Command>,
@@ -305,6 +322,7 @@ impl OctoApp {
             p.agent = "plan".into();
             p.approve = true;
             p.show_thinking = true;
+            p.memory_on = true;
             p.review_rounds = default_rounds();
             p.fb_retries = default_retries();
             p.fb_streak = default_streak();
@@ -356,6 +374,8 @@ impl OctoApp {
                 std::path::Path::new(&v).is_dir()
             }),
             vault_path: if p.vault_path.is_empty() { default_vault() } else { p.vault_path },
+            memory_on: p.memory_on,
+            mission: p.mission.clamped(),
             slash_items: slash_items(&[]),
             custom_cmds: Vec::new(),
             cmds_at: Instant::now(),
@@ -434,6 +454,7 @@ impl OctoApp {
                 fail_streak: self.fb_streak,
             },
             vault: self.vault_on.then(|| self.vault_path.clone()),
+            memory: self.memory_on,
         }
     }
 
@@ -475,9 +496,50 @@ impl OctoApp {
             fb_retries: self.fb_retries,
             fb_streak: self.fb_streak,
             vault_on: Some(self.vault_on),
+            memory_on: self.memory_on,
+            mission: self.mission.clone(),
             vault_path: self.vault_path.clone(),
         };
         save_state(&p);
+    }
+
+    /// Wlacza lub wylacza pamiec projektu. Trwajace rozmowy dostana instrukcje od nowa przy nastepnej wiadomosci.
+    fn set_memory(&mut self, on: bool) {
+        if self.memory_on != on {
+            self.memory_on = on;
+            for c in &mut self.convs {
+                c.ds_primed = None;
+                c.mem_primed = false;
+            }
+        }
+    }
+
+    /// /pamiec [wl|wyl|wyczysc [tak]]
+    fn memory_cmd(&mut self, arg: &str) {
+        let root = memory::project_root(&self.cur().cwd);
+        let arg = arg.to_lowercase();
+        let on = match arg.as_str() {
+            "wl" | "wł" | "on" => true,
+            "wyl" | "wył" | "off" => false,
+            _ => self.memory_on,
+        };
+        self.set_memory(on);
+        self.persist();
+        let msg = match (arg.split_whitespace().collect::<Vec<_>>().as_slice(), &root) {
+            ([] | ["wl" | "wł" | "on" | "wyl" | "wył" | "off"], _) => memory::summary(root.as_deref(), on),
+            (["wyczysc" | "wyczyść", ..], None) => "ten katalog nie jest projektem, nie ma tu pamieci".into(),
+            (["wyczysc" | "wyczyść"], _) => "to usunie z pamieci wszystkie wpisy tego projektu (kopia zostanie w .octocode/). Potwierdz: /pamiec wyczysc tak".into(),
+            (["wyczysc" | "wyczyść", "tak"], Some(r)) => match memory::clear(r) {
+                Ok(Some(d)) => format!("pamiec wyczyszczona, kopia: {}", custom::tilde(&d)),
+                Ok(None) => "pamiec projektu jest pusta".into(),
+                Err(e) => {
+                    self.cur_mut().err_banner = Some(format!("nie wyczyszczono pamieci: {e}"));
+                    return;
+                }
+            },
+            _ => "uzycie: /pamiec [wl|wyl|wyczysc]".into(),
+        };
+        self.say(msg);
     }
 
     /// Ustawienia aktywnej rozmowy staja sie domyslnymi dla nowych.
@@ -935,6 +997,8 @@ impl OctoApp {
                 };
                 self.say(msg);
             }
+            "/pamiec" => self.memory_cmd(arg),
+            "/mission" | "/misja" => self.mission_cmd(arg),
             "/komendy" => {
                 self.reload_commands();
                 let dirs: Vec<String> =

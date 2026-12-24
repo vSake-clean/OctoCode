@@ -106,25 +106,39 @@
       }
       selectAll(el);
     }
-    const dt = new DataTransfer();
-    dt.setData("text/plain", text);
-    const ev = new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true });
-    el.dispatchEvent(ev);
-    await sleep(300);
-    // edytor nie obsluzyl wklejenia: wpisz linia po linii (insertText gubi znaki nowej linii)
-    if (!ev.defaultPrevented && norm(el.innerText) !== norm(text)) {
+    // Firefox: DataTransfer z content scriptu jest dla edytora strony pusty, wiec tworzymy go
+    // w swiecie strony (wrappedJSObject). Sam tekst, zadnego kodu strony nie wykonujemy.
+    const W = window.wrappedJSObject || window;
+    try {
+      const dt = new W.DataTransfer();
+      dt.setData("text/plain", text);
+      const o = new W.Object();
+      o.clipboardData = dt; o.bubbles = true; o.cancelable = true;
+      el.dispatchEvent(new W.ClipboardEvent("paste", o));
+    } catch (e) {}
+    for (let i = 0; i < 10 && !typed(el, text); i++) await sleep(150);
+    // edytor nie przyjal wklejenia: wpisz linia po linii (insertText gubi znaki nowej linii)
+    if (!typed(el, text)) {
       selectAll(el);
       document.execCommand("delete");
       text.split("\n").forEach((line, i) => {
         if (i) document.execCommand("insertParagraph");
         if (line) document.execCommand("insertText", false, line);
       });
-      await sleep(200);
+      await sleep(300);
     }
   }
 
   const isField = (el) => el.tagName === "TEXTAREA" || el.tagName === "INPUT";
   const readInput = (el) => (isField(el) ? el.value : el.innerText || "");
+  // Czy w polu jest nasz tekst. Edytory zamieniaja Markdown na formatowanie (znikaja myslniki, numery
+  // i ploty kodu), wiec w contenteditable porownujemy bez znakow skladni.
+  const bare = (s) => (s || "").replace(/^[ \t]*\d+[.)][ \t]+/gm, "").replace(/[\s#*`_>|~\[\]()!:.,\u200b\ufeff-]/g, "");
+  function typed(el, text) {
+    const now = readInput(el);
+    if (norm(now) === norm(text)) return true;
+    return !isField(el) && !!bare(text) && bare(now) === bare(text);
+  }
   const setInput = (el, text) => (isField(el) ? setTextarea(el, text) : setEditable(el, text));
 
   // wysylka: na zmiane przycisk "wyslij" (gdy jest aktywny) i Enter
@@ -156,9 +170,9 @@
   }
 
   window.OCTO = {
-    continuation,
+    continuation, answerAfterSent, isMine, accepts, settleMs, fenceCode, orderOf,
     sleep, visible, $, $$, label, disabled, isOn, click, pressEnter, escape, findButton, toggleByText,
-    setTextarea, setEditable, setInput, readInput, submitWith, codeText, toMarkdown,
+    setTextarea, setEditable, setInput, readInput, typed, submitWith, codeText, toMarkdown,
   };
 
   // brakujace pola adaptera
@@ -183,38 +197,62 @@
   };
   setStatus("czekam na stronę");
 
+  let field = null, since = 0;
   async function waitForInput(ms) {
     const t0 = Date.now();
     while (Date.now() - t0 < ms) {
-      if (document.readyState === "complete" && A.findInput()) return true;
+      // Ciezkie strony potrafia minutami zostawac w "interactive", choc pole dawno dziala:
+      // wystarczy, ze to samo pole stoi 2,5 s.
+      const el = document.readyState === "loading" ? null : A.findInput();
+      if (el && document.readyState === "complete") return true;
+      if (el !== field) { field = el; since = Date.now(); }
+      else if (el && Date.now() - since > 2500) return true;
       await sleep(300);
     }
     return false;
+  }
+
+  function accepts(list, f) {
+    const all = (list || "").toLowerCase().split(",").map((t) => t.trim()).filter(Boolean);
+    const mime = (f.mime || "").toLowerCase(), name = (f.name || "").toLowerCase();
+    return !all.length || all.some((t) => t === "*/*" || t === "*" || (t[0] === "." ? name.endsWith(t) : t.endsWith("/*") ? mime.startsWith(t.slice(0, -1)) : mime === t));
   }
 
   // Wgrywa zalaczniki (obrazy, PDF...) do czatu: przez ukryte pole pliku, a w razie braku
   // przez zdarzenie drop / paste na polu tekstowym.
   async function attachFiles(files) {
     if (!files || !files.length) return;
-    const dt = new DataTransfer();
+    // Pliki i schowek tworzymy w swiecie strony: obiektow z content scriptu Firefox jej nie pokazuje.
+    const W = window.wrappedJSObject || window;
+    const give = (v) => (typeof cloneInto === "function" ? cloneInto(v, window) : v);
+    const dt = new W.DataTransfer();
     for (const f of files) {
       const bin = atob(f.b64);
       const u8 = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-      dt.items.add(new File([u8], f.name, { type: f.mime || "application/octet-stream" }));
+      dt.items.add(new W.File(give([u8]), f.name, give({ type: f.mime || "application/octet-stream" })));
     }
-    const input = [].concat(A.fileInput || []).map((s) => document.querySelector(s)).find(Boolean);
+    const event = (type, make, key) => {
+      const o = new W.Object();
+      o[key] = dt; o.bubbles = true; o.cancelable = true;
+      return new make(type, o);
+    };
+    // strony miewaja osobne pola na obrazy i dokumenty: bierzemy pierwsze, ktore przyjmuje te pliki
+    // (Gemini dodaje je dopiero kilka sekund po polu tekstowym)
+    const find = () => [].concat(A.fileInput || []).flatMap((s) => $$(s)).find((n) => files.every((f) => accepts(n.accept, f)));
+    let input = find();
+    for (let i = 0; !input && i < 24; i++) { await sleep(500); input = find(); }
     if (input) {
-      input.files = dt.files;
+      (input.wrappedJSObject || input).files = dt.files;
       input.dispatchEvent(new Event("change", { bubbles: true }));
     } else {
       const ta = A.findInput();
       const target = (ta && (ta.closest("form,div") || ta)) || document.body;
       try {
-        target.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+        for (const t of ["dragenter", "dragover", "drop"]) target.dispatchEvent(event(t, W.DragEvent, "dataTransfer"));
       } catch (e) {}
       try {
-        if (ta) ta.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+        if (ta) ta.dispatchEvent(event("paste", W.ClipboardEvent, "clipboardData"));
       } catch (e) {}
     }
     await sleep(2500 + 1500 * files.length); // czas na wgranie; Enter i tak ponawiamy, gdy wysylka jest zablokowana
@@ -251,15 +289,30 @@
 
   // Wpisuje wiadomość i sprawdza, czy poszła (pole czyści się po wysłaniu); ponawia wysyłkę.
   // Przełącznik myślenia ustawia po pierwszym wpisaniu (Qwen pokazuje go dopiero przy tekście).
+  // Karta w tle prawie nie dostaje klatek (Firefox) i czesc stron nie wysyla w niej wiadomosci.
+  // Wtedy tlo rozszerzenia pokazuje te karte na czas wysylki i wraca do poprzedniej.
   async function sendToChat(text, files, thinking) {
+    const stage = { on: false };
+    try {
+      return await trySend(text, files, thinking, stage);
+    } finally {
+      if (stage.on) await bg("/__hide", {});
+    }
+  }
+  async function trySend(text, files, thinking, stage) {
     if (!(await waitForInput(30000))) return false;
     if (performance.now() < 4000) await sleep(4000 - performance.now()); // czas na hydrację strony
     await attachFiles(files);
     let thinkDone = thinking === null || thinking === undefined || !A.setThinking;
     for (let attempt = 0; attempt < (files && files.length ? 20 : 6); attempt++) {
+      if (attempt && document.hidden && !stage.on) {
+        stage.on = true;
+        await bg("/__show", {});
+        await sleep(600);
+      }
       let el = A.findInput();
       if (!el) { await sleep(500); continue; }
-      if (norm(readInput(el)) !== norm(text)) {
+      if (!typed(el, text)) {
         await A.setText(el, text);
         await sleep(400);
       }
@@ -271,26 +324,43 @@
         await sleep(400);
         el = A.findInput(); // menu mogło zabrać fokus albo przerysować pole
         if (!el) continue;
-        if (norm(readInput(el)) !== norm(text)) {
+        if (!typed(el, text)) {
           await A.setText(el, text);
           await sleep(400);
         }
       }
-      // puste pole mimo wpisania: strona zamienila dlugi tekst na zalacznik; wysylamy bez sprawdzania
-      const had = norm(readInput(el)) !== "";
+      // Puste pole mimo wpisania: strona zamienila dlugi tekst na zalacznik albo go nie przyjela.
+      // Za wyslane uznajemy to tylko, gdy strona pokazala nowa rozmowe, nigdy na slowo.
+      const had = norm(readInput(el)) !== "", count = nodes().length, at = location.href;
       await A.submit(el, attempt);
       await sleep(1500);
       const cur = A.findInput();
-      if (!had || !el.isConnected || !cur || readInput(cur).trim() === "") return true; // wysłane
+      const cleared = !cur || readInput(cur).trim() === "";
+      if (had && cleared) return true; // wysłane
+      for (let i = 0; !had && i < 8; i++) {
+        let gen = false;
+        try { gen = A.isGenerating() === true; } catch (e) {}
+        if (gen || nodes().length > count || (location.href !== at && A.chatUrlRe.test(location.href))) return true;
+        await sleep(500);
+      }
       if (rateLimited()) return "rate"; // nie ponawiaj wysyłki - to tylko pogorszy limit
       if (loginWall()) return "login";
     }
     return false;
   }
 
+  // Naglowek bloku zlecenia ma dwa slowa (```subagent qwen, ```ask opencode/model): strona pokazuje go
+  // w pasku bloku albo w klasach. Zwraca "" dla zwyklego jezyka.
+  const ORDER = /^(subagent|ask)(?:[ \t]+([\w.:\/#-]{1,80}))?$/i;
+  const ENGINE = /^(opencode|deepseek|qwen|zai|chatgpt|kimi|claude|gemini)$|\//i;
+  function orderOf(text) {
+    const m = (text || "").trim().match(ORDER);
+    return m ? m[1].toLowerCase() + (m[2] && ENGINE.test(m[2]) ? " " + m[2] : "") : "";
+  }
+
   function fenceCode(lang, code) {
     code = code.replace(/\n$/, "");
-    if (!/^[\w+#.-]{1,20}$/.test(lang)) lang = "";
+    if (!/^[\w+#.-]{1,20}$/.test(lang)) lang = orderOf(lang);
     // plot dluzszy niz najdluzszy ciag ``` w kodzie (np. markdown wpisywany do pliku)
     const run = Math.max(2, ...(code.match(/^[ \t]*`+/gm) || []).map((m) => m.trim().length));
     const f = "`".repeat(run + 1);
@@ -299,9 +369,12 @@
 
   function fence(box, pre) {
     let code = codeText(pre).replace(/\n$/, "");
-    let lang = ((pre.querySelector("code")?.className || "").match(/language-([\w+-]+)/) || [])[1] || "";
+    const css = pre.querySelector("code")?.className || "";
+    let lang = (css.match(/language-([\w+-]+)/) || [])[1] || "";
+    const first = (box.innerText || "").trim().split("\n")[0].trim().toLowerCase();
+    const order = orderOf(first) || orderOf((css.match(/language-((?:subagent|ask)(?:\s+[\w.:\/#-]+)?)/i) || [])[1]);
+    if (order && (!lang || /^(subagent|ask)$/i.test(lang))) lang = order;
     if (!lang) {
-      const first = (box.innerText || "").trim().split("\n")[0].trim().toLowerCase();
       if (/^[a-z0-9+#-]{1,15}$/.test(first)) lang = first;
     }
     const lines = code.split("\n");
@@ -403,8 +476,8 @@
 
   function toMarkdown(el) {
     try {
-      const md = Array.from(el.childNodes).map(blk).filter(Boolean).join("\n\n");
-      return md || el.innerText;
+      const md = Array.from(el.childNodes).map(blk).filter(Boolean).join("\n\n") || el.innerText;
+      return A.clean ? A.clean(md) : md;
     } catch (e) {
       return el.innerText;
     }
@@ -418,7 +491,11 @@
   // Ile tekst musi stac bez zmian, zeby uznac odpowiedz za skonczona. Odpowiedz konczaca sie
   // blokiem kodu czesto jest jeszcze pisana (strona dopisuje kod partiami, karta w tle rysuje
   // rzadziej), a urwana komenda wykonalaby sie w polowie - wtedy czekamy dluzej.
-  function settleMs(md, reread) {
+  // fin: strona sama mowi, czy skonczyla (true/false), null = nie wiadomo. Znakowi "jeszcze pisze"
+  // wierzymy dlugo dopiero wtedy, gdy na tej stronie widzielismy juz znak konca (known).
+  function settleMs(md, reread, fin = null, known = false) {
+    if (fin === true && !unclosedFence(md)) return 2500;
+    if (fin === false) return known ? 90000 : 25000;
     if (unclosedFence(md)) return 20000;
     const endsWithCode = /^[ \t]*`{3,}[ \t]*$/.test(md.trimEnd().split("\n").pop() || "");
     if (reread) return 10000;
@@ -443,9 +520,65 @@
     return p.length >= 20 && sentPlain.startsWith(p.slice(0, 200));
   }
 
+  // Odpowiedz bez znajomosci selektorow strony: najblizszy blok po ostatnim dymku z nasza wiadomoscia.
+  let sentText = "";
+  // Dymek z nasza wiadomoscia: strona potrafi dolozyc wlasne napisy (np. „Kopiuj” przy kodzie) albo
+  // skrocic dlugi tekst, wiec dla dluzszych wystarcza ten sam poczatek i zblizona dlugosc.
+  function isMine(shown, sent) {
+    const p = plain(shown), want = plain(sent);
+    if (p === want) return true;
+    if (p.length < 20 || p.slice(0, 5) !== want.slice(0, 5) || p.length < want.length * 0.6 || p.length > want.length * 1.4 + 20) return false;
+    const words = (t) => new Set((t || "").toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+    const here = words(shown), mine = [...words(sent)];
+    return mine.filter((w) => here.has(w)).length >= mine.length * 0.6;
+  }
+  function answerAfterSent() {
+    const want = plain(sentText), root = document.querySelector("main, [role='main']") || document.body;
+    if (want.length < 3 || !root) return [];
+    const input = A.findInput();
+    const mine = $$("div, p, span, article, section, li", root).filter((e) =>
+      !e.closest("nav, aside, form, [contenteditable='true'], textarea") && !(input && e.contains(input)) && visible(e) && isMine(e.innerText, sentText));
+    let e = mine[mine.length - 1];
+    for (let i = 0; e && e !== root && i < 14; i++, e = e.parentElement) {
+      for (let n = e.nextElementSibling; n; n = n.nextElementSibling) {
+        if (input && n.contains(input)) return [];
+        if (visible(n) && !n.matches("button, form, nav, aside") && plain(n.innerText) && !$$("button", n).some((b) => plain(b.innerText) === plain(n.innerText))) return [n];
+      }
+    }
+    return [];
+  }
+  // Uklad wokol naszej wiadomosci do diagnostyki: nazwy znacznikow i atrybutow, bez tresci rozmowy.
+  function outline() {
+    const [a] = answerAfterSent();
+    const tag = (e) => e.tagName.toLowerCase() + [...e.attributes].map((x) => /^(data-(testid|turn|message-\w+|role)|role)$/.test(x.name)
+      ? `[${x.name}=${x.value.slice(0, 24)}]` : /^data-/.test(x.name) ? `[${x.name}]` : "").join("").slice(0, 160) + (typeof e.className === "string" && e.className ? "." + e.className.trim().split(/\s+/).slice(0, 4).join(".").slice(0, 80) : "");
+    const up = [];
+    for (let e = a; e && e !== document.body && up.length < 7; e = e.parentElement) up.push(tag(e));
+    return a ? `, uklad=${up.join(" < ")} | w srodku: ${$$("*", a).slice(0, 8).map(tag).join(" ")}` : ", uklad=nie znaleziono naszej wiadomosci";
+  }
+
   // Tylko widoczne odpowiedzi: strony trzymają w DOM ukryte kopie rozmowy (szablony, odzysk po
   // nawigacji), a ostatni ukryty węzeł zatrzymałby czekanie na pustym tekście.
   const nodes = () => A.messageNodes().filter((n) => visible(n) && !n.closest("[inert], [data-assistant-revoked], [data-conversation-recovery]"));
+
+  // Co widac zamiast pola: okno, komunikat albo sprawdzanie przegladarki. Tylko napisy samej strony.
+  function pageNote() {
+    const out = [`stan=${document.readyState}${document.hidden ? ", karta w tle" : ""}`];
+    if (/^(just a moment|chwileczk|attention required)/i.test(document.title) ||
+      document.querySelector("#challenge-form, #challenge-running, iframe[src*='challenges.cloudflare.com'], iframe[src*='captcha']")) out.push("strona sprawdza, czy to człowiek");
+    for (const e of $$('[role="dialog"], dialog[open], [role="alert"], [class*="toast"], [class*="notification-notice"]')) {
+      const t = visible(e) && !pill.contains(e) ? (e.innerText || "").replace(/\s+/g, " ").trim() : "";
+      if (t && out.length < 5) out.push("okno: " + t.slice(0, 140));
+    }
+    return ", " + out.join("; ");
+  }
+
+  // Dlaczego nie ma pola: czy strona w ogole sie narysowala i czy pola istnieja, ale sa ukryte.
+  function fieldNote() {
+    const f = $$("textarea, [contenteditable='true']").filter((e) => !pill.contains(e));
+    const b = document.body;
+    return `; pola=${f.length} (widoczne ${f.filter(visible).length}), tekst=${b ? b.innerText.length : 0} zn., elementy=${$$("*").length}, od startu=${Math.round(performance.now() / 1000)} s`;
+  }
 
   // Krótki opis strony do komunikatów błędów: które selektory adaptera coś znajdują.
   function diag() {
@@ -455,7 +588,7 @@
     let all = "?", shown = "?", field = "brak";
     try { all = A.messageNodes().length; shown = nodes().length; } catch (e) {}
     try { const el = A.findInput(); if (el) field = el.tagName.toLowerCase() + "(" + readInput(el).length + " zn.)"; } catch (e) {}
-    return ` [diagnostyka ${A.key} v${browser.runtime.getManifest().version}: ${location.pathname}, pole=${field}, odpowiedzi=${shown}/${all}, ${JSON.stringify(probe)}]`;
+    return ` [diagnostyka ${A.key} v${browser.runtime.getManifest().version}: ${location.pathname}, pole=${field}, odpowiedzi=${shown}/${all}, ${JSON.stringify(probe)}${pageNote()}${sentText ? outline() : ""}]`;
   }
 
   async function handle(job) {
@@ -488,6 +621,7 @@
     const beforeText = beforeEl ? beforeEl.innerText : "";
     const rlBefore = rateLimited(); // stary komunikat o limicie nie moze wywolac ponownej wysylki
     const sentPlain = plain(job.text);
+    if (!reread) sentText = job.text;
     const tooMany = () => bg("/reply", { id: job.id, text: "", done: true,
       error: `${A.name}: limit wiadomosci (za czesto) - za duzo prob. Zmniejsz liczbe subagentow (/agents) i sprobuj pozniej.` });
     setStatus(reread ? "czytam odpowiedź jeszcze raz..." : "wysyłam...");
@@ -509,10 +643,13 @@
       await bg("/reply", { id: job.id, text: "", done: true, error: `Nie znaleziono pola tekstowego ${A.name} albo wiadomość nie chciała się wysłać (zalogowany?)` + diag() });
       return;
     }
-    let t0 = Date.now(), genAt = 0;
+    let t0 = Date.now(), genAt = 0, toldAt = 0;
     let continued = "", continuationAt = 0, continuations = 0, prefix = "";
     let resumedNode = null;
-    let last = null, stableSince = Date.now();
+    let last = null, stableSince = Date.now(), finishedKnown = false;
+    try {
+      finishedKnown = !!A.finished && nodes().slice(0, -1).some((n) => A.finished(n) === true);
+    } catch (e) {}
     for (;;) {
       await sleep(700);
       const all = nodes();
@@ -547,6 +684,10 @@
         if (loginWall()) {
           await bg("/reply", { id: job.id, text: "", done: true, error: loginError() });
           return;
+        }
+        if (gen && Date.now() - toldAt > 8000) {
+          toldAt = Date.now();
+          bg("/ping", { working: true });
         }
         setStatus(gen ? `${A.name} pracuje (${s} s)` : `czekam na ${A.name} (${s} s)`);
         // 120 s bez odpowiedzi; gdy strona pokazuje, ze generuje (dlugie myslenie), do 10 min
@@ -594,7 +735,15 @@
           click(more);
           continue;
         }
-        if (stable > settleMs(text, reread) && (!gen || stable > 90000)) {
+        let fin = null;
+        try {
+          if (A.finished) fin = A.finished(el);
+        } catch (e) {}
+        if (fin === false && Date.now() - toldAt > 8000) {
+          toldAt = Date.now();
+          bg("/ping", { working: true });
+        }
+        if (stable > settleMs(text, reread, fin, finishedKnown) && (!gen || stable > 90000)) {
           await bg("/reply", { id: job.id, text, done: true, url: location.href });
           setStatus("połączono");
           return;
@@ -608,7 +757,7 @@
   (async function loop() {
     const t0 = Date.now();
     while (!(await waitForInput(5000))) {
-      bg("/ping", { wait: "input" });
+      bg("/ping", { wait: "input", note: "/" + location.pathname.split("/")[1] + pageNote() + fieldNote() });
       if (Date.now() - t0 > 10000) setStatus("nie widzę pola do pisania - zaloguj się albo zamknij okienko");
     }
     // heartbeat: OctoCode wie, ze karta zyje, nawet gdy czekamy na dluga odpowiedz

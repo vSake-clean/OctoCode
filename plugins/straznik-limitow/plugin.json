@@ -1,0 +1,15 @@
+{
+  "api": 1,
+  "id": "straznik-limitow",
+  "name": "Strażnik limitów",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "Clock",
+  "category": "AI",
+  "description": "Pokazuje zużycie limitów Codexa, godzinę odnowienia i powiadamia, gdy znowu można pracować.",
+  "main": "main.cjs",
+  "permissions": [
+    "sessions",
+    "notify"
+  ]
+}

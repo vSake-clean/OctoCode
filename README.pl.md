@@ -27,6 +27,10 @@ git clone https://github.com/vSake-clean/OctoCode.git && cd OctoCode && ./run.sh
 | Nowe zadanie | Ustawienia |
 | --- | --- |
 | ![Nowe zadanie](docs/screenshots/start.png) | ![Ustawienia](docs/screenshots/settings.png) |
+| Misja | Pluginy |
+| ![Misja](docs/screenshots/mission.png) | ![Pluginy](docs/screenshots/plugins.png) |
+| Jasny motyw | Scenki Octo |
+| ![Jasny motyw](docs/screenshots/light.png) | ![Scenki Octo](docs/screenshots/octo.png) |
 
 <img src="docs/screenshots/narrow.png" width="370" alt="Wąskie okno">
 
@@ -43,13 +47,31 @@ W katalogu projektu uruchom `./run.sh`. Za pierwszym razem skrypt instaluje zale
 | `./build.sh` | Buduje obie części bez otwierania okna |
 | `./install-desktop.sh` | Dodaje skrót OctoCode w menu i na pulpicie |
 | `./test.sh` | Buduje, sprawdza paczkę rozszerzenia i uruchamia testy Rust, Node i React |
-| `npm run screenshots` | W sesji graficznej otwiera projekt testowy i zapisuje obrazy PNG w `docs/` |
+| `npm run screenshots` | W sesji graficznej otwiera projekt testowy i zapisuje obrazy PNG w `docs/screenshots/` |
 
 Obie wersje korzystają z tych samych rozmów i portu mostu. Zamknij poprzednią przed zmianą interfejsu. Przy pierwszym starcie bez zapisanego stanu wybrany jest agent plan i pytanie o zgodę na polecenia WWW. W istniejącym profilu obowiązują zapisane ustawienia.
 
 ## Okno
 
-Po lewej są otwarte zadania i historia. Znacznik `ds ·` oznacza DeepSeek. Licznik przy sesjach z aktywnego katalogu pokazuje wspólny stan Git tego projektu. W środku rozwiń wiersz narzędzia, żeby zobaczyć jego wejście i log. Z prawej panel „Zmiany” pokazuje różnicę względem HEAD oraz nowe pliki. Podgląd obejmuje do 60 plików i skraca długie różnice. Przy szerokości poniżej 1040 px zmiany wysuwają się z prawej, a poniżej 740 px lista sesji z lewej. Najedź na ikonę SVG, aby zobaczyć opis.
+Po lewej są otwarte zadania i historia. Znacznik `ds` oznacza DeepSeek. Motyw jasny, ciemny lub systemowy wybierzesz w ustawieniach. W środku rozwiń wiersz narzędzia, żeby zobaczyć jego wejście i log. Z prawej panel „Zmiany” pokazuje różnicę względem HEAD oraz nowe pliki. Podgląd obejmuje do 60 plików i skraca długie różnice. Przy szerokości poniżej 1040 px zmiany wysuwają się z prawej, a poniżej 740 px lista sesji z lewej. Najedź na ikonę SVG, aby zobaczyć opis.
+
+## Octo
+
+Ośmiorniczka ma 80 scenek: praca, komendy, morze, pogoda, zabawa, kosmos, święta i nastroje. Stoi pod ostatnią wiadomością i podczas pracy agenta gra jedną po drugiej: najpierw dobraną do wykonywanej komendy, potem inne. Przy `git merge` łączy gałęzie, przy `git push` wypycha paczki do chmury, przy `npm install` rozpakowuje pudełko, a łańcuch `commit && push` odgrywa po kolei. Konflikt i oblane testy mają własne scenki. Komenda czekająca na zgodę niczego nie uruchamia. Między zadaniami robi dłuższe przerwy i zagląda do kalendarza. Scenki płynnie przechodzą jedna w drugą. Kliknięcie odpala losową. Częstość i wszystkie animacje ustawisz w **Ustawienia → Wygląd**.
+
+![Galeria scenek Octo](docs/screenshots/octo.png)
+
+## Pluginy
+
+W **Pluginy** instalujesz, wyłączasz i usuwasz dodatki: wbudowane albo z własnego folderu. Pierwszy to **Nadzorca Codex**. DeepSeek czyta wybraną sesję Codex z aplikacji ChatGPT i pisze do niej, aż spełni Twoje instrukcje. Zawraca ją na temat, wznawia pracę po odnowieniu limitu i może pisać cyklicznie, na przykład co 300 minut. Po odmowie wysyła najwyżej dwa rzeczowe wyjaśnienia, potem pyta Ciebie.
+
+W katalogu są 22 pluginy w działach AI, Kod, Praca i System, między innymi recenzent zmian, rada modeli, kolejka zadań, strażnik testów, skaner sekretów i statystyki.
+
+![Lista pluginów z wyszukiwarką i działami](docs/screenshots/plugins.png)
+
+**Kronikarz Obsidian** po zakończeniu sesji prosi DeepSeeka o streszczenie i zapisuje notatkę w sejfie, z odnośnikiem w notatce dziennej.
+
+Instrukcje obu pluginów i opis tworzenia własnych: [plugins/README.md](plugins/README.md).
 
 ## Silniki
 
@@ -143,6 +165,52 @@ Utworz notatke o: $ARGUMENTS
 
 W treści działają `$ARGUMENTS` oraz `$1`…`$9`. Gdy treść ich nie zawiera, argumenty są doklejane na końcu. `/komendy` pokazuje katalogi i listę.
 
+## Misja (`/mission`)
+
+`/mission <co zbudować>` prowadzi pracę od celu do sprawdzonej aplikacji. Silnik układa plan, a OctoCode pilnuje kolejności, plików i limitów oraz sam uruchamia komendy sprawdzające.
+
+![Panel misji: postęp, etapy, aktywni agenci i nieudana próba przekazana mocniejszemu modelowi](docs/screenshots/mission.png)
+
+- **Dobór silników**: podstawę robią najsłabsze silniki, dalsze etapy coraz mocniejsze, a recenzję i wykończenie najmocniejszy dostępny. Zadanie, które nie przeszło sprawdzenia, dostaje silnik z wyższego poziomu. Silnik z wyczerpanym limitem wypada z przebiegu.
+- **Poziomy** ustawisz w zakładce „Misja”. Domyślny podział to wybór autorów, nie zmierzony ranking. Modele płatne obciążają Twoje konto, więc te, których misja ma nie ruszać, wpisz w „Nie używaj w misji”.
+- **Równoległość**: zadania na różnych plikach idą naraz, do limitu agentów z ustawień.
+- **Pomoc innych modeli**: agent zadania, np. DeepSeek, może sam zapytać inny model albo oddać mu część pracy na plikach swojego zadania. Wezwani są widoczni pod zadaniem. Najwyżej 4 rundy po 4 zlecenia, tylko silniki z listy misji.
+- **Koniec**: misja jest gotowa dopiero, gdy wszystkie komendy sprawdzające przejdą. Jeśli którejś nie uruchomiono, panel pokaże „Bez pełnego sprawdzenia”.
+- **Sterowanie**: przyciski Pauza, Raport i Zatrzymaj albo `/mission pauza`, `wznow`, `stop`, `raport`. Po zamknięciu programu misja czeka na wznowienie. Raport trafia do `.octocode/raport-misji.md`.
+- **Wydanie**: misja kończy się gotową aplikacją na dysku i na życzenie paczką `tar.gz`. Znane komendy publikujące, np. `git push` i `npm publish`, są blokowane. To zabezpieczenie przed pomyłką modelu, nie piaskownica.
+
+Misja nie działa w katalogu domowym. W trybie plan tylko układa plan.
+
+### Zdjęcia robione przez agentów
+
+Agent może sfotografować to, co buduje, albo podaną stronę: `bin/octo-zdjecie <adres | plik>`, z opcjami `--telefon`, `--cala`, `--szer`, `--wys` i `--czekaj`. Obrazy trafiają do `.octocode/zdjecia`, poza Gitem, i widać je w rozmowie. ChatGPT, Claude, Gemini, Qwen i Kimi dostają obraz do obejrzenia. DeepSeek i Z.ai dostają opis: wymiary, wystającą treść, błędy konsoli i widoczny tekst, a zdjęcie mogą pokazać innemu modelowi. Narzędzie działa bez okna i bez Twoich ciasteczek, więc nie zobaczy stron za logowaniem ani pulpitu.
+
+### Lista zadań w rozmowie
+
+Przy pracy na trzy lub więcej kroków model prowadzi listę zadań, którą widać nad polem wiadomości. Działa na wszystkich silnikach, także w trybie plan.
+
+## Pamięć projektu
+
+Każdy projekt ma własną pamięć w `<katalog roboczy>/.octocode/`, więc nowa rozmowa na dowolnym silniku wie, na czym stanęła praca.
+
+| plik | co trzyma |
+|---|---|
+| `progress.md` | co zostało do zrobienia |
+| `preferences.md` | jak lubisz pracować |
+| `memory.md` | jak działa projekt, jak uruchomić aplikację i testy |
+| `decisions.md` | Twoje decyzje i ich powody |
+| `known-errors.md` | błędy, naprawy i nieudane próby |
+| `architecture.md` | główne części projektu |
+
+- Agent zapisuje sam, bez pytania o zgodę. W czacie widać wtedy wiersz `memory` z nazwą pliku. Folder powstaje przy pierwszym zapisie.
+- Pliki możesz edytować. Agent tylko do nich dopisuje. W `progress.md` podmienia własną listę między znacznikami `octo`, a Twoje wiersze zostawia i co najwyżej odhacza.
+- Tryb plan niczego nie zapisuje, a subagenci tylko czytają. Katalog domowy i `/` nie mają pamięci.
+- Typowe klucze i hasła są wycinane przed zapisem i przed wysłaniem do modelu. Nietypowy sekret może przejść.
+- Do promptu trafia najwyżej około 12 KB notatek, a jeden plik może mieć 64 KB. Notatki czyta model, z którym rozmawiasz, także ten na stronie WWW.
+- OctoCode nie zmienia `.gitignore`. Jeśli nie chcesz mieć notatek w repozytorium, dopisz `.octocode/*.md` i `.octocode/kopia-*/`.
+
+`/pamiec` pokazuje stan, `/pamiec wl` i `/pamiec wyl` przełączają pamięć, a `/pamiec wyczysc` po potwierdzeniu przenosi notatki do kopii. To samo jest w ⚙ → Pamięć.
+
 ## Sejf Obsidian
 
 Gdy sejf jest włączony (domyślnie `~/Projekty/Obsidian`), każdy agent dostaje zasady pracy z nim:
@@ -174,6 +242,8 @@ Wpisz `/`, a nad polem pojawi się lista (filtruje się w trakcie pisania). Strz
 | `/swarm <cel>`, `/agents [1-50]` | rój subagentów, limit równoległych |
 | `/fallback [on\|off]` | automatyczna zmiana silnika |
 | `/instrukcje`, `/init` | pliki instrukcji, nowe OCTO.md |
+| `/mission <cel>`, `/mission [pauza\|wznow\|stop\|raport]` | misja od celu do sprawdzonej aplikacji |
+| `/pamiec [wl\|wyl\|wyczysc]` | pamięć projektu |
 | `/komendy` | własne komendy |
 | `/sejf [on\|off\|ścieżka]` | sejf Obsidian |
 | `/loop [30s\|5m\|1h] <prompt>`, `/loop stop` | pętla cykliczna |
@@ -209,6 +279,9 @@ Obrazy, PDF i pliki Office do 8 MB rozszerzenie wgrywa do czatu na stronie.
 | Ctrl+PageUp / PageDown | poprzednia / następna rozmowa |
 | Ctrl+B | zwiń / pokaż panel boczny |
 | Ctrl+K | szukaj sesji |
+| Ctrl+P | paleta poleceń: sesje, pluginy, silniki, komendy |
+| Ctrl+, | ustawienia |
+| Ctrl++, Ctrl+-, Ctrl+0 | wielkość interfejsu |
 
 ## Pliki i zmienne środowiska
 

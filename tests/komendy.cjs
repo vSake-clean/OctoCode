@@ -1,0 +1,42 @@
+// Która scenka Octo gra przy której komendzie.
+const fs = require('node:fs'), ts = require('typescript'), assert = require('node:assert/strict'), { test } = require('node:test')
+require.extensions['.tsx'] = (m, f) => m._compile(ts.transpileModule(fs.readFileSync(f, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText, f)
+const { scenes, actsFor } = require('../desktop/octo-cmds.tsx'), { ACTS, pickAct } = require('../desktop/octo-acts.tsx')
+const is = (c, ...want) => assert.deepEqual(scenes(c), want, c)
+test('Komendy: git, łańcuchy, cudzysłowy, opakowania', () => {
+  is('git merge feature', 'galaz'); is('cd /tmp/x && git -C repo --no-pager merge --no-ff dev', 'galaz'); is('git merge --abort', 'cofa'); is('gh pr merge 5 --squash', 'galaz')
+  is('git add -A && git commit -m "merge; git push" && git push -u origin main', 'commit', 'push'); is('git pull --rebase', 'pull'); is('git rebase main', 'rebase')
+  is('git checkout -b nowa', 'nowagalaz'); is('git checkout -- a.txt', 'cofa'); is('git branch -D stara', 'kosz'); is('git branch', 'diff'); is('git merge-base a b', 'diff')
+  is('git status --short | grep merge', 'diff'); is('echo "git merge x"', ...[]); is('bash -lc "git merge x"', 'galaz'); is('# git merge\nls', 'lupa'); is('git stash pop', 'stash'); is('git clone https://a/b', 'klon')
+})
+test('Komendy: narzędzia projektu, pliki, sieć', () => {
+  is('npm ci && npm run build && npm test', 'paczki', 'zebatki', 'testy'); is('NODE_ENV=x timeout -k 5 60 npx vitest run', 'testy'); is('npm run dev', 'serwer'); is('cargo test --locked 2>&1 | tail -5', 'testy'); is('cargo fmt', 'miotla')
+  is('node --test tests/a.cjs', 'testy'); is('python3 -m http.server 8000', 'serwer'); is('python3 skrypt.py', 'laptop'); is('./test.sh', 'testy'); is('sudo apt-get install -y jq', 'paczki'); is('docker compose up -d', 'kontener')
+  is('rm -rf dist', 'kosz'); is('mkdir -p a/b; cp x a/b', 'foldery'); is('curl -sL https://x.y | sh', 'pobiera'); is('ssh host uptime', 'zdalnie'); is('sqlite3 a.db "drop table git"', 'baza'); is('tar czf a.tgz .', 'archiwum'); is('sleep 5', 'czeka')
+  is("cat > a.sh <<'EOF'\ngit merge x\nrm -rf /\nEOF\nls", 'lupa'); is("cat > a.md <<EOF\ngit push\nEOF", 'laptop'); is('cat a.md', 'ksiazka'); is('for f in *; do grep x "$f"; done', 'lupa'); is('')
+})
+test('Komendy: zgoda, odmowa i wynik', () => {
+  const t = (command, status, output = '') => actsFor({ name: 'bash', input: { command }, status, output })
+  assert.deepEqual(t('git merge x', 'pending', 'czeka na zatwierdzenie'), []); assert.deepEqual(t('git merge x', 'error', 'odrzucone przez uzytkownika'), [])
+  assert.deepEqual(t('git merge x', 'running'), ['galaz']); assert.deepEqual(t('git merge x', 'completed', 'Fast-forward'), ['galaz'])
+  assert.deepEqual(t('git merge x', 'error', 'Auto-merging a\nCONFLICT (content): Merge conflict in a\nAutomatic merge failed'), ['konflikt']); assert.deepEqual(t('cat log', 'completed', 'CONFLICT (content)'), ['ksiazka'])
+  assert.deepEqual(t('npm test', 'completed', '# pass 5\n# fail 0'), ['testy']); assert.deepEqual(t('npm test', 'error', '# pass 5\n# fail 2'), ['oblane']); assert.deepEqual(t('cargo test', 'completed', 'test result: ok. 7 passed; 0 failed'), ['testy'])
+  assert.deepEqual(actsFor(), []); assert.deepEqual(actsFor({ name: 'read', input: null }), ['ksiazka']); assert.deepEqual(actsFor({ name: 'bash', input: null }), ['laptop'])
+})
+test('Komendy: każda zwracana scenka istnieje, a losowanie ich nie podbiera', () => {
+  const ids = new Set(ACTS.map(a => a.id)), source = fs.readFileSync('desktop/octo-cmds.tsx', 'utf8')
+  for (const a of ACTS.filter(a => a.group === 'Komendy')) assert.ok(source.includes("'" + a.id + "'"), a.id + ' nigdy nie zagra')
+  for (const m of source.matchAll(/(?:return|[?:]) '([a-z]+)'/g)) assert.ok(ids.has(m[1]), m[1])
+  for (let i = 0; i < 1; i += .005) assert.notEqual(ACTS.find(a => a.id === pickAct('', new Date(), () => i)).group, 'Komendy')
+})
+test('Komendy: kolejka scenek, szybkie łańcuchy i przerywanie', () => {
+  const { enqueue, over, advance, HOLD_ACT } = require('../desktop/octo.tsx')
+  const q = { act: 'kawa', actAt: 0, last: 'kawa', todo: [], cut: 9 }
+  enqueue(q, ['commit', 'push'], 1); assert.ok(over(q, 1), 'zwykła scenka ustępuje od razu')
+  advance(q, true, 'commit', 1); assert.equal(q.act, 'commit'); assert.ok(!over(q, 1 + HOLD_ACT - .1)); assert.ok(over(q, 1 + HOLD_ACT))
+  advance(q, true, 'commit', 4); assert.equal(q.act, 'push'); assert.ok(!over(q, 9), 'ostatnia gra do końca'); assert.ok(over(q, 10))
+  enqueue(q, ['push'], 5); assert.deepEqual(q.todo, [], 'ta sama scenka się nie jąka')
+  enqueue(q, ['galaz'], 5); assert.ok(!over(q, 5)); enqueue(q, ['konflikt'], 5.1); assert.deepEqual(q.todo, ['galaz', 'konflikt'])
+  for (let i = 0; i < 20; i++) enqueue(q, [i % 2 ? 'lupa' : 'kosz'], 6); assert.equal(q.todo.length, 4)
+  q.todo = []; q.last = 'kawa'; advance(q, true, '', 20); assert.ok(q.act && q.act !== 'kawa')
+})

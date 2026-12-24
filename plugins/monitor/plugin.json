@@ -1,0 +1,15 @@
+{
+  "api": 1,
+  "id": "monitor",
+  "name": "Monitor systemu",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "Cpu",
+  "category": "System",
+  "description": "Procesor, pamięć, dysk i temperatura na żywo. Ostrzega, gdy kończy się miejsce lub RAM.",
+  "main": "main.cjs",
+  "permissions": [
+    "system",
+    "notify"
+  ]
+}

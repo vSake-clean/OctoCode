@@ -1,0 +1,16 @@
+{
+  "api": 1,
+  "id": "lowca-todo",
+  "name": "Łowca TODO",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "Search",
+  "category": "Kod",
+  "description": "Zbiera z projektu wszystkie TODO, FIXME i HACK. Każde wyślesz do rozmowy jednym kliknięciem.",
+  "main": "main.cjs",
+  "permissions": [
+    "project",
+    "system",
+    "chat"
+  ]
+}

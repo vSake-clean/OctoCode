@@ -1,0 +1,12 @@
+{
+  "api": 1,
+  "id": "kronikarz",
+  "name": "Kronikarz Obsidian",
+  "version": "1.1.0",
+  "author": "OctoCode",
+  "icon": "FileText",
+  "description": "DeepSeek czyta zakończone sesje i robi z nich notatki w Obsidianie: co powstało, jakie zapadły decyzje i co zostało do zrobienia.",
+  "category": "AI",
+  "main": "main.cjs",
+  "permissions": ["ask", "sessions", "files", "notify"]
+}

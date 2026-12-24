@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "OctoCode Web Agent",
-  "version": "1.4",
+  "version": "1.15",
   "description": "OctoCode — DeepSeek, Qwen, Z.ai, ChatGPT, Kimi, Claude i Gemini w Firefoksie.",
   "browser_specific_settings": {
     "gecko": {

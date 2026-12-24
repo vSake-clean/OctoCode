@@ -1,4 +1,4 @@
-# OctoCode Web Agent (rozszerzenie Firefoksa) v1.4
+# OctoCode Web Agent (rozszerzenie Firefoksa) v1.15
 
 Most między OctoCode a czatami AI w przeglądarce: **DeepSeek** (chat.deepseek.com), **Qwen** (chat.qwen.ai),
 **Z.ai** (chat.z.ai), **ChatGPT** (chatgpt.com), **Claude** (claude.ai), **Gemini** (gemini.google.com) i **Kimi** (www.kimi.com, ta sama aplikacja działa pod www.kimi.ai).
@@ -109,6 +109,9 @@ Testy poza stronami:
 ## Znane ryzyka
 
 - Strony często zmieniają DOM; adaptery są osobnymi plikami, żeby łatwo je poprawiać.
-- Długie bloki kodu w Qwen mogą być renderowane wirtualnie (tylko widoczne linie w DOM), wtedy kod w odpowiedzi będzie ucięty.
-- Strona może zamienić bardzo długi wklejony tekst na załącznik; rozszerzenie wtedy wysyła bez sprawdzania, czy pole się wyczyściło.
+- Qwen rysuje kod edytorem Monaco, a długi skrypt tylko częściowo. Adapter czyta pełne źródło ze składnika strony; gdy go nie znajdzie i widać tylko część wierszy, blok dostaje język `text`, żeby ucięta komenda się nie wykonała.
+- ChatGPT dla zalogowanych nie ma znanych znaczników odpowiedzi. Adapter bierze blok tuż po naszej wiadomości (`answerAfterSent`).
+- Karta w tle prawie nie dostaje klatek. Gdy strona nie wyśle w niej wiadomości, rozszerzenie pokazuje ją na czas wysyłki i wraca do karty użytkownika. W tej chwili naciskane klawisze mogą trafić do pola czatu.
+- Karta otwarta przez rozszerzenie, która milczy ponad 45 s, choć OctoCode na nią czeka, jest odświeżana.
+- Strona może zamienić bardzo długi wklejony tekst na załącznik; rozszerzenie uznaje wtedy wiadomość za wysłaną dopiero, gdy strona pokaże nową rozmowę albo odpowiedź.
 - Automatyzacja czatów webowych może naruszać regulaminy tych serwisów.

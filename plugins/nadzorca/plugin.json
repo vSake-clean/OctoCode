@@ -1,0 +1,12 @@
+{
+  "api": 1,
+  "id": "nadzorca",
+  "name": "Nadzorca Codex",
+  "version": "1.0.1",
+  "author": "OctoCode",
+  "icon": "Eye",
+  "description": "DeepSeek pilnuje wybranej sesji Codex w aplikacji ChatGPT: prowadzi ją do celu, zawraca na temat i wznawia po odnowieniu limitu.",
+  "category": "AI",
+  "main": "main.cjs",
+  "permissions": ["ask", "codex", "notify"]
+}

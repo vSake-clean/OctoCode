@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Zdjęcie strony, pliku HTML albo obrazu dla agentów. Działa bez okna i bez ekranu.
+root="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+exec env -u DISPLAY -u WAYLAND_DISPLAY -u ELECTRON_RUN_AS_NODE "$root/node_modules/electron/dist/electron" --headless "$root/desktop/zdjecie.cjs" "$@" 2>/dev/null

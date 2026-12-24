@@ -54,12 +54,31 @@
       await OCTO.sleep(300);
     },
 
-    // blok kodu: naglowek z jezykiem + cialo (CodeMirror albo <pre>)
+    // Blok kodu rysuje Monaco: numery wierszy to osobna warstwa, a z dlugiego skryptu w DOM jest tylko
+    // widoczny kawalek. Pelne zrodlo ma skladnik strony (wlasciwosc token = { lang, text }).
     codeBlock(n) {
       if (!n.classList.contains("qwen-markdown-code")) return null;
       const head = n.querySelector(".qwen-markdown-code-header");
       const lang = head ? (head.innerText || "").trim().split(/\s+/)[0] : "";
-      const body = n.querySelector(".cm-content") || n.querySelector("pre") || n.querySelector(".qwen-markdown-code-body") || n;
+      try {
+        const page = n.wrappedJSObject || n;
+        let f = page[Object.keys(page).find((k) => k.startsWith("__reactFiber$"))];
+        for (let i = 0; f && i < 6; i++, f = f.return) {
+          const t = f.memoizedProps && f.memoizedProps.token;
+          if (t && typeof t.text === "string") return { lang: typeof t.lang === "string" ? t.lang : lang, code: t.text };
+        }
+      } catch (e) {}
+      const mon = n.querySelector(".view-lines");
+      if (mon) {
+        const top = (e) => parseFloat(e.style.top) || 0;
+        const lines = Array.from(mon.querySelectorAll(".view-line")).sort((a, b) => top(a) - top(b));
+        const code = lines.map((l) => l.textContent.replace(/\u00a0/g, " ")).join("\n");
+        // brakuje wierszy: urwanej komendy nie wolno podac jako bash
+        const h = lines.length ? parseFloat(lines[0].style.height) || 20 : 20;
+        const whole = lines.length && top(lines[0]) < h && (parseFloat(mon.style.height) || 0) <= lines.length * h + h;
+        return whole ? { lang, code } : { lang: "text", code: code + "\n[OctoCode: strona pokazala tylko czesc kodu]" };
+      }
+      const body = n.querySelector(".cm-content") || n.querySelector(".qwen-markdown-code-body") || n;
       return { lang, code: OCTO.codeText(body) };
     },
   };

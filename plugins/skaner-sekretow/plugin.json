@@ -1,0 +1,17 @@
+{
+  "api": 1,
+  "id": "skaner-sekretow",
+  "name": "Skaner sekretów",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "ShieldCheck",
+  "category": "Kod",
+  "description": "Szuka w projekcie kluczy API, tokenów i haseł, zanim trafią do commita. Nigdy nie pokazuje znalezionej wartości.",
+  "main": "main.cjs",
+  "permissions": [
+    "project",
+    "files",
+    "system",
+    "notify"
+  ]
+}

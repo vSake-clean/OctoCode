@@ -1,0 +1,15 @@
+{
+  "api": 1,
+  "id": "tlumacz",
+  "name": "Tłumacz i korektor",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "Globe",
+  "category": "Praca",
+  "description": "Tłumaczy, poprawia, skraca i upraszcza tekst wybranym modelem.",
+  "main": "main.cjs",
+  "permissions": [
+    "ask",
+    "chat"
+  ]
+}

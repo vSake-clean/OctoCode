@@ -1,6 +1,9 @@
 // Osmiorniczka Octo: sprite 12x8 z animacjami przeniesionymi 1:1 ze starej wersji egui (src/theme.rs).
 // Plan = okulary, build = młotek, nyx = rożki i złe oczy. Nastroje: praca, błąd, sukces, bezczynność.
 import { useEffect, useRef } from 'react'
+import { findAct, pickAct, stage, Stage, type Eyes } from './octo-acts'
+import { actsFor, type Running } from './octo-cmds'
+import { bridgeFor } from './octo-bridges'
 
 export type Anim = 'plan' | 'build' | 'nyx' | 'planToBuild' | 'buildToPlan' | 'nyxToPlan' | 'planToNyx' | 'buildToNyx' | 'nyxToBuild'
 export type Mood = 'idle' | 'working' | 'sad' | 'happy'
@@ -54,10 +57,10 @@ const hammerUp = (tx: number, ty: number): Px[] => [
   [tx, ty - 2, C.handle], [tx, ty - 1, C.handle],
 ]
 const hammerHit = (tx: number, ty: number): Px[] => [
-  [tx + 1, ty, C.handle], [tx + 2, ty, C.handle],
-  [tx + 3, ty - 1, C.headL], [tx + 4, ty - 1, C.headL],
-  [tx + 3, ty, C.head], [tx + 4, ty, C.head],
-  [tx + 3, ty + 1, C.head], [tx + 4, ty + 1, C.head],
+  // Kolejność jak w hammerUp, żeby w przejściu młotek się obracał, a nie rozsypywał.
+  [tx + 4, ty + 1, C.head], [tx + 4, ty, C.head], [tx + 4, ty - 1, C.headL],
+  [tx + 3, ty + 1, C.head], [tx + 3, ty, C.head], [tx + 3, ty - 1, C.headL],
+  [tx + 2, ty, C.handle], [tx + 1, ty, C.handle],
 ]
 function holdPath(ty: number): Pt[] {
   const v: Pt[] = [ROOT, [11, 4]]
@@ -259,7 +262,7 @@ const target = (a: Anim) => a === 'plan' || a.endsWith('Plan') ? 'plan' : a === 
 /** Czas, po którym animacja wraz z efektami jest skończona. */
 export const animLen = (a: Anim) => script(a).end + 0.8
 
-export type Mascot = { anim: Anim, t: number, mood: Mood, moodT: number }
+export type Mascot = { anim: Anim, t: number, mood: Mood, moodT: number, act?: string, actT?: number }
 const SAD_LEN = 5, HAPPY_LEN = 1, BLINK_PERIOD = 4.5
 
 function effectiveMood(m: Mascot): Mood {
@@ -289,6 +292,7 @@ function idleBlink(tIdle: number) {
 export function repaintIn(m: Mascot): number {
   const sc = script(m.anim)
   if (m.t < sc.end + 0.8) return 0
+  if (m.act) return 0.033
   const mood = effectiveMood(m)
   if (mood === 'working' || mood === 'sad') return 0.06
   if (mood === 'happy') return 0
@@ -302,7 +306,7 @@ export function repaintIn(m: Mascot): number {
 
 type Frame = {
   pose: Pose, dy: number, evilK: number, glow: number,
-  sparks: [number, number, string][], stars: [number, number, number][], extras: [number, number, number, number, string][]
+  sparks: [number, number, string][], stars: [number, number, number][], extras: [number, number, number, number, string][], stage?: Stage
 }
 function hopDy(h: number) {
   if (h < 0 || h >= 1) return 0
@@ -337,6 +341,13 @@ function compose(m: Mascot): Frame {
   }
   if (t < sc.end) return f
 
+  if (m.act && findAct(m.act)) {
+    // Scenka zastępuje młotek i ogonek, a okulary i rożki zostają, chyba że wchodzi nakrycie głowy.
+    const a = f.stage = stage(m.act, m.actT || 0)
+    p.hammer = []; p.bricks = []; p.tent = a.tent || REST; p.tentZ = 5; p.dx = a.dx; f.dy += a.dy
+    if (a.hat) p.horns = null
+    return f
+  }
   const mt = Math.max(0, m.moodT), agent = target(m.anim)
   switch (effectiveMood(m)) {
     case 'idle':
@@ -393,49 +404,211 @@ const mix = (a: Rgb, b: Rgb, k: number) => {
 /** Obszar rysowania w komórkach sprite'a: miejsce na rożki, młotek, iskry, wieżę z cegieł i notes. */
 export const VIEW = { x: -2, y: -4, w: 19, h: 12 }
 
-/** Rysuje klatkę. `px` = rozmiar komórki w pikselach urządzenia. */
-export function draw(g: CanvasRenderingContext2D, px: number, m: Mascot) {
-  const fr = compose(m), p = fr.pose, body = mix(C_BODY, C_BODY_EVIL, fr.evilK)
+/** Oko z oryginału: czarny kwadrat 2x2 z jednym białym błyskiem. Spojrzenie przesuwa całe oko, nie zmienia jego wyglądu. */
+const LOOK: Partial<Record<Eyes, Pt>> = { left: [-.5, 0], right: [.5, 0], up: [0, -.5] }
+/** Miny, których nie da się pokazać samym przesunięciem, w siatce co pół komórki. */
+const FACES: Partial<Record<Eyes, string[]>> = {
+  heart: ['R..R', 'RRRR', 'RRRR', '.RR.'], star: ['WWKK', 'WWKK', 'KKKW', 'KKKK'],
+}
+const EYE: Record<string, string> = { K: C.eye, W: C.eye2, R: '#ff4d7e' }
+
+/** Kawałek rysunku: x, y, szerokość, wysokość, kolor i własna alfa. `true` na końcu = przebranie albo okulary: jadą w całości. */
+type Bit = [number, number, number, number, string, number, boolean?]
+type Face = { evil: boolean, shut: boolean, own: boolean, look: Eyes, legs: number, move: Pt, shine: number | null, z: number[] }
+/** Ostatnio narysowana poza, razem z resztkami przerwanego przejścia: z niej wychodzi następne. */
+export type Shot = {
+  act: string, mode: Mood, dx: number, dy: number, sink: number, alpha: number, evilK: number, glow: number, tent: Pt[], face: Face,
+  back: Bit[], front: Bit[], glasses: Bit[], hammer: Bit[], horns: Bit[], bricks: Bit[], extras: Bit[], sparks: Bit[]
+}
+/** Czas przejścia między scenkami w sekundach, gdy nie ma dla nich mostka. */
+export const BLEND = .45
+/** Ile sekund trwa przejście z pozy `from` do scenki `act` ('' = spoczynek). */
+export const blendLen = (from: Shot, act: string) => from.act !== act && bridgeFor(from.act, act)?.len || BLEND
+/** W tej chwili przejścia, na dole przysiadu, stara mina ustępuje nowej. Oczy podmieniają się od razu, bez przenikania. */
+const SWAP = .3
+export const ease = (k: number) => { k = Math.min(1, Math.max(0, k)); return k * k * (3 - 2 * k) }
+/** Macka płynie z jednego ułożenia w drugie, czubek z lekkim opóźnieniem; krótsza wysuwa się ze swojego czubka. */
+export function blendTent(a: Pt[], b: Pt[], k: number): Pt[] {
+  if (k >= 1 || !a.length || !b.length) return b
+  const n = Math.max(a.length, b.length)
+  return Array.from({ length: n }, (_, i) => {
+    const [x, y] = a[Math.min(i, a.length - 1)], [u, v] = b[Math.min(i, b.length - 1)], e = ease(k * 1.25 - .25 * i / n)
+    return [x + (u - x) * e, y + (v - y) * e]
+  })
+}
+
+/**
+ * Krawędź, przy której rekwizyt się składa: zewnętrzna albo (`inward`) ta przy ciele. Szeroki układ rozsuwa się jak kurtyna:
+ * górne kawałki do góry, dolne i boczne do dołu, więc nic nie przejeżdża przez oczy.
+ */
+type Fold = { x: number, y: number, bottom?: number }
+type Box = [number, number, number, number]
+function foldOf([x0, y0, x1, y1]: Box, inward = false): Fold {
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, vx = cx - 5.5, vy = cy - 3.5
+  const inX = (x: number) => Math.min(VIEW.x + VIEW.w, Math.max(VIEW.x, x)), inY = (y: number) => Math.min(VIEW.y + VIEW.h, Math.max(VIEW.y, y))
+  if (x1 - x0 >= 10) return { x: 0, y: inY(y0), bottom: inY(y1) }
+  const side = Math.abs(vx) > Math.abs(vy), edge = (a: number, b: number, v: number) => v > 0 !== inward ? b : a
+  return { x: inX(side ? edge(x0, x1, vx) : cx), y: inY(side ? cy : edge(y0, y1, vy)) }
+}
+const boxOf = ([x, y, w, h]: Bit | Stage['back'][number]): Box => [x, y, x + w, y + h]
+const join = (a: Box, b: Box): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]
+const folded = ([x, y, w, h, c, a]: Bit, f: Fold, s: number, alpha: number): Bit => {
+  if (f.bottom == null) return [f.x + (x - f.x) * s, f.y + (y - f.y) * s, w * s, h * s, c, a * alpha]
+  const low = Math.max(ease((y + h / 2 - 2) / 3), ease((Math.abs(x + w / 2 - 5.5) - 5.5) / 1.5)), v = f.y + (f.bottom - f.y) * low
+  return [x, v + (y - v) * s, w, h * s, c, a * alpha]
+}
+/** Przebranie ma własne oczy, a okulary je zasłaniają, więc zdejmujemy je w górę w całości, bez składania i blaknięcia. */
+const lifted = ([x, y, w, h, c, a]: Bit, k: number): Bit => [x, y - VIEW.h * k, w, h, c, a, true]
+/** Osobne przedmioty z zamrożonej klatki: stykające się kawałki składają się razem. */
+const apart = new WeakMap<Bit[], Fold[]>()
+function foldsOf(list: Bit[], inward: boolean): Fold[] {
+  let out = apart.get(list)
+  if (!out) {
+    let groups: { box: Box, ids: number[] }[] = []
+    list.forEach((bit, i) => {
+      const g = { box: boxOf(bit), ids: [i] }
+      for (let hit; (hit = groups.find(({ box: b }) => b[0] <= g.box[2] + .3 && b[2] >= g.box[0] - .3 && b[1] <= g.box[3] + .3 && b[3] >= g.box[1] - .3));) {
+        groups = groups.filter(x => x !== hit); g.box = join(g.box, hit.box); g.ids.push(...hit.ids)
+      }
+      groups.push(g)
+    })
+    out = []
+    for (const g of groups) { const f = foldOf(g.box, inward); for (const i of g.ids) out[i] = f }
+    apart.set(list, out)
+  }
+  return out
+}
+/** Stare rekwizyty zwijają się od razu i znikają przed końcem przejścia. */
+function leave(list: Bit[], k: number, inward = false): Bit[] {
+  if (k <= 0) return list
+  if (k >= .7 || !list.length) return []
+  const a = 1 - ease((k - .2) / .5), s = 1 - .85 * ease(k / .7), f = foldsOf(list, inward)
+  return list.map((bit, i) => bit[6] ? lifted(bit, ease((k - .1) / .6)) : folded(bit, f[i], s, a)).filter(bit => bit[5] > .01)
+}
+/** Nowe rosną z wyprzedzeniem ciała i lekko przestrzeliwują rozmiar. */
+function arrive(list: Bit[], k: number, f: Fold): Bit[] {
+  const a = ease(k / .4), u = ease(k / .85) - 1, s = .15 + .85 * (1 + 2 * u * u * u + u * u)
+  return a < .01 ? [] : list.map(bit => bit[6] ? lifted(bit, 1 - ease(k / .6)) : folded(bit, f, s, a))
+}
+/** Skąd wjeżdża scenka: jedna krawędź na całe przejście, choć rekwizyty już się ruszają. */
+const doors = new Map<string, Fold>()
+function doorOf(id: string): Fold {
+  let f = doors.get(id)
+  if (!f) {
+    const boxes: Box[] = []
+    for (let t = 0; t <= .6; t += .1) { const s = stage(id, t); boxes.push(...[...s.back, ...s.front].map(boxOf)) }
+    doors.set(id, f = foldOf(boxes.length ? boxes.reduce(join) : [12, 0, 17, 8]))
+  }
+  return f
+}
+const bits = (list: Stage['back'], veil = false): Bit[] => list.map(([x, y, w, h, c]) => veil ? [x, y, w, h, c, 1, true] : [x, y, w, h, c, 1])
+const LENS = 'rgba(150,215,255,.45)'
+const glassBits = (top: number): Bit[] => GLASSES.flatMap((line, ry) => [...line].flatMap((ch, cx): Bit[] => ch === '.' ? [] : [[1 + cx, top + ry, 1, 1, ch === 'G' ? C.frame : LENS, 1, true]]))
+const hornBits = (top: number): Bit[] => HORNS.flatMap((line, ry) => [...line].flatMap((ch, cx): Bit[] => ch === '.' ? [] : [[3 + cx, top + ry, 1, 1, ch === 'H' ? C.horn : C.hornD, 1]]))
+const brickBits = ([y, i]: [number, number]): Bit[] => {
+  const [a, b] = i % 2 === 1 ? [C.brickD, C.brick] : [C.brick, C.brickD]
+  return [[BRICK_X, y, 1, 1, a, 1], [BRICK_X + 1, y, 1, 1, b, 1]]
+}
+
+/**
+ * Rysuje klatkę i zwraca jej pozę. `px` = rozmiar komórki w pikselach urządzenia.
+ * `from` i `k` (0-1, liniowo) = przejście z poprzedniej pozy: ciało przysiada i odbija się, macka płynie, stare rekwizyty
+ * się składają, nowe wyrastają. Oczy są zawsze ostre i pełne. k = 0 to dokładnie `from`, k = 1 zwykła klatka.
+ */
+export function draw(g: CanvasRenderingContext2D, px: number, m: Mascot, from: Shot | null = null, k = 1): Shot {
+  const fr = compose(m), p = fr.pose, scene = fr.stage, act = scene ? m.act! : '', mode = scene || m.t < script(m.anim).end ? 'idle' : effectiveMood(m)
+  const old = k < 1 ? from : null, e = ease((k - .08) / .92), mixed = (a: number, b: number) => a + (b - a) * e
+  const look = scene?.eyes ?? 'open', shut = scene ? look === 'closed' : p.eyesClosed
+  // Złe oczy nyxa zostają sobą: mrugają po swojemu, zmieniają się tylko w serca. Radość to zwykłe oczy i rumieńce.
+  let face: Face = {
+    evil: p.evil, shut, look, legs: scene?.legs || 0, move: p.glasses == null && LOOK[look] || [0, 0], shine: p.shine, z: [p.glassesZ, p.hammerZ, p.hornsZ, p.tentZ],
+    own: !!scene && !shut && look !== 'open' && look !== 'happy' && (!p.evil || look === 'heart'),
+  }
+  let solid = scene?.alpha ?? 1, sink = 0
+  const veil = !!scene?.hat && solid < .5
+  let back = bits(scene?.back || [], veil), front = bits(scene?.front || [], veil)
+  if (old) {
+    p.dx = mixed(old.dx, p.dx); fr.dy = mixed(old.dy, fr.dy); p.tent = blendTent(old.tent, p.tent, k)
+    // Ciało wraca, zanim odsłoni je stare przebranie, a blaknie dopiero pod nowym.
+    solid = old.alpha + (solid - old.alpha) * ease(solid > old.alpha ? k / .3 : (k - .6) / .4); fr.evilK = mixed(old.evilK, fr.evilK); fr.glow = mixed(old.glow, fr.glow)
+    if (k < SWAP) face = old.face
+    // Przysiad i odbicie: stopy stoją, uginają się tylko nogi. Gdy nic się nie zmienia, ciało stoi spokojnie.
+    sink = Math.min(.8, mixed(old.sink, 0) + (old.act !== act || old.mode !== mode ? .5 * Math.sin(ease(k) * Math.PI * 2) * (1 - .6 * k) : 0))
+    const door = act ? doorOf(act) : null
+    back = [...leave(old.back, k), ...door ? arrive(back, k, door) : []]; front = [...leave(old.front, k), ...door ? arrive(front, k, door) : []]
+    const bridge = k > 0 && old.act !== act ? bridgeFor(old.act, act) : null
+    if (bridge) {
+      const s = new Stage()
+      bridge.play(s, k); p.dx += s.dx; fr.dy += s.dy; back.push(...bits(s.back)); front.push(...bits(s.front))
+      if (s.tent) p.tent = blendTent(p.tent, s.tent, Math.min(k, 1 - k) * 5)
+    }
+  }
+  /** Część ciała: ta sama w obu pozach przesuwa się, inna wyrasta, a stara się chowa. */
+  const part = (was: Bit[] | undefined, is: Bit[], inward = true): Bit[] => !was ? is
+    : was.length === is.length && is.every((b, i) => b[4] === was[i][4]) ? is.map((b, i) => b.map((v, j) => j === 4 || j === 6 ? v : mixed(was[i][j] as number, v as number)) as Bit)
+      : [...leave(was, k, inward), ...is.length ? arrive(is, k, foldOf(is.map(boxOf).reduce(join), inward)) : []]
+  const glasses = part(old?.glasses, p.glasses == null ? [] : glassBits(p.glasses), false), horns = part(old?.horns, p.horns == null ? [] : hornBits(p.horns))
+  const hammer = part(old?.hammer, p.hammer.map(([x, y, c]) => [x, y, 1, 1, c, 1])), extras = part(old?.extras, bits(fr.extras))
+  const bricks = part(old?.bricks, [...p.bricks, ...p.falling ? [p.falling] : []].flatMap(brickBits)), sparks = part(old?.sparks, fr.sparks.map(([x, y, c]) => [x, y, .5, .5, c, 1]))
+
+  const body = mix(C_BODY, C_BODY_EVIL, fr.evilK)
+  g.globalAlpha = 1
   g.clearRect(0, 0, g.canvas.width, g.canvas.height)
-  const ox = -VIEW.x * px + p.dx * px, oy = -VIEW.y * px + fr.dy * px
+  // Ciało przesuwa się o całe piksele, żeby oczy w ruchu miały ten sam rysunek co w spoczynku.
+  const ox = Math.round((p.dx - VIEW.x) * px), oy = Math.round((fr.dy + sink - VIEW.y) * px), feet = Math.round((fr.dy - VIEW.y) * px)
   const rect = (x: number, y: number, w: number, h: number, col: string) => {
     const x0 = Math.round(ox + x * px), y0 = Math.round(oy + y * px)
     g.fillStyle = col
     g.fillRect(x0, y0, Math.round(ox + (x + w) * px) - x0, Math.round(oy + (y + h) * px) - y0)
   }
+  const worn = (list: Bit[], base = solid) => { for (const [x, y, w, h, c, a] of list) { g.globalAlpha = base * a; rect(x, y, w, h, c) } g.globalAlpha = base }
+  // Rekwizyty stoją w miejscu, więc rysujemy je bez przesunięcia ciała.
+  const props = (list: Bit[]) => {
+    for (const [x, y, w, h, c, a] of list) {
+      const x0 = Math.round((x - VIEW.x) * px), y0 = Math.round((y - VIEW.y) * px)
+      g.globalAlpha = a; g.fillStyle = c
+      g.fillRect(x0, y0, Math.max(1, Math.round((x + w - VIEW.x) * px) - x0), Math.max(1, Math.round((y + h - VIEW.y) * px) - y0))
+    }
+  }
   const cell = (x: number, y: number, w: number, col: string) => rect(x, y, w, w, col)
 
   const layers: Record<number, () => void> = {
-    0: () => {
-      if (p.glasses == null) return
-      GLASSES.forEach((line, ry) => [...line].forEach((ch, cx) => {
-        const col = ch === 'G' ? C.frame : ch !== 'L' ? null : p.shine === cx && (ry === 1 || ry === 2) ? 'rgba(255,255,255,.95)' : 'rgba(150,215,255,.45)'
-        if (col) cell(1 + cx, p.glasses! + ry, 1, col)
-      }))
+    0: () => worn(face.shine == null ? glasses : glasses.map((b): Bit => b[4] === LENS && Math.round(b[0]) === 1 + face.shine! ? [b[0], b[1], b[2], b[3], 'rgba(255,255,255,.95)', b[5], b[6]] : b)),
+    1: () => worn(hammer),
+    2: () => worn(horns),
+    3: () => worn(extras),
+    // Czubek macki leży na ziemi także w przysiadzie. Kratki jeszcze zwinięte w jedną rysujemy raz.
+    4: () => {
+      g.fillStyle = body; let last = ''
+      for (const [x, y] of p.tent) {
+        const x0 = Math.round(ox + x * px), y0 = Math.round(sink > 0 ? Math.min(oy + y * px, feet + Math.max(7, y) * px) : oy + y * px)
+        if (last !== (last = x0 + ',' + y0)) g.fillRect(x0, y0, px, px)
+      }
     },
-    1: () => { for (const [x, y, c] of p.hammer) cell(x, y, 1, c) },
-    2: () => {
-      if (p.horns == null) return
-      HORNS.forEach((line, ry) => [...line].forEach((ch, cx) => {
-        if (ch === 'H' || ch === 'h') cell(3 + cx, p.horns! + ry, 1, ch === 'H' ? C.horn : C.hornD)
-      }))
-    },
-    3: () => { for (const [x, y, w, h, c] of fr.extras) rect(x, y, w, h, c) },
-    4: () => { for (const [x, y] of p.tent) cell(x, y, 1, body) },
     5: () => {
-      const glow: Pt[] = []
+      const glow: Pt[] = [], { evil, shut, own, look, legs, move: [mx, my] } = face
       PAT.forEach((row, ry) => {
-        const line = p.evil && ry >= 1 && ry <= 3 ? EVIL_FACE[ry - 1] : row;
+        const line = evil && ry >= 1 && ry <= 3 ? EVIL_FACE[ry - 1] : row;
         [...line].forEach((ch, cx) => {
           let col: string | null
+          if (legs && ry === 7 && (cx >> 1) % 2 === legs - 1) return
           if (ch === '#') col = body
           else if (ch === '.' || ch === '!') col = null
-          else if (p.eyesClosed && ry === 2) col = body
+          else if (shut && ry === 2 || own && ry > 1) col = body
           else col = ({ '@': C.eye, '$': C.eye2, B: C.brow, r: C.redD, R: C.red } as Record<string, string>)[ch] ?? null
           if (ch === 'R' && col === C.red) glow.push([cx, ry])
-          if (col) cell(cx, ry, 1, col)
+          if (!col) return
+          if (ry < 6) cell(cx, ry, 1, col)
+          else { const y = ry === 6 ? oy + 6 * px : feet + 7 * px; g.fillStyle = col; g.fillRect(ox + cx * px, y, px, feet + (ry + 1) * px - y) }
         })
       })
+      if (look === 'happy') for (const x of [2, 9]) rect(x, 4, 1, .5, '#ff7ab8')
+      if (own) for (const x of [3, 7]) {
+        const shape = FACES[look]
+        if (shape) shape.forEach((row, j) => [...row].forEach((ch, i) => { if (EYE[ch]) cell(x + i / 2, 2 + j / 2, .5, EYE[ch]) }))
+        else if (look === 'wide') { cell(x - .25, 1.75, 2.5, C.eye); cell(x - .25, 1.75, 1.25, C.eye2) }
+        else { cell(x + mx, 2 + my, 2, C.eye); cell(x + mx, 2 + my, 1, C.eye2) }
+      }
       for (const [cx, ry] of glow) {
         const x = ox + (cx + 0.5) * px, y = oy + (ry + 0.5) * px, r = px * 0.9
         g.fillStyle = `rgba(255,46,62,${fr.glow / 255})`
@@ -443,20 +616,17 @@ export function draw(g: CanvasRenderingContext2D, px: number, m: Mascot) {
         cell(cx, ry, 1, C.red)
       }
     },
-    6: () => {
-      const brick = (y: number, i: number) => {
-        const [a, b] = i % 2 === 1 ? [C.brickD, C.brick] : [C.brick, C.brickD]
-        cell(BRICK_X, y, 1, a); cell(BRICK_X + 1, y, 1, b)
-      }
-      for (const [y, i] of p.bricks) brick(y, i)
-      if (p.falling) brick(...p.falling)
-    },
+    6: () => worn(bricks),
   }
-  const order: [number, number][] = [[p.glassesZ, 0], [p.hammerZ, 1], [p.hornsZ, 2], [p.tentZ, 4], [3, 5], [2, 6], [4, 3]]
+  const [zg, zh, zr, zt] = face.z, order: [number, number][] = [[zg, 0], [zh, 1], [zr, 2], [zt, 4], [3, 5], [2, 6], [4, 3]]
   order.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  props(back)
+  g.globalAlpha = solid
   for (const [, l] of order) layers[l]()
+  props(front)
+  worn(sparks, 1)
 
-  for (const [x, y, c] of fr.sparks) cell(x, y, 0.5, c)
+  const stars: Bit[] = []
   for (const [i, alpha, scale] of fr.stars) {
     const [sx, sy] = i === 0 ? [-1.2, -0.8] : [11.2, 0.2], cx = sx + 0.75, cy = sy + 0.75
     g.fillStyle = `rgba(${YELLOW.join(',')},${Math.min(1, Math.max(0, alpha))})`
@@ -464,62 +634,129 @@ export function draw(g: CanvasRenderingContext2D, px: number, m: Mascot) {
       if (ch !== '*') return
       const x = cx + (rx * 0.5 - 0.75) * scale, y = cy + (ry * 0.5 - 0.75) * scale
       g.fillRect(ox + x * px, oy + y * px, 0.5 * scale * px, 0.5 * scale * px)
+      stars.push([x, y, .5 * scale, .5 * scale, C.yellow, Math.min(1, Math.max(0, alpha))])
     }))
   }
+  return { act, mode, dx: p.dx, dy: fr.dy, sink, alpha: solid, evilK: fr.evilK, glow: fr.glow, tent: p.tent, face, back, front, glasses, hammer, horns, bricks, extras, sparks: [...sparks, ...stars] }
 }
 
 const now = () => performance.now() / 1000
-const reduced = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
+const reduced = () => typeof document !== 'undefined' && document.documentElement.dataset.motion === 'off' || typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** Jak często Octo sam z siebie coś odgrywa: przedział sekund albo null. */
+const PACE: Record<string, [number, number] | null> = { often: [2, 6], normal: [8, 20], off: null }
+const pace = () => PACE[localStorage.getItem('octo') || 'normal'] ?? null
+
+/** W pracy najpierw scenka narzędzia, a gdy trwa ono dłużej albo model myśli, dowolna inna, byle nie drzemka. */
+export function nextAct(busy: boolean, work: string, last: string) {
+  if (busy && work && work !== last) return work
+  const id = pickAct(last)
+  return busy && id === 'sen' ? last === 'laptop' ? 'kawa' : 'laptop' : id
+}
+
+/** Tyle sekund scenka komendy gra na pewno, nawet gdy komenda trwała chwilę. */
+export const HOLD_ACT = 2.2
+type Queue = { act: string, actAt: number, last: string, todo: string[], cut: number }
+/** Nowa komenda: jej scenki idą do kolejki, a bieżąca ustępuje od razu (scenka innej komendy dopiero po HOLD_ACT). */
+export function enqueue(q: Queue, list: string[], t: number) {
+  const tail = q.todo.at(-1) || q.act
+  const fresh = list.filter((id, i) => findAct(id) && !(i === 0 && id === tail))
+  if (!fresh.length) return
+  q.todo = [...q.todo, ...fresh].slice(-4)
+  q.cut = q.act && findAct(q.act)!.group === 'Komendy' ? Math.max(t, q.actAt + HOLD_ACT) : t
+}
+/** Czy bieżąca scenka ma już ustąpić: skończyła się albo czeka następna komenda. */
+export const over = (q: Queue, t: number) => !!q.act && (t - q.actAt >= findAct(q.act)!.len || !!q.todo.length && t >= q.cut)
+/** Następna scenka: najpierw kolejka komend. */
+export function advance(q: Queue, busy: boolean, work: string, t: number) {
+  const id = q.todo.shift()
+  q.act = q.last = id || nextAct(busy, work, q.last); q.actAt = t; q.cut = t + HOLD_ACT
+}
 
 /**
  * Octo na płótnie. Zmiana `agent` odpala animację przejścia, `busy` pętlę pracy,
  * koniec pracy podskok (albo smutną minę, gdy pojawił się `error`).
- * `intro` = zagraj animację wejścia agenta po zamontowaniu.
+ * `intro` = zagraj animację wejścia agenta po zamontowaniu. `tool` = narzędzie w toku, z którego wynika scenka.
+ * `show` = odgrywaj w kółko tę jedną scenkę (galeria). Kliknięcie odpala losową.
  */
-export function Octo({ agent, busy, error, cell = 3, intro = false, title = 'Octo' }: {
-  agent: string, busy: boolean, error: boolean, cell?: number, intro?: boolean, title?: string
+export function Octo({ agent, busy, error, cell = 3, intro = false, title = 'Octo', tool, show, still = false }: {
+  agent: string, busy: boolean, error: boolean, cell?: number, intro?: boolean, title?: string, tool?: Running & { id?: string }, show?: string, still?: boolean
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const st = useRef<{ anim: Anim, start: number, mood: Mood, moodSince: number, agent: string, busy: boolean, error: boolean } | null>(null)
+  const st = useRef<{ anim: Anim, start: number, mood: Mood, moodSince: number, agent: string, busy: boolean, error: boolean, act: string, actAt: number, last: string, next: number, work: string, todo: string[], cut: number } | null>(null)
   const wake = useRef<() => void>(() => { })
+  const acts = busy ? actsFor(tool) : []
+  // Drugi `git push` z rzędu to nowa komenda, więc liczy się też numer narzędzia.
+  const work = acts.length ? (tool?.id || '') + '\n' + acts.join() : ''
 
   if (!st.current) {
     const anim = animFor(agent, agent), t = now()
-    st.current = { anim, start: intro && !reduced() ? t : t - animLen(anim), mood: busy ? 'working' : 'idle', moodSince: t, agent, busy, error }
+    st.current = { anim, start: intro && !reduced() ? t : t - animLen(anim), mood: busy ? 'working' : 'idle', moodSince: t, agent, busy, error, act: '', actAt: t, last: '', next: t + (busy ? .8 : 4), work, todo: acts.slice(), cut: 0 }
   }
   const s = st.current
-  if (s.agent !== agent || s.busy !== busy || s.error !== error) {
+  if (s.agent !== agent || s.busy !== busy || s.error !== error || s.work !== work) {
     const t = now()
     if (s.agent !== agent) {
       s.anim = animFor(s.agent, agent)
       s.start = reduced() ? t - animLen(s.anim) : t
+      s.act = ''
     }
-    if (busy && !s.busy) { s.mood = 'working'; s.moodSince = t }
-    else if (!busy && s.busy) { s.mood = error ? 'sad' : 'happy'; s.moodSince = t }
-    else if (error && !s.error) { s.mood = 'sad'; s.moodSince = t }
-    Object.assign(s, { agent, busy, error })
+    if (busy && !s.busy) { s.mood = 'working'; s.moodSince = t; s.act = ''; s.next = t + .8 }
+    else if (!busy && s.busy) {
+      s.act = !error && t - s.moodSince > 60 && pace() && !reduced() ? 'fajerwerki' : ''; s.actAt = t
+      s.todo = []; s.mood = error ? 'sad' : 'happy'; s.moodSince = t; s.next = t + 6
+    } else if (error && !s.error) { s.mood = 'sad'; s.moodSince = t; s.act = '' }
+    if (work && work !== s.work && busy) { enqueue(s, acts, t); if (!s.act && s.todo.length) s.next = 0 }
+    Object.assign(s, { agent, busy, error, work })
     queueMicrotask(() => wake.current())
+  }
+  const perform = () => {
+    if (show || reduced()) return
+    const t = now()
+    s.act = s.last = pickAct(s.last); s.actAt = t; s.cut = t + HOLD_ACT; s.start = Math.min(s.start, t - animLen(s.anim))
+    wake.current()
   }
 
   useEffect(() => {
     const el = canvas.current, g = el?.getContext('2d')
     if (!el || !g) return
-    let raf = 0, timer = 0, dead = false
+    let raf = 0, timer = 0, dead = false, shot: Shot | null = null, from: Shot | null = null, key = '', turned = -9
+    const began = now()
     function frame() {
       if (dead || !el || !g) return
       const dpr = window.devicePixelRatio || 1, px = Math.max(1, Math.round(cell * dpr))
       if (el.width !== VIEW.w * px) { el.width = VIEW.w * px; el.height = VIEW.h * px }
-      const t = now(), m: Mascot = { anim: s.anim, t: t - s.start, mood: s.mood, moodT: t - s.moodSince }
-      draw(g, px, m)
-      const wait = reduced() ? Infinity : repaintIn(m)
+      const t = now(), m: Mascot = { anim: s.anim, t: t - s.start, mood: s.mood, moodT: t - s.moodSince }, quiet = reduced()
+      if (show) {
+        const len = findAct(show)!.len
+        Object.assign(m, { t: 1e6, act: show, actT: still || quiet ? len * (({ atrament: .13, chowany: .95, kotwica: .8 } as Record<string, number>)[show] ?? .62) : (t - began) % len })
+      } else if (!quiet) {
+        const between = pace()
+        if (over(s, t)) { s.act = ''; s.next = t + (s.busy ? 0 : between ? between[0] + Math.random() * (between[1] - between[0]) : 30) }
+        if (!s.act && t >= s.next && between && m.t >= animLen(s.anim) && !(s.mood === 'sad' && m.moodT < SAD_LEN) && !document.hidden) {
+          advance(s, s.busy, s.work.split('\n')[1]?.split(',')[0] || '', t)
+        }
+        if (s.act) { m.act = s.act; m.actT = t - s.actAt }
+      }
+      // Każda zmiana scenki, nastroju albo końca wejścia agenta zaczyna przejście od tego, co widać teraz.
+      const pose = m.act ? m.act + (show ? '' : s.actAt) : (s.mood === 'sad' ? effectiveMood(m) : s.mood) + (m.t < script(s.anim).end ? s.anim + s.start : '')
+      if (pose !== key) { from = key && !quiet && !document.hidden ? shot : null; key = pose; turned = t }
+      if (quiet) from = null
+      const k = from ? (t - turned) / blendLen(from, m.act || '') : 1
+      shot = draw(g, px, m, from, k)
+      if (k >= 1) from = null
+      if (quiet || still) return
+      let wait = from ? 0 : show ? .033 : repaintIn(m)
+      if (!m.act && s.next > t) wait = Math.min(wait, s.next - t)
+      if (document.hidden) wait = Math.max(wait, 1)
       if (wait === 0) raf = requestAnimationFrame(frame)
-      else if (wait !== Infinity) timer = window.setTimeout(frame, wait * 1000)
+      else timer = window.setTimeout(frame, wait * 1000)
     }
     wake.current = () => { cancelAnimationFrame(raf); clearTimeout(timer); frame() }
     frame()
     return () => { dead = true; cancelAnimationFrame(raf); clearTimeout(timer); wake.current = () => { } }
-  }, [cell])
+  }, [cell, show, still])
 
-  return <canvas ref={canvas} className="octo" role="img" aria-label={title} title={title}
+  return <canvas ref={canvas} className="octo" role="img" aria-label={title} title={title} onClick={perform}
     style={{ width: VIEW.w * cell, height: VIEW.h * cell }} />
 }

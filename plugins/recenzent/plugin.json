@@ -1,0 +1,18 @@
+{
+  "api": 1,
+  "id": "recenzent",
+  "name": "Recenzent zmian",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "Eye",
+  "category": "Kod",
+  "description": "Drugi model czyta zmiany w projekcie i wypisuje błędy od najpoważniejszego. Ręcznie albo po każdym commicie.",
+  "main": "main.cjs",
+  "permissions": [
+    "ask",
+    "project",
+    "system",
+    "notify",
+    "chat"
+  ]
+}

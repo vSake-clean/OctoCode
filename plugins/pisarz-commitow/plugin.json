@@ -1,0 +1,16 @@
+{
+  "api": 1,
+  "id": "pisarz-commitow",
+  "name": "Pisarz commitów",
+  "version": "1.0.0",
+  "author": "OctoCode",
+  "icon": "GitBranch",
+  "category": "Kod",
+  "description": "Układa opis commita z przygotowanych zmian. Możesz go poprawić i zatwierdzić bez wychodzenia z OctoCode.",
+  "main": "main.cjs",
+  "permissions": [
+    "ask",
+    "project",
+    "system"
+  ]
+}
