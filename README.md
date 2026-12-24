@@ -22,7 +22,7 @@ The `install.sh` command above builds from source instead. The script checks req
 
 You need Linux with X11 or Wayland, Git, a C compiler, Rust with Cargo and Node.js 20.19+ or 22.12+.
 
-The interface is in English or Polish. It follows your system, and you can change it in **Settings → Appearance → Language**. A few things are still Polish only: mission reports saved to disk, some command words such as `/pamiec`, and the plugin guide.
+The interface is in English or Polish. It follows your system, and you can change it in **Settings → Appearance → Language**. Some command words, such as `/pamiec`, are still Polish.
 
 Or build and launch it by hand:
 
