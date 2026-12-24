@@ -65,11 +65,15 @@ The octopus has 80 scenes: work, commands, sea, weather, play, space, holidays a
 
 Use **Pluginy** to install, disable and remove add-ons, either bundled or from your own folder. The first one is **Nadzorca Codex** (Codex Supervisor). DeepSeek reads a chosen Codex session from the ChatGPT app and writes to it until your instructions are met. It steers the session back on topic, resumes after a usage limit resets and can write on a schedule, for example every 300 minutes. After a refusal it sends at most two factual clarifications, then asks you.
 
-The catalogue has 22 plugins for AI, code, work and system tasks, including a change reviewer, model council, task queue, test guard, secret scanner and statistics. Their interface is in Polish.
+The catalogue has 23 plugins for AI, code, work and system tasks, including a change reviewer, model council, task queue, test guard, secret scanner and statistics. Their interface is in Polish.
 
 ![Plugin list with search and categories](docs/screenshots/plugins.png)
 
 **Kronikarz Obsidian** (Obsidian Chronicler) asks DeepSeek to summarize each finished session, saves the note in your vault and links it from the daily note.
+
+### Phone notifications
+
+The **Powiadomienia na telefon** plugin sends a short message through [ntfy](https://ntfy.sh) or your own Telegram bot when a mission ends or gets stuck, or when a command waits too long for approval. A notification at the end of a longer reply is optional. Nothing is sent until you set up a channel and press **Wyślij próbne** (send test). Messages are generic, such as "Misja skończona" (mission finished), and adding the chat title is a separate switch. A topic on ntfy.sh is public to anyone who knows its name, so keep the long random one. It works only while OctoCode is running, and you cannot approve commands from the phone.
 
 Plugin guides and API, in Polish: [plugins/README.md](plugins/README.md).
 

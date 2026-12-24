@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build --base=./ --assetsInlineLimit 0",
     "start": "electron .",
-    "test": "node --test tests/desktop.test.cjs tests/adapters.test.cjs tests/render.cjs tests/plugins.test.cjs tests/kronikarz.test.cjs tests/dodatki.test.cjs tests/codex.test.cjs tests/pamiec.test.cjs tests/mission.cjs tests/pomoc.test.cjs tests/komendy.cjs tests/laczniki.cjs tests/przejscia-silnik.cjs",
+    "test": "node --test tests/desktop.test.cjs tests/adapters.test.cjs tests/render.cjs tests/plugins.test.cjs tests/kronikarz.test.cjs tests/dodatki.test.cjs tests/codex.test.cjs tests/pamiec.test.cjs tests/mission.cjs tests/pomoc.test.cjs tests/nowe-telefon.cjs tests/komendy.cjs tests/laczniki.cjs tests/przejscia-silnik.cjs",
     "screenshots": "./build.sh && electron tests/screenshots.cjs && electron tests/misja-zrzuty.cjs"
   },
   "dependencies": {

@@ -1,4 +1,4 @@
-// 20 pluginów z katalogu: każdy startuje w swoim procesie, a logika działa na atrapach i tymczasowych projektach.
+// Pluginy z katalogu: każdy startuje w swoim procesie, a logika działa na atrapach i tymczasowych projektach.
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
@@ -29,9 +29,9 @@ function world(t) {
   return w
 }
 
-test('Katalog: 22 pluginy startują jako osobne procesy i pokazują poprawny widok', async t => {
+test('Katalog: 23 pluginy startują jako osobne procesy i pokazują poprawny widok', async t => {
   const w = world(t)
-  assert.equal(ids.length, 22)
+  assert.equal(ids.length, 23)
   const m = new Plugins({ config: w.dir + '/config', catalog, ask() { }, cancel() { }, notify() { }, changed() { } })
   t.after(() => m.stopAll())
   m.state({ cwd: w.cwd, title: 'x', uid: 1, items: [{ uid: 1, title: 'x', status: 'ready', cwd: w.cwd }] })

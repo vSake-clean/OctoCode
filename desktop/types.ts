@@ -29,7 +29,7 @@ export type State = {
 }
 export type Changes = { cwd: string, branch: string, count: number, error?: string, files: { file: string, state: string, plus: number, minus: number, diff: string }[] }
 export type PluginAction = { icon?: string, label: string, action: string, value?: unknown, primary?: boolean, plain?: boolean }
-export type Field = { key: string, type: 'text' | 'area' | 'number' | 'check' | 'select' | 'engine' | 'hidden', label: string, hint?: string, value?: string | number | boolean, options?: [string, string][], empty?: string, min?: number, max?: number, rows?: number, wide?: boolean }
+export type Field = { key: string, type: 'text' | 'secret' | 'area' | 'number' | 'check' | 'select' | 'engine' | 'hidden', label: string, hint?: string, value?: string | number | boolean, options?: [string, string][], empty?: string, min?: number, max?: number, rows?: number, wide?: boolean }
 export type Block =
   | { type: 'note', text: string }
   | { type: 'stats', items: [string, string | number, string?][] }

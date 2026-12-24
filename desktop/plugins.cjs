@@ -61,6 +61,7 @@ class Plugins {
     this.running = new Map()
     this.asks = new Map()
     this.errors = {}
+    this.born = Date.now()
     try { this.enabled = new Set(JSON.parse(fs.readFileSync(this.stateFile, 'utf8')).enabled) } catch { this.enabled = new Set() }
   }
   scan(dir) {
@@ -198,9 +199,9 @@ class Plugins {
     this.asks.delete(key)
     if (a.run.child.connected) a.run.child.send({ type: 'answer', id: a.id, ok, text })
   }
-  /** Skrót stanu okna dla pluginów z uprawnieniem project. Wysyłany tylko przy zmianie. */
+  /** Skrót stanu okna dla pluginów z uprawnieniem project. Wysyłany tylko przy zmianie. Zgoda to sam klucz, bez treści komendy. */
   state(s) {
-    const project = { cwd: s.cwd, title: s.title, uid: s.uid, items: s.items.filter(x => x.uid).map(({ uid, title, status, cwd }) => ({ uid, title, status, cwd })) }
+    const project = { cwd: s.cwd, title: s.title, uid: s.uid, items: s.items.filter(x => x.uid).map(({ uid, title, status, cwd, mission, ask }) => ({ uid, title, status, cwd, mission: mission || undefined, ask: ask ? this.born + '-' + ask : undefined })) }
     if (JSON.stringify(project) === JSON.stringify(this.project)) return
     this.project = project
     for (const run of this.running.values()) if (run.project && run.child.connected) run.child.send({ type: 'project', project })

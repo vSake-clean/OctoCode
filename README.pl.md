@@ -65,11 +65,15 @@ Ośmiorniczka ma 80 scenek: praca, komendy, morze, pogoda, zabawa, kosmos, świ�
 
 W **Pluginy** instalujesz, wyłączasz i usuwasz dodatki: wbudowane albo z własnego folderu. Pierwszy to **Nadzorca Codex**. DeepSeek czyta wybraną sesję Codex z aplikacji ChatGPT i pisze do niej, aż spełni Twoje instrukcje. Zawraca ją na temat, wznawia pracę po odnowieniu limitu i może pisać cyklicznie, na przykład co 300 minut. Po odmowie wysyła najwyżej dwa rzeczowe wyjaśnienia, potem pyta Ciebie.
 
-W katalogu są 22 pluginy w działach AI, Kod, Praca i System, między innymi recenzent zmian, rada modeli, kolejka zadań, strażnik testów, skaner sekretów i statystyki.
+W katalogu są 23 pluginy w działach AI, Kod, Praca i System, między innymi recenzent zmian, rada modeli, kolejka zadań, strażnik testów, skaner sekretów i statystyki.
 
 ![Lista pluginów z wyszukiwarką i działami](docs/screenshots/plugins.png)
 
 **Kronikarz Obsidian** po zakończeniu sesji prosi DeepSeeka o streszczenie i zapisuje notatkę w sejfie, z odnośnikiem w notatce dziennej.
+
+### Powiadomienia na telefon
+
+Plugin wysyła krótką wiadomość przez [ntfy](https://ntfy.sh) albo Twojego bota Telegram, gdy misja się skończy lub utknie albo gdy komenda za długo czeka na zgodę. Możesz też włączyć powiadomienie o końcu dłuższej odpowiedzi. Nic nie wychodzi, dopóki nie ustawisz kanału i nie naciśniesz **Wyślij próbne**. Treść jest ogólna, np. „Misja skończona”, a tytuł rozmowy dodajesz osobnym przełącznikiem. Temat na ntfy.sh jest publiczny dla każdego, kto go zna, więc zostaw długi, wylosowany. Działa tylko, gdy OctoCode jest włączony, a zgody na komendę nie udzielisz z telefonu.
 
 Instrukcje obu pluginów i opis tworzenia własnych: [plugins/README.md](plugins/README.md).
 
