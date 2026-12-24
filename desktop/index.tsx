@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useLayoutEffect, type KeyboardEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Button, Choice, Diff, Icon, Turn, statuses } from './widgets'
+import { Button, Choice, Copy, Diff, Icon, Turn, statuses, visible } from './widgets'
 import { SITES_TAB, Settings, applyLook, applyTheme, zoom } from './settings'
 import { PluginList, PluginPage, glyph } from './plugins'
 import { Octo } from './octo'
@@ -85,7 +85,7 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
   function showTask(id: string) {
     const target = document.getElementById('task-' + id)
     if (!target) return
-    if (target instanceof HTMLDetailsElement) target.open = true
+    for (let el: Element | null = target; el; el = el.parentElement) if (el instanceof HTMLDetailsElement) el.open = true
     toggleTasks(false)
     follow.current = false
     requestAnimationFrame(() => target.scrollIntoView({ block: 'center' }))
@@ -169,7 +169,7 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
     window.addEventListener('resize', resize)
     return () => window.removeEventListener('resize', resize)
   }, [])
-  useLayoutEffect(() => { follow.current = true; recall(-1); select(0); hideList(false); toggleTasks(false); focus() }, [s.uid])
+  useLayoutEffect(() => { follow.current = true; setAway(false); recall(-1); select(0); hideList(false); toggleTasks(false); focus() }, [s.uid])
   useLayoutEffect(() => { if (follow.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight }, [s, view])
   useLayoutEffect(() => { document.querySelector('.suggest .selected')?.scrollIntoView({ block: 'nearest' }) }, [index, draft])
   const list = s.items.filter(x => (x.title + ' ' + x.engine + ' ' + x.cwd).toLowerCase().includes(query.toLowerCase()))
@@ -201,11 +201,11 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
   // Ostatnie narzędzie w toku decyduje o scence Octo.
   const tool = s.busy ? s.messages.at(-1)?.tools.filter(t => t.status === 'running').at(-1) || s.messages.at(-1)?.tools.at(-1) : undefined
   const offline = web && (s.bridgeError || (!s.connected ? tr('Czekam na rozszerzenie Firefoksa') : null))
-  const turn = (m: State['messages'][0], i: number) => <Turn m={m} key={s.uid + '-' + i} engine={engine.name} taskId={!s.filter && !m.user ? m.tools.find(t => /^t\d+-/.test(t.id))?.id.split('-')[0] || s.tasks.filter(t => !t.parent).at(Math.floor(i / 2))?.id : undefined} />
+  const turn = (m: State['messages'][0], i: number) => <Turn m={m} key={s.uid + '-' + i} engine={engine.name} cwd={s.cwd} live={s.busy && i === s.messages.length - 1} taskId={!s.filter && !m.user ? m.tools.find(t => /^t\d+-/.test(t.id))?.id.split('-')[0] || s.tasks.filter(t => !t.parent).at(Math.floor(i / 2))?.id : undefined} />
   // Panel misji stoi przy swojej turze, a późniejsze wiadomości idą pod nim.
   // zadania misji pokazuje jej panel, więc drugi licznik tylko by mylił
   const missions = s.tasks.filter(t => !t.parent && t.title === 'misja').map(t => t.id), tree = s.tasks.filter(t => !missions.some(m => (t.parent || t.id) === m || t.parent?.startsWith(m + '-')))
-  const cut = s.mission ? missionAt(s.messages) : s.messages.length
+  const cut = s.mission ? missionAt(s.messages) : s.messages.length, lines = s.waiting ? s.waiting[1].trimEnd().split('\n').length : 0
   return <div className="layout" onDragOver={e => { e.preventDefault(); if (e.dataTransfer.types.includes('Files')) setDrag(true) }} onDragLeave={e => { if (!e.relatedTarget) setDrag(false) }} onDrop={e => {
     e.preventDefault(); setDrag(false)
     for (const f of Array.from(e.dataTransfer.files)) { const p = api.path(f); if (p) act('attach', p) }
@@ -250,40 +250,43 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
         {s.mission && <MissionPanel m={s.mission} act={act} root={missions.at(-1) || ''} insert={paste} />}
         {s.messages.slice(cut).map((m, i) => turn(m, i + cut))}
         {s.messages.length > 0 && <div className="line live"><Octo key={'octo' + s.uid} agent={s.agent} busy={s.busy} error={!!s.error} tool={tool} cell={5} title={tr('Kliknij Octo')} />
-          {s.busy && <><span className="dot running" />{s.status || tr('Pracuję…')}<Elapsed key={s.uid} /></>}</div>}
+          {s.busy && <span role="status">{s.status || tr('Pracuję…')}</span>}{s.busy && <Elapsed key={s.uid} />}</div>}
       </div>
       {away && s.messages.length > 0 && <div className="jump"><Button icon="ArrowDown" tip={tr('Przewiń na dół')} click={() => { const el = feed.current!; follow.current = true; el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }) }} /></div>}
       <div className="bottom">
-        {s.error && <div className="line error">{s.error}<i /><Button icon="X" tip={tr('Zamknij komunikat')} click={() => act('dismiss')} /></div>}
+        {s.error && <div className="line error" role="alert"><Icon name="CircleAlert" /><span>{s.error}</span><i /><Button icon="X" tip={tr('Zamknij komunikat')} click={() => act('dismiss')} /></div>}
         {!!s.todo?.length && <TodoList items={s.todo} />}
         {tree.length > 0 && <div className="tree">
           <Button icon="ListTree" tip={tr('Pokaż drzewo zadań')} click={() => toggleTasks(!tasks)}>{tr('Zadania · ')}{tree.filter(t => t.status === 'completed').length}/{tree.length}</Button>
           {tasks && <div className="tasklist scroll">{tree.map(t => <button key={t.id} title={tr('Przejdź do zadania')} onClick={() => showTask(t.id)} className={t.parent ? 'child' : ''}><Icon name={t.parent ? 'Bot' : 'MessageSquare'} /><span className={'dot ' + t.status} /><b>{t.engine}</b> {t.title} · {statuses[t.status]} · {Math.max(0, (t.ended || Math.floor(Date.now() / 1000)) - t.started)} s</button>)}</div>}
         </div>}
-        <div className="extras scroll">
-          {s.queue.map((q, i) => <div className="line" key={i}><Icon name="Clock" /><span className="ell">{q}</span><i />
+        {(s.queue.length > 0 || s.running.length > 0) && <div className="extras scroll">
+          {s.running.map(([key, cmd]) => <div className="line" key={key}><Icon name="Terminal" size={15} /><code className="ell" title={cmd}>{cmd}</code><i /><Button icon="SkipForward" tip={tr('Pomiń tylko tę komendę')} click={() => act('skip', '', key)}>{tr('Pomiń komendę')}</Button></div>)}
+          {s.queue.length > 0 && <div className="line head"><Icon name="Clock" size={15} /><b>{tr('Kolejka: ')}{s.queue.length}</b>{s.paused && <span>{tr('wstrzymana')}</span>}<i />
+            {s.paused && <Button icon="Play" tip={tr('Wznów kolejkę')} click={() => act('resume')}>{tr('Wznów kolejkę')}</Button>}</div>}
+          {s.queue.map((q, i) => <div className="line queued" key={i}><small>{i + 1}</small><span className="ell" title={q}>{q}</span><i />
             <Button icon="Play" tip={tr('Wyślij teraz')} click={() => act('now', '', i)} />
             <Button icon="Pencil" tip={tr('Edytuj wiadomość')} click={() => { reset(q); act('editQueue', '', i) }} />
             <Button icon="X" tip={tr('Usuń z kolejki')} click={() => act('dropQueue', '', i)} /></div>)}
-          {!!s.queue.length && s.paused && <Button icon="Play" tip={tr('Wznów kolejkę')} click={() => act('resume')}>{tr('Wznów kolejkę')}</Button>}
-          {s.running.map(([key, cmd]) => <div className="line" key={key}><span className="ell">{cmd}</span><i /><Button icon="SkipForward" tip={tr('Pomiń tylko tę komendę')} click={() => act('skip', '', key)}>{tr('Pomiń komendę')}</Button></div>)}
-        </div>
-        {s.waiting && <section className="approval"><b>{tr('Uruchomić w katalogu roboczym?')}</b><pre>{s.waiting[1]}</pre>
+        </div>}
+        {/* Bez kolorowania: pomyłka mogłaby pokazać fragment komendy jako komentarz. */}
+        {s.waiting && <section className="approval" role="group" aria-label={tr('Zgoda na komendę')}><header><Icon name="ShieldCheck" /><b>{tr('Uruchomić w katalogu roboczym?')}</b><i />{lines > 1 && <small>{tr('Wiersze: ')}{lines}</small>}<Copy text={s.waiting[1]} /></header>
+          <pre tabIndex={0} aria-label={tr('Komenda do uruchomienia')}>{visible(s.waiting[1])}</pre>
           <div className="row"><Button icon="Check" tip={tr('Zatwierdź tę komendę')} cls="primary" click={() => act('allow', '', s.waiting![0])}>{tr('Uruchom')}</Button>
             <Button icon="X" tip={tr('Odrzuć tę komendę')} click={() => act('deny', '', s.waiting![0])}>{tr('Odrzuć')}</Button></div></section>}
         <section className={'composer ' + (s.busy ? 'busy' : '')}>
           {!!menu.length && <div className="suggest scroll">{menu.map((c, i) => <button key={c.name} className={i === index ? 'selected' : ''} title={c.desc} onClick={() => accept(c)}>
             <Icon name="Command" size={14} /><b>{c.name}</b><span className="ell">{c.args || c.desc}</span></button>)}</div>}
-          {!!s.attachments.length && <div className="row wrap attachments">{s.attachments.map((file, i) => <Button key={i} icon="X" tip={tr('Odłącz ') + file} click={() => act('detach', '', i)}>{file}</Button>)}</div>}
+          {!!s.attachments.length && <div className="row wrap attachments">{s.attachments.map((file, i) => <Button key={i} icon="Paperclip" tip={tr('Odłącz ') + file} click={() => act('detach', '', i)}><span className="ell">{file}</span><Icon name="X" size={14} /></Button>)}</div>}
           <textarea ref={editor} rows={2} placeholder={s.busy ? tr('Dodaj wiadomość do kolejki…') : tr('Wpisz wiadomość lub /komendę…')} aria-label={tr('Wiadomość')} value={draft} onChange={e => { write(e.target.value); hideList(false); select(0); recall(-1) }} onKeyDown={keydown} />
           <div className="bar">
             <Button icon="Paperclip" tip={tr('Załącz plik')} click={attach} />
-            <Choice icon={web ? 'Globe' : 'Terminal'} tip={tr('Silnik')} value={s.engine} options={s.engines.map(e => [e.key, e.name])} choose={k => slash('/' + k)} />
-            {!web ? <Choice icon="Cpu" tip={tr('Model OpenCode')} value={s.model} options={Array.from(new Set(['', s.model, ...s.models])).map(x => [x, x || tr('Domyślny')])} choose={m => act('model', m)} /> :
-              !['claude', 'gemini'].includes(s.engine) && <Choice icon="Brain" tip={s.engine === 'deepseek' ? 'DeepThink' : tr('Myślenie na stronie')} value={String(s.config.web_thinking)} options={[['null', s.engine === 'deepseek' ? 'DeepThink' : tr('Myślenie')], ['true', tr('Włączone')], ['false', tr('Wyłączone')]]} choose={x => act('configure', '', undefined, { ...s.config, web_thinking: x === 'null' ? null : x === 'true' })} />}
-            {!web && s.variants.length > 0 && <Choice icon="Brain" tip={tr('Wariant lub budżet rozumowania')} value={s.effort} options={[['', 'Auto'], ...s.variants.map((x): [string, string] => [x, x])]} choose={v => act('effort', v)} />}
-            <Choice icon="Bot" tip="Agent (Tab)" value={s.agent} options={['plan', 'build', 'nyx'].map(x => [x, x])} choose={a => slash('/' + a)} />
-            <Choice icon="Workflow" tip={tr('Tryb pracy')} value={s.mode} options={[['solo', 'Solo'], ['plan', tr('Planer')], ['orkiestra', tr('Orkiestra')]]} choose={a => slash('/tryb ' + a)} />
+            <Choice icon={web ? 'Globe' : 'Terminal'} tip={tr('Silnik')} value={s.engine} cls="engine" options={s.engines.map(e => [e.key, e.name])} choose={k => slash('/' + k)} />
+            {!web ? <Choice icon="Cpu" cls="model" show={x => x.slice(x.lastIndexOf('/') + 1)} tip={tr('Model OpenCode')} value={s.model} options={Array.from(new Set(['', s.model, ...s.models])).map(x => [x, x || tr('Domyślny')])} choose={m => act('model', m)} /> :
+              !['claude', 'gemini'].includes(s.engine) && <Choice icon="Brain" cls={'extra' + (s.config.web_thinking ? ' set' : '')} tip={s.engine === 'deepseek' ? 'DeepThink' : tr('Myślenie na stronie')} value={String(s.config.web_thinking)} options={[['null', s.engine === 'deepseek' ? 'DeepThink' : tr('Myślenie')], ['true', tr('Włączone')], ['false', tr('Wyłączone')]]} choose={x => act('configure', '', undefined, { ...s.config, web_thinking: x === 'null' ? null : x === 'true' })} />}
+            {!web && s.variants.length > 0 && <Choice icon="Brain" cls={'extra' + (s.effort ? ' set' : '')} tip={tr('Wariant lub budżet rozumowania')} value={s.effort} options={[['', 'Auto'], ...s.variants.map((x): [string, string] => [x, x])]} choose={v => act('effort', v)} />}
+            <Choice icon="Bot" cls="agent" tip="Agent (Tab)" value={s.agent} options={['plan', 'build', 'nyx'].map(x => [x, x])} choose={a => slash('/' + a)} />
+            <Choice icon="Workflow" cls={'extra' + (s.mode !== 'solo' ? ' set' : '')} tip={tr('Tryb pracy')} value={s.mode} options={[['solo', 'Solo'], ['plan', tr('Planer')], ['orkiestra', tr('Orkiestra')]]} choose={a => slash('/tryb ' + a)} />
             {web && s.agent !== 'plan' && <Button icon="ShieldCheck" cls={s.config.approve ? 'enabled' : ''} tip={s.config.approve ? tr('Wyłącz pytania o zgodę') : tr('Pytaj przed wykonaniem komendy')} click={() => slash('/approve')} />}
             <Button icon="Repeat2" cls={s.loop ? 'enabled' : ''} tip={s.loop ? tr('Zatrzymaj pętlę') : tr('Ustaw pętlę')} click={() => s.loop ? slash('/loop stop') : reset('/loop ')}>{s.loop && ('#' + s.loop.runs + ' · ' + time(s.loop.seconds))}</Button>
             <i />
