@@ -195,6 +195,41 @@ test('Ranking: wyniki układają silniki dopiero po włączeniu, a czyszczenie j
   b.send('', 'missionForget'); const off = await b.wait(s => !s.ranking.length); assert.deepEqual(names(off), names(s)); assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {})
 })
 
+test('Wzór z załączonego obrazu: prawdziwe zdjęcia, własny serwer, poprawki i ocena modelu, który widzi', async t => {
+  const f = project(); t.after(f.dispose)
+  const free = net.createServer().listen(0, '127.0.0.1'); await new Promise(r => free.once('listening', r)); const port = free.address().port; await new Promise(r => free.close(r))
+  const page = color => `<!doctype html><body style="margin:0;background:${color}"><h1 style="color:#fff;margin:80px">Sklep</h1>`
+  f.write(f.home + '/projekt.html', page('#14285a'))
+  const made = execFileSync(path.join(root, 'bin/octo-zdjecie'), [f.home + '/projekt.html'], { cwd: f.home, env: { ...f.env, PWD: f.home }, encoding: 'utf8' }).match(/^\[ZDJECIE\] (.+)$/m)[1]
+  fs.copyFileSync(made, f.home + '/mój wzór.png')
+  fs.mkdirSync(f.home + '/.cache/opencode', { recursive: true }); f.write(f.home + '/.cache/opencode/models.json', { atrapa: { models: { 'mocny-pro': { modalities: { input: ['text', 'image'] } } } } })
+  f.write(f.env.OCTOCODE_OPENCODE, `#!${process.execPath}
+const fs = require('fs'), a = process.argv.slice(2), text = a.at(-1), model = a[a.indexOf('-m') + 1], files = a.filter((x, i) => a[i - 1] === '-f')
+if (a[0] === 'models') { console.log('atrapa/slaby-free\\natrapa/sredni\\natrapa/mocny-pro'); process.exit() }
+if (a[0] === 'session') { console.log('[]'); process.exit() }
+const task = text.includes('ANALIZA WYMAGAŃ') ? 'PLAN' : text.includes('PORÓWNANIE ZE WZOREM') ? 'OCENA' : (text.match(/^ZADANIE: (.*)$/m) || [])[1]
+fs.appendFileSync(process.env.HOME + '/wywolania', model + ' ' + task + ' ' + files.filter(x => fs.existsSync(x)).length + '\\n')
+const json = v => '\`\`\`json\\n' + JSON.stringify(v) + '\\n\`\`\`', page = ${page}
+let say = 'ok'
+if (task === 'PLAN') say = json({ summary: 'Granatowa strona', run: 'node serwer.js', tasks: [{ id: 'ui', title: 'Strona', stage: 'Frontend', desc: 'x', deps: [], files: ['index.html', 'serwer.js'] }], criteria: [{ text: 'jest', cmd: 'test -s index.html' }], shot: { target: 'http://localhost:${port}/', start: 'node serwer.js' } })
+if (task === 'Strona') { fs.writeFileSync('index.html', page('#fff')); fs.writeFileSync('serwer.js', "require('http').createServer((q, r) => r.end(require('fs').readFileSync('index.html'))).listen(${port}, '127.0.0.1')") }
+if (task === 'OCENA') say = json({ sees: true, differences: fs.readFileSync('index.html', 'utf8').includes('#14285a') ? [] : ['tło: ma być granatowe'] })
+if (task?.startsWith('Poprawki') && text.includes('ma być granatowe')) fs.writeFileSync('index.html', page('#14285a'))
+if (task?.startsWith('README')) fs.writeFileSync('README.md', 'Uruchom: node serwer.js')
+if (task?.startsWith('RECENZJA')) say = json({ problems: [], criteria: [] })
+console.log(JSON.stringify({ sessionID: 'ses_9', type: 'text', part: { id: 'a', text: say } }))
+`)
+  const b = start(t, f); await b.wait(s => s.models.length === 3)
+  b.send(f.home + '/mój wzór.png', 'attach'); await b.wait(s => s.attachments.length === 1)
+  b.send('/mission Sklep jak na obrazku'); const end = await b.wait(s => !s.busy && s.mission?.look?.judge && s.mission.status !== 'running'), look = end.mission.look
+  assert.equal(end.mission.status, 'done', JSON.stringify(end.mission.notes)); assert.equal(end.attachments.length, 0)
+  const scores = b.seen.map(s => s.mission?.look?.score).filter(n => n != null)
+  assert.ok(scores[0] < 40, 'biała strona: ' + scores[0]); assert.equal(look.score, 100); assert.deepEqual([look.rounds, look.judge, look.differences, look.note], [1, 'atrapa/mocny-pro', [], ''])
+  assert.deepEqual(f.log().filter(l => /PLAN|OCENA|Poprawki/.test(l)), ['atrapa/mocny-pro PLAN 1', 'atrapa/mocny-pro OCENA 2', 'atrapa/mocny-pro Poprawki do wzoru, runda 1 2', 'atrapa/mocny-pro OCENA 2'])
+  for (const p of [look.pattern, look.shot]) assert.match(p, /\/aplikacja\/\.octocode\/zdjecia\/zdjecie-\d+-\d+\.png$/)
+  await assert.rejects(new Promise((ok, no) => net.connect(port, '127.0.0.1').once('connect', ok).once('error', no)), 'serwer aplikacji został po misji')
+})
+
 test('TODO z OpenCode: jedna lista z todowrite, także po ponownym otwarciu', async t => {
   const f = project(); t.after(f.dispose)
   const b = start(t, f); await b.wait(s => s.models.length === 3)

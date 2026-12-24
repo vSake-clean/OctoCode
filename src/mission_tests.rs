@@ -33,6 +33,8 @@ fn ctx(engines: &[&str], f: impl Fn(&str, &str) -> Result<String, String> + Send
     let c = Ctx {
         ladder: Ladder::build(&set, &found, &Default::default()),
         board: Default::default(),
+        sees: Arc::new(|_| false),
+        camera: Arc::new(|_, _, _| Err("brak aparatu".into())),
         agents: 4,
         approve: false,
         agent: "build".into(),
@@ -527,4 +529,66 @@ fn board_counts_only_checked_work() {
     assert_eq!(go(&d.live(), &c).status, "done");
     let s = c.board.table()["x/m-free"][&1];
     assert_eq!((s.first, s.failed), (1, 0), "sam plan");
+}
+
+#[test]
+fn picture_is_compared_and_repaired_at_most_three_times() {
+    // (czy ktos widzi obrazy, ile razy ocena znajduje roznice) -> (rundy, sedzia, uwaga)
+    for (eyes, bad, rounds, judge, note) in [(true, 1, 1, "x/m-free", ""), (true, 9, 3, "x/m-free", "Po 3 rundach"), (false, 0, 0, "", "żaden dostępny model nie widzi")] {
+        let d = Dir::new(&format!("wzor-{eyes}-{bad}"));
+        let app = d.app();
+        let shots = app.join(".octocode/zdjecia");
+        std::fs::create_dir_all(&shots).unwrap();
+        let mut p: Value = from_reply(&plan(json!([{"id": "a", "title": "a", "stage": "Frontend", "desc": "x", "files": ["index.html"], "level": 1}]), json!([{"text": "plik", "cmd": "test -f index.html"}]))).unwrap();
+        p["shot"] = json!({"target": "index.html"});
+        let asked = Arc::new(AtomicUsize::new(0));
+        let (n, a) = (asked.clone(), app.clone());
+        let answer = usual(app.clone(), format!("```json\n{p}\n```"), move |_, _| {
+            std::fs::write(a.join("index.html"), "x").unwrap();
+            Ok("ok".into())
+        });
+        let (mut c, _) = ctx(&["x/m-free"], |_, _| Ok(String::new()));
+        c.sees = Arc::new(move |_| eyes);
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let log = sent.clone();
+        c.exec = Arc::new(move |spec, job, _h, _on| {
+            if job.text.contains("PORÓWNANIE ZE WZOREM") {
+                assert!(job.dry && job.text.contains("40 na 100"));
+                log.lock().unwrap().push(("ocena", job.shots.len()));
+                let diff: &[&str] = if n.fetch_add(1, Ordering::SeqCst) < bad { &["nagłówek: ma być granatowy"] } else { &[] };
+                return Ok(format!("```json\n{}\n```", json!({"sees": true, "differences": diff})));
+            }
+            if job.text.contains("ZADANIE: Poprawki do wzoru") {
+                assert!(job.text.contains("ma być granatowy"));
+                log.lock().unwrap().push(("poprawki", job.shots.len()));
+            } else if job.text.contains("ANALIZA WYMAGAŃ") {
+                assert!(job.text.contains("\"shot\"") && job.text.contains("WZÓR WYGLĄDU"));
+                log.lock().unwrap().push(("plan", job.shots.len()));
+            }
+            answer(&spec.label(), &job.text)
+        });
+        let count = AtomicUsize::new(1);
+        c.camera = Arc::new(move |a, _, _| {
+            if a[0] == "--porownaj" {
+                return Ok("[PODOBIENSTWO] 40".into());
+            }
+            let f = shots.join(format!("zdjecie-{}-1.png", count.fetch_add(1, Ordering::SeqCst)));
+            std::fs::write(&f, [b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".as_slice(), &1280u32.to_be_bytes(), &800u32.to_be_bytes()].concat()).unwrap();
+            Ok(format!("[ZDJECIE] {}", f.display()))
+        });
+        let live = d.live();
+        live.change(|s| s.look = Some(Look { source: "/wzor.png".into(), ..Default::default() }));
+        let s = go(&live, &c);
+        assert_eq!(s.status, "done", "{s:#?}");
+        let l = s.look.clone().unwrap();
+        assert_eq!((l.rounds, l.judge.as_str(), l.score, s.repairs), (rounds, judge, Some(40), 0));
+        assert!(l.note.contains(note) && l.note.is_empty() == note.is_empty(), "{}", l.note);
+        let mut want = vec![("plan", usize::from(eyes))];
+        if eyes {
+            want.push(("ocena", 2));
+            want.extend([("poprawki", 2), ("ocena", 2)].repeat(rounds));
+        }
+        assert_eq!(*sent.lock().unwrap(), want);
+        assert!(report(&s).contains("## Zgodność ze wzorem") && report(&s).contains("40 na 100"));
+    }
 }

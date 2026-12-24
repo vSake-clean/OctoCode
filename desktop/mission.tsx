@@ -36,6 +36,9 @@ export function MissionPanel({ m, act, root, insert }: { m: Mission, act: Action
     {m.reason && <p className="why">{m.reason}</p>}
     {m.undone && (sure === '*' ? <Sure text={'Pliki i zadania wrócą do stanu sprzed cofnięcia zadania „' + m.undone + '”. Obecny stan też zostanie zapisany.'} label="Na pewno? Przywróć" yes={() => { ask(''); act('missionRedo') }} no={() => ask('')} />
       : <div className="row redo"><Button icon="History" tip={'Przywróć pliki i zadania sprzed cofnięcia „' + m.undone + '”'} click={() => ask('*')}>Odwróć cofnięcie</Button></div>)}
+    {m.look?.pattern && <div className="look"><figure><figcaption>Wzór</figcaption><Shot key={m.look.pattern} file={m.look.pattern} /></figure>
+      {m.look.shot && <figure><figcaption>Aplikacja{m.look.score != null && <> · podobieństwo {m.look.score}/100</>}</figcaption><Shot key={m.look.shot} file={m.look.shot} /></figure>}
+      <small>{m.look.note || (m.look.judge ? m.look.differences.length ? `${m.look.judge}: różnic ${m.look.differences.length}, runda poprawek ${m.look.rounds} z 3` : `${m.look.judge}: wygląda jak wzór` : 'Porównanie po zbudowaniu aplikacji.')}</small></div>}
     <details key={over ? 'po' : 'w toku'} open={!over}><summary title="Pokaż lub ukryj zadania"><Icon name="ChevronRight" />Zadania<small>{m.done}/{m.total}</small></summary>
       <ol className="jobs scroll">{m.tasks.map(t => <li key={t.id} id={'task-' + root + '-' + t.id} className={t.status} title={t.files.length ? 'Pliki: ' + t.files.join(', ') : undefined}>
         <Mark status={t.status} /><div><span>{t.title}</span>
