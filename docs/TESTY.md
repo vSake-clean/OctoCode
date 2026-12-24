@@ -2,7 +2,7 @@
 
 ## 24 grudnia 2026: wydanie 4.0
 
-**@SUMA@ testów zaliczonych, 0 nieudanych**: Rust 123, okno i pluginy w Electronie i Node.js @JS@.
+**234 testy zaliczone, 0 nieudanych, 1 pominięty** (ręczny podgląd klatek Octo): Rust 130, okno i pluginy w Electronie i Node.js 104.
 
 | Zakres | Sposób sprawdzenia |
 | --- | --- |

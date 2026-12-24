@@ -432,7 +432,7 @@ input[type=checkbox]:focus-visible { outline: 2px solid var(--accent-text); outl
 .opt+.opt { border-top: 1px solid var(--line); }
 .opts .opt.wide { grid-template-columns: minmax(0,1fr); } .opts .opt.check { display: grid; grid-template-columns: minmax(0,1fr) auto; }
 label.opt.check { cursor: pointer; }
-.about b { display: block; font-weight: 520; color: var(--text); font-size: 13.5px; } .opts .about small { margin-top: 1px; max-width: 62ch; }
+.what b { display: block; font-weight: 520; color: var(--text); font-size: 13.5px; } .opts .what small { margin-top: 1px; max-width: 62ch; }
 .opts .opt :is(input:not([type=checkbox]),select,textarea) { margin: 0; } .opt>small { margin: 0; }
 .opt>:is(input[type=number],.row,.seg,.switch,button) { justify-self: end; } .opts .opt input[type=number] { width: 92px; font-variant-numeric: tabular-nums; }
 .opt.wide>.row { justify-self: stretch; } .opt .size { min-width: 44px; text-align: center; font-weight: 560; font-variant-numeric: tabular-nums; }
@@ -552,7 +552,7 @@ main { position: relative; }
 .toasts [data-tone=Check]>svg:first-child { color: var(--green); } .toasts [data-tone=ShieldCheck]>svg:first-child { color: var(--amber); } .toasts [data-tone=CircleAlert]>svg:first-child { color: var(--red); }
 .jump { position: relative; height: 0; z-index: 2; display: grid; place-items: center; }
 .jump button { position: absolute; bottom: 8px; background: var(--raise); border: 1px solid var(--line2); border-radius: 50%; padding: 8px; box-shadow: var(--shadow); color: var(--text); animation: rise .2s var(--ease) both; }
-.elapsed { font-variant-numeric: tabular-nums; margin-left: 4px; }
+.elapsed { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; margin-left: 4px; }
 
 /* Markdown i kod */
 a { color: var(--accent-text); text-underline-offset: 3px; text-decoration-thickness: 1px; cursor: pointer; }
@@ -613,7 +613,7 @@ td { padding: 6px 11px; border: 1px solid var(--line); }
 :is(.card .deeds,.acts,.manage) button.quiet:hover { color: var(--red); background: var(--red-soft); }
 .access { margin-top: 6px; } .access summary { padding: 2px 0; font-size: 12.5px; color: var(--muted); display: inline-flex; gap: 6px; } .access summary:hover { background: none; color: var(--text); } .access[open]>summary>svg:first-child { transform: none; }
 .access ul { margin: 4px 0 0; padding-left: 17px; font-size: 12.5px; color: var(--soft); }
-.blank { color: var(--muted); font-size: 13px; } .wait { display: flex; align-items: center; gap: 9px; } .wait svg { animation: spin 1.1s linear infinite; }
+.blank { color: var(--muted); font-size: 13px; } .blank.wait { display: flex; align-items: center; gap: 9px; } .blank.wait svg { animation: spin 1.1s linear infinite; }
 .catalog>.blank { margin-top: 22px; } .catalog>div.blank { display: grid; justify-items: center; gap: 12px; padding: 34px 0; } div.blank button { border: 1px solid var(--line2); padding: 7px 12px; font-size: 13px; color: var(--text); }
 .plug { container-type: inline-size; }
 .about { display: flex; gap: 14px; margin-bottom: 20px; } .about .badge-icon { width: 44px; height: 44px; border-radius: 12px; }

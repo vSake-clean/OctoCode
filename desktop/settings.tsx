@@ -48,7 +48,7 @@ const fits = (query: string, ...texts: string[]) => fold(query).split(/\s+/).eve
 const Query = createContext('')
 /** Jedna opcja: nazwa z opisem i pole. `wide` daje pole pod opisem, `group` jest dla kilku przycisków, bo etykieta kliknęłaby pierwszy z nich. */
 function Opt({ name, hint = '', wide, group, cls = '', children }: { name: string, hint?: string, wide?: boolean, group?: boolean, cls?: string, children: ReactNode }) {
-  const css = 'opt ' + (wide ? 'wide ' : '') + cls, about = <span className="about"><b>{name}</b>{hint && <small>{hint}</small>}</span>
+  const css = 'opt ' + (wide ? 'wide ' : '') + cls, about = <span className="what"><b>{name}</b>{hint && <small>{hint}</small>}</span>
   if (!fits(useContext(Query), name, hint)) return null
   return group ? <div className={css} role="group" aria-label={name}>{about}{children}</div> : <label className={css}>{about}{children}</label>
 }

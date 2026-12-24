@@ -39,7 +39,7 @@ function Retry({ t, up }: { t: Job, up: boolean }) {
   return <><div className="retry"><span className="fell"><Icon name="CircleAlert" size={14} />{tr(`Próba ${t.tries} nie przeszła`)}</span>
     {t.status !== 'error' && <span className={live ? 'go' : 'wait'}><Icon name="ArrowRight" size={14} />{up ? live ? tr(`Próba ${n} na mocniejszym modelu`) : tr(`Próbę ${n} zrobi mocniejszy model`) : live ? tr(`Trwa próba ${n}`) : tr(`Czeka na próbę ${n}`)}
       {level > 0 && <span className="power" role="img" aria-label={tr(`Poziom modelu ${level} z 4`)} title={tr(`Poziom modelu ${level} z 4`) + ': ' + t.level}>{LEVELS.map((name, i) => <i key={name} className={i < level ? 'on' : ''} />)}</span>}</span>}</div>
-    {more.length ? <details className="cause" open={t.status === 'error'}><summary title={tr('Pokaż lub ukryj błąd')}><Icon name="ChevronRight" size={13} /><span className="ell">{first}</span></summary><pre>{more.join('\n')}</pre></details> : <pre>{first}</pre>}</>
+    {more.length ? <details className="cause" open={t.status === 'error'}><summary title={tr('Pokaż lub ukryj błąd')}><Icon name="ChevronRight" size={13} /><span className="ell">{tr(first)}</span></summary><pre>{more.join('\n')}</pre></details> : <pre>{tr(first)}</pre>}</>
 }
 /** Podfoldery z własnym Gitem, których cofnięcie nie obejmuje. */
 const apart = (repos?: string[] | null) => !!repos?.length && <li className="lost"><Icon name="GitBranch" size={14} /><span>{tr('Bez zmian zostaną foldery z własnym Gitem: ')}{repos.join(', ')}</span></li>
