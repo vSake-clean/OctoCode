@@ -377,7 +377,7 @@
  "Model czyta historię…": "The model is reading the history…",
  "Ostatnie 50 commitów": "Last 50 commits",
  "Nie udało się: {}": "Failed: {}",
- "Działa": "Running",
+ "Działa": "Working",
  "Zadania idą po kolei.": "Tasks run one after another.",
  "Dodaj zadania i naciśnij start.": "Add tasks and press start.",
  "Błędy": "Errors",
@@ -1127,5 +1127,8 @@
  "nie ma już pliku wzoru": "the reference file is gone",
  "pytanie: {}": "question: {}",
  "subagent: {}": "subagent: {}",
- "brak": "none"
+ "brak": "none",
+ "Ostatnio:": "Last:",
+ "W kolejce": "Queued",
+ "CLI gotowe": "CLI ready"
 }

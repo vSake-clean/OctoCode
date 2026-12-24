@@ -2,6 +2,7 @@ import { createElement, Fragment, memo, useEffect, useState, type ReactNode } fr
 import icons from './icons.json'
 import { isTodo } from './todo'
 import type { Changes, Message, Tool } from './types'
+import { tr } from './lang'
 
 export type Glyph = keyof typeof icons
 export function Icon({ name, size = 16 }: { name: Glyph, size?: number }) {
@@ -23,10 +24,10 @@ export function Choice({ icon, tip, value, options, choose }: { icon: Glyph, tip
     </select>
   </label>
 }
-export const statuses: Record<string, string> = { ready: 'Gotowe', completed: 'Gotowe', approval: 'Czeka na zgodę', running: 'W toku', loop: 'Pętla', pending: 'Oczekuje', error: 'Błąd', cancelled: 'Anulowano' }
+export const statuses: Record<string, string> = { ready: tr('Gotowe'), completed: tr('Gotowe'), approval: tr('Czeka na zgodę'), running: 'W toku', loop: tr('Pętla'), pending: tr('Oczekuje'), error: tr('Błąd'), cancelled: tr('Anulowano') }
 export function Copy({ text }: { text: string }) {
   const [done, set] = useState(false)
-  return <Button icon={done ? 'Check' : 'Copy'} tip={done ? 'Skopiowano' : 'Kopiuj tekst'} click={async () => {
+  return <Button icon={done ? 'Check' : 'Copy'} tip={done ? tr('Skopiowano') : tr('Kopiuj tekst')} click={async () => {
     if (await window.octo.copy(text)) { set(true); setTimeout(() => set(false), 1200) }
   }} />
 }
@@ -70,7 +71,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
       const start = i + 1
       while (++i < lines.length && lines[i].trim() !== fence[1]) { }
       const content = lines.slice(start, i).join('\n')
-      out.push(<section className="code" key={i}><header>{fence[2] || 'tekst'}<Copy text={content} /></header><pre>{paint(content, fence[2])}</pre></section>)
+      out.push(<section className="code" key={i}><header>{fence[2] || tr('tekst')}<Copy text={content} /></header><pre>{paint(content, fence[2])}</pre></section>)
     } else if (line.includes('|') && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1] || '') && lines[i + 1].includes('|')) {
       const cells = (s: string) => s.trim().replace(/^\||\|$/g, '').split('|').map((x, k) => <td key={k}>{inline(x.trim())}</td>)
       const rows = [<tr key={i}>{cells(line)}</tr>]; i++
@@ -94,7 +95,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
 export function Shot({ file }: { file: string }) {
   const [src, load] = useState(''), [big, grow] = useState(false)
   useEffect(() => { let on = true; void window.octo.shot(file).then(v => { if (on) load(v) }); return () => { on = false } }, [file])
-  return src ? <button type="button" className={'shot' + (big ? ' big' : '')} title={big ? 'Zmniejsz zdjęcie' : 'Powiększ zdjęcie'} onClick={() => grow(!big)}><img src={src} alt="Zdjęcie strony zrobione przez agenta" /></button> : null
+  return src ? <button type="button" className={'shot' + (big ? ' big' : '')} title={big ? tr('Zmniejsz zdjęcie') : tr('Powiększ zdjęcie')} onClick={() => grow(!big)}><img src={src} alt={tr('Zdjęcie strony zrobione przez agenta')} /></button> : null
 }
 const shots = (output: string) => [...new Set([...output.matchAll(/^\[ZDJECIE\] (\/.+\.png)$/gm)].map(m => m[1]))].slice(-4)
 function Step({ t }: { t: Tool }) {
@@ -102,7 +103,7 @@ function Step({ t }: { t: Tool }) {
   const label = t.input?.command || t.input?.task || t.input?.filePath || t.input?.path
   const taken = t.output && !live ? shots(t.output) : []
   return <><details id={'task-' + t.id} className="tool" open={live || undefined}>
-    <summary title="Pokaż lub ukryj szczegóły narzędzia"><Icon name="ChevronRight" /><Icon name={task ? 'Bot' : t.name === 'bash' ? 'Terminal' : 'FileCode'} />
+    <summary title={tr('Pokaż lub ukryj szczegóły narzędzia')}><Icon name="ChevronRight" /><Icon name={task ? 'Bot' : t.name === 'bash' ? 'Terminal' : 'FileCode'} />
       <b>{task ? (t.input?.engine || t.name) : t.name}</b><span>{String(label || '')}</span><small className={t.status}>{statuses[t.status] || t.status}</small>
     </summary>
     {t.input && <pre>{t.input.command || JSON.stringify(t.input, null, 2)}</pre>}
@@ -111,8 +112,8 @@ function Step({ t }: { t: Tool }) {
 }
 export function Turn({ m, engine, taskId }: { m: Message, engine: string, taskId?: string }) {
   return <article className={m.user ? 'mine' : ''} id={taskId ? 'task-' + taskId : undefined}>
-    <div className="by">{m.user ? 'Ty' : engine}<Copy text={m.content} /></div>
-    {m.reasoning && <details className="thought"><summary>Rozumowanie</summary><Markdown text={m.reasoning} /></details>}
+    <div className="by">{m.user ? tr('Ty') : engine}<Copy text={m.content} /></div>
+    {m.reasoning && <details className="thought"><summary>{tr('Rozumowanie')}</summary><Markdown text={m.reasoning} /></details>}
     {m.tools.filter(t => !isTodo(t.name)).map((t, i) => <Step key={t.id || i} t={t} />)}
     {m.user ? <div className="md">{m.content}</div> : <Markdown text={m.content} />}
   </article>
@@ -130,17 +131,17 @@ function Patch({ diff }: { diff: string }) {
 export function Diff({ d, close, refresh }: { d?: Changes, close: () => void, refresh: () => void }) {
   const plus = d?.files.reduce((n, f) => n + f.plus, 0), minus = d?.files.reduce((n, f) => n + f.minus, 0)
   return <aside className="right">
-    <header><Icon name="FileDiff" size={18} /><b>Zmiany</b><span className="count">{d?.count ?? '…'}</span><i />
-      <Button icon="RefreshCw" tip="Odśwież zmiany i sesje" click={refresh} />
-      <Button icon="PanelRight" tip="Zwiń zmiany" click={close} /></header>
-    {d?.count ? <div className="summary">Katalog roboczy<i /><span className="plus">+{plus}</span><span className="minus">−{minus}</span></div> : null}
+    <header><Icon name="FileDiff" size={18} /><b>{tr('Zmiany')}</b><span className="count">{d?.count ?? '…'}</span><i />
+      <Button icon="RefreshCw" tip={tr('Odśwież zmiany i sesje')} click={refresh} />
+      <Button icon="PanelRight" tip={tr('Zwiń zmiany')} click={close} /></header>
+    {d?.count ? <div className="summary">{tr('Katalog roboczy')}<i /><span className="plus">+{plus}</span><span className="minus">−{minus}</span></div> : null}
     <div className="scroll">
-      {!d?.count && <div className="empty"><Icon name="GitBranch" size={26} />{d?.error || (!d ? 'Sprawdzam Git…' : 'Brak zmian w plikach')}</div>}
+      {!d?.count && <div className="empty"><Icon name="GitBranch" size={26} />{d?.error || (!d ? tr('Sprawdzam Git…') : tr('Brak zmian w plikach'))}</div>}
       {d?.files.map((f, i) => <details className="patch" key={f.file} open={i === 0 || undefined}>
         <summary title={f.file}><Icon name="ChevronRight" /><span className="file">{f.file}</span><b className="plus">+{f.plus}</b><b className="minus">−{f.minus}</b></summary>
         <Patch diff={f.diff} />
       </details>)}
-      {d && d.files.length < d.count && <p>Pokazano {d.files.length} z {d.count} plików.</p>}
+      {d && d.files.length < d.count && <p>{tr('Pokazano ')}{d.files.length} z {d.count}{tr(' plików.')}</p>}
     </div>
   </aside>
 }

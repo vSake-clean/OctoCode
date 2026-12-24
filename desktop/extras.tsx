@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Icon, type Glyph } from './widgets'
 import { Octo } from './octo'
 import { ACTS } from './octo-acts'
+import { tr } from './lang'
 
 export type Entry = { group: string, name: string, hint?: string, icon: Glyph, run: () => void }
 const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/g, 'l')
@@ -17,22 +18,22 @@ export function Palette({ entries, close }: { entries: Entry[], close: () => voi
   const index = Math.min(at, found.length - 1), pick = (e?: Entry) => { if (e) { close(); e.run() } }
   useEffect(() => { box.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' }) }, [index, query])
   return <div className="shade top" onMouseDown={e => { if (e.currentTarget === e.target) close() }}>
-    <section className="palette" role="dialog" aria-modal aria-label="Paleta poleceń">
-      <label className="finder"><Icon name="Search" /><input autoFocus value={query} placeholder="Czego szukasz?" aria-label="Szukaj polecenia" onChange={e => { type(e.target.value); move(0) }} onKeyDown={e => {
+    <section className="palette" role="dialog" aria-modal aria-label={tr('Paleta poleceń')}>
+      <label className="finder"><Icon name="Search" /><input autoFocus value={query} placeholder={tr('Czego szukasz?')} aria-label={tr('Szukaj polecenia')} onChange={e => { type(e.target.value); move(0) }} onKeyDown={e => {
         if (e.nativeEvent.isComposing) return
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (found.length) move((index + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length) }
         else if (e.key === 'Enter') { e.preventDefault(); pick(found[index]) }
       }} /><kbd>Esc</kbd></label>
       <div className="scroll" ref={box}>{found.map((e, i) => <button key={e.group + e.name + i} className={i === index ? 'selected' : ''} title={e.name} onMouseMove={() => i !== index && move(i)} onClick={() => pick(e)}>
         <Icon name={e.icon} /><span className="ell">{e.name}</span>{e.hint && <small className="ell">{e.hint}</small>}<i /><small>{e.group}</small></button>)}
-        {!found.length && <p>Nic nie znalazłem.</p>}</div>
+        {!found.length && <p>{tr('Nic nie znalazłem.')}</p>}</div>
     </section>
   </div>
 }
 
 export type Note = { id: number, text: string, icon: Glyph, run?: () => void }
 export function Toasts({ list, drop }: { list: Note[], drop: (id: number) => void }) {
-  return <div className="toasts" role="status">{list.map(n => <button key={n.id} title={n.run ? 'Otwórz' : 'Zamknij'} onClick={() => { drop(n.id); n.run?.() }}><Icon name={n.icon} /><span>{n.text}</span></button>)}</div>
+  return <div className="toasts" role="status">{list.map(n => <button key={n.id} title={n.run ? tr('Otwórz') : tr('Zamknij')} onClick={() => { drop(n.id); n.run?.() }}><Icon name={n.icon} /><span>{n.text}</span></button>)}</div>
 }
 
 /** Uchwyt do zmiany szerokości panelu. Działa też strzałkami, podwójne kliknięcie przywraca domyślną. */
@@ -44,7 +45,7 @@ export function Grip({ side }: { side: 'left' | 'right' }) {
     px ? localStorage.setItem(key, px) : localStorage.removeItem(key)
   }
   const width = (el: Element) => (side === 'left' ? el.previousElementSibling : el.nextElementSibling)!.getBoundingClientRect().width
-  return <div className="grip" role="separator" aria-orientation="vertical" aria-label="Szerokość panelu" tabIndex={0} title="Przeciągnij, żeby zmienić szerokość"
+  return <div className="grip" role="separator" aria-orientation="vertical" aria-label={tr('Szerokość panelu')} tabIndex={0} title={tr('Przeciągnij, żeby zmienić szerokość')}
     onDoubleClick={() => set(null)}
     onKeyDown={e => { const d = e.key === 'ArrowLeft' ? -20 : e.key === 'ArrowRight' ? 20 : 0; if (d) { e.preventDefault(); set(width(e.currentTarget) + (side === 'left' ? d : -d)) } }}
     onPointerDown={e => {
@@ -66,10 +67,10 @@ export function Elapsed(): ReactNode {
 export function Gallery({ agent }: { agent: string }) {
   const [id, show] = useState(ACTS[0].id), act = ACTS.find(a => a.id === id)!
   return <div className="scroll page"><div className="column broad gallery">
-    <div className="card podium"><Octo key={id} agent={agent} busy={false} error={false} cell={12} show={id} title={act.name} /><h1>{act.name}</h1>
-      <p>Octo odgrywa scenki sam, gdy nic się nie dzieje, i dobiera je do pracy agenta. Możesz go też kliknąć.</p></div>
-    {[...new Set(ACTS.map(a => a.group))].map(g => <section key={g}><h4>{g} · {ACTS.filter(a => a.group === g).length}</h4>
-      <div className="acts-grid">{ACTS.filter(a => a.group === g).map(a => <button key={a.id} className={a.id === id ? 'on' : ''} title={'Pokaż: ' + a.name} onClick={() => { show(a.id); document.querySelector('.podium')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }}>
-        <Octo agent={agent} busy={false} error={false} cell={5} show={a.id} still title={a.name} /><span>{a.name}</span></button>)}</div></section>)}
+    <div className="card podium"><Octo key={id} agent={agent} busy={false} error={false} cell={12} show={id} title={tr(act.name)} /><h1>{tr(act.name)}</h1>
+      <p>{tr('Octo odgrywa scenki sam, gdy nic się nie dzieje, i dobiera je do pracy agenta. Możesz go też kliknąć.')}</p></div>
+    {[...new Set(ACTS.map(a => a.group))].map(g => <section key={g}><h4>{tr(g)} · {ACTS.filter(a => a.group === g).length}</h4>
+      <div className="acts-grid">{ACTS.filter(a => a.group === g).map(a => <button key={a.id} className={a.id === id ? 'on' : ''} title={tr('Pokaż: ') + tr(a.name)} onClick={() => { show(a.id); document.querySelector('.podium')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }}>
+        <Octo agent={agent} busy={false} error={false} cell={5} show={a.id} still title={tr(a.name)} /><span>{tr(a.name)}</span></button>)}</div></section>)}
   </div></div>
 }

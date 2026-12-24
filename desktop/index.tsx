@@ -11,6 +11,7 @@ import type { Action, State, Changes, Item, Command, PluginState } from './types
 import logo from '../assets/octocode.svg'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
+import { lang, localPlugins, localState, tr } from './lang'
 
 const api = window.octo
 const narrow = () => window.innerWidth < 1040
@@ -23,21 +24,22 @@ const DAY = 864e5
 const stamp = (v?: number | string) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n < 1e11 ? n * 1000 : n : Date.parse(String(v)) || 0 }
 export function period(v: number | string | undefined, now = new Date()) {
   const t = stamp(v), today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-  return !t ? 'Historia' : t >= today ? 'Dzisiaj' : t >= today - DAY ? 'Wczoraj' : t >= today - 6 * DAY ? 'Ostatnie 7 dni' : t >= today - 29 * DAY ? 'Ostatnie 30 dni' : 'Starsze'
+  return !t ? tr('Historia') : t >= today ? tr('Dzisiaj') : t >= today - DAY ? tr('Wczoraj') : t >= today - 6 * DAY ? tr('Ostatnie 7 dni') : t >= today - 29 * DAY ? tr('Ostatnie 30 dni') : tr('Starsze')
 }
-const time = (s: number | null) => s == null ? 'trwa' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
+const time = (s: number | null) => s == null ? tr('trwa') : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
 function Main() {
   const [s, state] = useState<State>(), [d, diff] = useState<Changes>(), [error, fatal] = useState('')
   const [notes, saveNotes] = useState(''), [drafts, setDrafts] = useState(empty), [plugins, setPlugins] = useState(noPlugins)
   const [insert, setInsert] = useState<{ text: string }>(), [toast, setToast] = useState<{ text: string }>()
   useEffect(() => {
+    api.send({ action: 'lang', text: lang })
     api.listen(v => {
       if (v.initial != null) setDrafts({ [v.uid]: v.initial })
       if (v.instructions != null) saveNotes(v.instructions)
-      state(v)
-    }, diff, fatal, setPlugins, text => setInsert({ text }), text => setToast({ text }))
+      state(localState(v))
+    }, v => diff(v.error ? { ...v, error: tr(v.error) } : v), v => fatal(tr(v)), v => setPlugins(localPlugins(v)), text => setInsert({ text }), text => setToast({ text: tr(text) }))
   }, [])
-  if (error || !s) return <div className="empty"><img src={logo} alt="OctoCode" />{error || 'Uruchamiam OctoCode…'}</div>
+  if (error || !s) return <div className="empty"><img src={logo} alt="OctoCode" />{error || tr('Uruchamiam OctoCode…')}</div>
   return <App s={s} insert={insert} toast={toast} plugins={plugins} d={d?.cwd === s.cwd ? d : undefined} notes={notes} saveNotes={saveNotes}
     draft={drafts[s.uid] || ''} write={val => setDrafts(all => ({ ...all, [s.uid]: val }))} />
 }
@@ -76,7 +78,7 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
   const before = useRef<Record<number, string>>({})
   useEffect(() => {
     for (const x of s.items) if (x.uid) {
-      if (before.current[x.uid] === 'running' && x.uid !== s.uid && x.status !== 'running') tell(statuses[x.status] + ': ' + (x.title || 'rozmowa'), x.status === 'error' ? 'CircleAlert' : x.status === 'approval' ? 'ShieldCheck' : 'Check', () => pick(x))
+      if (before.current[x.uid] === 'running' && x.uid !== s.uid && x.status !== 'running') tell(statuses[x.status] + ': ' + (x.title || tr('rozmowa')), x.status === 'error' ? 'CircleAlert' : x.status === 'approval' ? 'ShieldCheck' : 'Check', () => pick(x))
       before.current[x.uid] = x.status
     }
   }, [s.items])
@@ -174,31 +176,31 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
   const row = (x: Item) => {
     const provider = s.engines.find(e => e.key === x.engine)
     return <div className="item" key={x.uid || x.id}><button data-status={x.status} className={'session ' + (x.uid === s.uid && !view ? 'active' : '')} onClick={() => pick(x)} title={x.title + ' · ' + statuses[x.status] + ' · ' + x.cwd}>
-      <Icon name={x.status === 'approval' ? 'ShieldCheck' : x.status === 'running' ? 'Loader' : x.status === 'error' ? 'CircleAlert' : 'MessageSquare'} size={15} /><span className="ell">{x.title || 'Bez tytułu'}</span>
+      <Icon name={x.status === 'approval' ? 'ShieldCheck' : x.status === 'running' ? 'Loader' : x.status === 'error' ? 'CircleAlert' : 'MessageSquare'} size={15} /><span className="ell">{x.title || tr('Bez tytułu')}</span>
       {x.unseen && <span className="dot unseen" />}{x.engine !== 'opencode' && <em>{provider?.tag}</em>}
-    </button>{x.id && <Button icon="Star" cls={'pin ' + (pinned(x) ? 'on' : '')} tip={(pinned(x) ? 'Odepnij: ' : 'Przypnij: ') + x.title} click={() => pin(x.id!)} />}</div>
+    </button>{x.id && <Button icon="Star" cls={'pin ' + (pinned(x) ? 'on' : '')} tip={(pinned(x) ? tr('Odepnij: ') : tr('Przypnij: ')) + x.title} click={() => pin(x.id!)} />}</div>
   }
   const entries = (): Entry[] => [
-    { group: 'Akcja', name: 'Nowe zadanie', hint: 'Ctrl N', icon: 'Plus', run: newChat },
-    { group: 'Akcja', name: 'Załącz plik', icon: 'Paperclip', run: () => { visit(''); void attach() } },
-    { group: 'Akcja', name: 'Ustawienia', hint: 'Ctrl ,', icon: 'Settings', run: () => openSettings(true) },
-    { group: 'Akcja', name: left ? 'Zwiń sesje' : 'Pokaż sesje', hint: 'Ctrl B', icon: 'PanelLeft', run: () => side(true, !left) },
-    { group: 'Akcja', name: right ? 'Zwiń zmiany' : 'Pokaż zmiany', icon: 'PanelRight', run: () => { visit(''); side(false, !right) } },
-    { group: 'Akcja', name: 'Test stron', icon: 'Globe', run: () => openSettings(SITES_TAB) },
-    { group: 'Akcja', name: 'Pluginy', icon: 'Plug', run: () => visit('plugins') },
-    { group: 'Akcja', name: 'Scenki Octo', icon: 'Smile', run: () => visit('octo') },
+    { group: tr('Akcja'), name: tr('Nowe zadanie'), hint: 'Ctrl N', icon: 'Plus', run: newChat },
+    { group: tr('Akcja'), name: tr('Załącz plik'), icon: 'Paperclip', run: () => { visit(''); void attach() } },
+    { group: tr('Akcja'), name: tr('Ustawienia'), hint: 'Ctrl ,', icon: 'Settings', run: () => openSettings(true) },
+    { group: tr('Akcja'), name: left ? tr('Zwiń sesje') : tr('Pokaż sesje'), hint: 'Ctrl B', icon: 'PanelLeft', run: () => side(true, !left) },
+    { group: tr('Akcja'), name: right ? tr('Zwiń zmiany') : tr('Pokaż zmiany'), icon: 'PanelRight', run: () => { visit(''); side(false, !right) } },
+    { group: tr('Akcja'), name: tr('Test stron'), icon: 'Globe', run: () => openSettings(SITES_TAB) },
+    { group: tr('Akcja'), name: tr('Pluginy'), icon: 'Plug', run: () => visit('plugins') },
+    { group: tr('Akcja'), name: tr('Scenki Octo'), icon: 'Smile', run: () => visit('octo') },
     ...plugins.installed.filter(p => p.enabled).map((p): Entry => ({ group: 'Plugin', name: p.name, icon: glyph(p.icon), run: () => visit('plugin:' + p.id) })),
-    ...s.engines.map((e): Entry => ({ group: 'Silnik', name: e.name, hint: e.key === s.engine ? 'wybrany' : '', icon: e.key === 'opencode' ? 'Terminal' : 'Globe', run: () => slash('/' + e.key) })),
-    ...s.items.map((x): Entry => ({ group: 'Sesja', name: x.title || 'Bez tytułu', hint: x.cwd.split('/').pop(), icon: 'MessageSquare', run: () => pick(x) })),
-    ...s.commands.map((c): Entry => ({ group: 'Komenda', name: c.name, hint: c.desc, icon: 'Command', run: () => { visit(''); reset(c.name + (c.takes_args ? ' ' : '')) } }))]
+    ...s.engines.map((e): Entry => ({ group: tr('Silnik'), name: e.name, hint: e.key === s.engine ? tr('wybrany') : '', icon: e.key === 'opencode' ? 'Terminal' : 'Globe', run: () => slash('/' + e.key) })),
+    ...s.items.map((x): Entry => ({ group: tr('Sesja'), name: x.title || tr('Bez tytułu'), hint: x.cwd.split('/').pop(), icon: 'MessageSquare', run: () => pick(x) })),
+    ...s.commands.map((c): Entry => ({ group: tr('Komenda'), name: c.name, hint: c.desc, icon: 'Command', run: () => { visit(''); reset(c.name + (c.takes_args ? ' ' : '')) } }))]
   const pinned = (x: Item) => !!x.id && pins.includes(x.id)
-  const sections: [string, Item[]][] = [['Przypięte', list.filter(pinned)], ['Otwarte', list.filter(x => x.uid && !pinned(x))]]
+  const sections: [string, Item[]][] = [[tr('Przypięte'), list.filter(pinned)], [tr('Otwarte'), list.filter(x => x.uid && !pinned(x))]]
   for (const x of list.filter(x => !x.uid && !pinned(x))) { const name = period(x.updated), old = sections.find(p => p[0] === name); old ? old[1].push(x) : sections.push([name, [x]]) }
-  const order = ['Przypięte', 'Otwarte', 'Dzisiaj', 'Wczoraj', 'Ostatnie 7 dni', 'Ostatnie 30 dni', 'Starsze', 'Historia']
+  const order = [tr('Przypięte'), tr('Otwarte'), tr('Dzisiaj'), tr('Wczoraj'), tr('Ostatnie 7 dni'), tr('Ostatnie 30 dni'), tr('Starsze'), tr('Historia')]
   sections.sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))
   // Ostatnie narzędzie w toku decyduje o scence Octo.
   const tool = s.busy ? s.messages.at(-1)?.tools.filter(t => t.status === 'running').at(-1) || s.messages.at(-1)?.tools.at(-1) : undefined
-  const offline = web && (s.bridgeError || (!s.connected ? 'Czekam na rozszerzenie Firefoksa' : null))
+  const offline = web && (s.bridgeError || (!s.connected ? tr('Czekam na rozszerzenie Firefoksa') : null))
   const turn = (m: State['messages'][0], i: number) => <Turn m={m} key={s.uid + '-' + i} engine={engine.name} taskId={!s.filter && !m.user ? m.tools.find(t => /^t\d+-/.test(t.id))?.id.split('-')[0] || s.tasks.filter(t => !t.parent).at(Math.floor(i / 2))?.id : undefined} />
   // Panel misji stoi przy swojej turze, a późniejsze wiadomości idą pod nim.
   // zadania misji pokazuje jej panel, więc drugi licznik tylko by mylił
@@ -209,91 +211,91 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
     for (const f of Array.from(e.dataTransfer.files)) { const p = api.path(f); if (p) act('attach', p) }
   }}>
     {left && <aside className="left">
-      <header><Octo agent={s.agent} busy={s.busy} error={!!s.error} tool={tool} cell={3} intro title={'Octo · agent ' + s.agent} /><strong>OctoCode</strong><i /><Button icon="PanelLeft" tip="Zwiń sesje (Ctrl+B)" click={() => side(true, false)} /></header>
-      <nav><Button icon="Plus" tip="Nowe zadanie (Ctrl+N)" click={newChat}>Nowe zadanie<i /><kbd>Ctrl N</kbd></Button>
-        <Button icon="Command" tip="Paleta poleceń (Ctrl+P)" click={() => openPalette(true)}>Polecenia<i /><kbd>Ctrl P</kbd></Button>
-        <Button icon="Plug" cls={view === 'plugins' ? 'active' : ''} tip="Pluginy" click={() => visit('plugins')}>Pluginy</Button>
+      <header><Octo agent={s.agent} busy={s.busy} error={!!s.error} tool={tool} cell={3} intro title={'Octo · agent ' + s.agent} /><strong>OctoCode</strong><i /><Button icon="PanelLeft" tip={tr('Zwiń sesje (Ctrl+B)')} click={() => side(true, false)} /></header>
+      <nav><Button icon="Plus" tip={tr('Nowe zadanie (Ctrl+N)')} click={newChat}>{tr('Nowe zadanie')}<i /><kbd>Ctrl N</kbd></Button>
+        <Button icon="Command" tip={tr('Paleta poleceń (Ctrl+P)')} click={() => openPalette(true)}>{tr('Polecenia')}<i /><kbd>Ctrl P</kbd></Button>
+        <Button icon="Plug" cls={view === 'plugins' ? 'active' : ''} tip={tr('Pluginy')} click={() => visit('plugins')}>{tr('Pluginy')}</Button>
         {plugins.installed.some(p => p.enabled) && <div className="subs scroll">{plugins.installed.filter(p => p.enabled).map(p => <button key={p.id} title={p.name} className={'sub ' + (plugin?.id === p.id ? 'active' : '')} onClick={() => visit('plugin:' + p.id)}>
           <Icon name={glyph(p.icon)} /><span className="ell">{p.name}</span><i />{p.error ? <span className="dot error" /> : p.view?.blocks.some(b => b.type === 'card' && b.badge?.tone === 'live') && <span className="dot running" />}</button>)}</div>}</nav>
-      <label className="finder"><Icon name="Search" /><input ref={finder} value={query} onChange={e => search(e.target.value)} placeholder="Szukaj sesji…" aria-label="Szukaj sesji" />{query ? <Button icon="X" tip="Wyczyść wyszukiwanie" click={() => search('')} /> : <kbd>Ctrl K</kbd>}</label>
+      <label className="finder"><Icon name="Search" /><input ref={finder} value={query} onChange={e => search(e.target.value)} placeholder={tr('Szukaj sesji…')} aria-label={tr('Szukaj sesji')} />{query ? <Button icon="X" tip={tr('Wyczyść wyszukiwanie')} click={() => search('')} /> : <kbd>Ctrl K</kbd>}</label>
       <div className="scroll sessions">
         {sections.map(([name, items]) => items.length > 0 && <section key={name}><h4>{name}<i />{items.length}</h4>{items.map(row)}</section>)}
-        {!list.length && <p>Brak pasujących sesji.</p>}
+        {!list.length && <p>{tr('Brak pasujących sesji.')}</p>}
       </div>
-      <footer><button title={'Zmień katalog roboczy · ' + s.cwd} onClick={() => openSettings(true)}><Icon name="FolderOpen" /><span className="ell">{s.cwd.split('/').pop() || '/'}</span></button>
-        <Button icon="Settings" tip="Ustawienia" click={() => openSettings(true)} />
+      <footer><button title={tr('Zmień katalog roboczy · ') + s.cwd} onClick={() => openSettings(true)}><Icon name="FolderOpen" /><span className="ell">{s.cwd.split('/').pop() || '/'}</span></button>
+        <Button icon="Settings" tip={tr('Ustawienia')} click={() => openSettings(true)} />
         <div className="branch" title={s.cwd}><Icon name="GitBranch" size={14} /><span className="ell">{d?.branch || d?.error || '…'}</span></div>
       </footer>
     </aside>}
     {left && <Grip side="left" />}
     <main className={view ? 'plain' : s.messages.length || s.loading || current.id ? '' : 'start'}>
       <header>
-        {!left && <><Button icon="PanelLeft" tip="Pokaż sesje (Ctrl+B)" click={() => side(true, true)} /><Button icon="Plus" tip="Nowe zadanie (Ctrl+N)" click={newChat} /><Octo agent={s.agent} busy={s.busy} error={!!s.error} tool={tool} cell={2} title={'Octo · agent ' + s.agent} /></>}
-        <b className="ell">{plugin?.name || (view === 'octo' ? 'Scenki Octo' : view ? 'Pluginy' : s.title)}</b><i />
-        {view && <Button icon="X" tip="Wróć do rozmowy (Esc)" click={() => { visit(''); focus() }} />}
-        {!view && current.id && <><Button icon="Pencil" tip="Zmień nazwę rozmowy" click={() => reset('/rename ' + s.title)} />
-          <Button icon="Download" tip="Eksportuj rozmowę do Markdown" click={() => slash('/export')} />
-          <Button icon="Trash2" tip="Usuń zapisaną rozmowę" disabled={s.busy} click={() => { if (confirm('Usunąć rozmowę „' + s.title + '”?')) act('delete', current.id) }} /></>}
-        {!left && <Button icon="Settings" tip="Ustawienia" click={() => openSettings(true)} />}
-        {!view && !right && <Button icon="PanelRight" tip="Pokaż zmiany" click={() => side(false, true)}>{d?.count || ''}</Button>}
+        {!left && <><Button icon="PanelLeft" tip={tr('Pokaż sesje (Ctrl+B)')} click={() => side(true, true)} /><Button icon="Plus" tip={tr('Nowe zadanie (Ctrl+N)')} click={newChat} /><Octo agent={s.agent} busy={s.busy} error={!!s.error} tool={tool} cell={2} title={'Octo · agent ' + s.agent} /></>}
+        <b className="ell">{plugin?.name || (view === 'octo' ? tr('Scenki Octo') : view ? tr('Pluginy') : s.title)}</b><i />
+        {view && <Button icon="X" tip={tr('Wróć do rozmowy (Esc)')} click={() => { visit(''); focus() }} />}
+        {!view && current.id && <><Button icon="Pencil" tip={tr('Zmień nazwę rozmowy')} click={() => reset('/rename ' + s.title)} />
+          <Button icon="Download" tip={tr('Eksportuj rozmowę do Markdown')} click={() => slash('/export')} />
+          <Button icon="Trash2" tip={tr('Usuń zapisaną rozmowę')} disabled={s.busy} click={() => { if (confirm(tr('Usunąć rozmowę „') + s.title + '”?')) act('delete', current.id) }} /></>}
+        {!left && <Button icon="Settings" tip={tr('Ustawienia')} click={() => openSettings(true)} />}
+        {!view && !right && <Button icon="PanelRight" tip={tr('Pokaż zmiany')} click={() => side(false, true)}>{d?.count || ''}</Button>}
       </header>
-      {failure && <div className="line error">{failure}<i /><Button icon="X" tip="Zamknij komunikat" click={() => fail('')} /></div>}
+      {failure && <div className="line error">{failure}<i /><Button icon="X" tip={tr('Zamknij komunikat')} click={() => fail('')} /></div>}
       {view ? plugin ? <PluginPage key={plugin.id} plugin={plugin} s={s} run={run} /> : view === 'octo' ? <Gallery agent={s.agent} /> : <PluginList plugins={plugins} run={run} open={id => visit('plugin:' + id)} /> : <>
-      {s.filter && <div className="line"><Icon name="Search" />Filtruję po „{s.filter}”<Button icon="X" tip="Wyłącz filtr" click={() => slash('/search')} /></div>}
+      {s.filter && <div className="line"><Icon name="Search" />{tr('Filtruję po „')}{s.filter}”<Button icon="X" tip={tr('Wyłącz filtr')} click={() => slash('/search')} /></div>}
       <div className="scroll feed" ref={feed} onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 70; setAway(!follow.current) }}>
-        {!s.messages.length ? <div className="empty hero"><Octo agent={s.agent} busy={s.busy} error={!!s.error} tool={tool} cell={8} title="Kliknij Octo" />
-          <h1>{s.loading ? 'Wczytuję rozmowę…' : current.id ? 'Brak widocznych wiadomości' : 'Nad czym pracujemy?'}</h1>
-          {!current.id && <p>Opisz zadanie albo wpisz <code>/</code>, żeby wybrać komendę.</p>}
+        {!s.messages.length ? <div className="empty hero"><Octo agent={s.agent} busy={s.busy} error={!!s.error} tool={tool} cell={8} title={tr('Kliknij Octo')} />
+          <h1>{s.loading ? tr('Wczytuję rozmowę…') : current.id ? tr('Brak widocznych wiadomości') : tr('Nad czym pracujemy?')}</h1>
+          {!current.id && <p>{tr('Opisz zadanie albo wpisz ')}<code>/</code>{tr(', żeby wybrać komendę.')}</p>}
         </div> : s.messages.slice(0, cut).map(turn)}
         {s.mission && <MissionPanel m={s.mission} act={act} root={missions.at(-1) || ''} insert={paste} />}
         {s.messages.slice(cut).map((m, i) => turn(m, i + cut))}
-        {s.messages.length > 0 && <div className="line live"><Octo key={'octo' + s.uid} agent={s.agent} busy={s.busy} error={!!s.error} tool={tool} cell={5} title="Kliknij Octo" />
-          {s.busy && <><span className="dot running" />{s.status || 'Pracuję…'}<Elapsed key={s.uid} /></>}</div>}
+        {s.messages.length > 0 && <div className="line live"><Octo key={'octo' + s.uid} agent={s.agent} busy={s.busy} error={!!s.error} tool={tool} cell={5} title={tr('Kliknij Octo')} />
+          {s.busy && <><span className="dot running" />{s.status || tr('Pracuję…')}<Elapsed key={s.uid} /></>}</div>}
       </div>
-      {away && s.messages.length > 0 && <div className="jump"><Button icon="ArrowDown" tip="Przewiń na dół" click={() => { const el = feed.current!; follow.current = true; el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }) }} /></div>}
+      {away && s.messages.length > 0 && <div className="jump"><Button icon="ArrowDown" tip={tr('Przewiń na dół')} click={() => { const el = feed.current!; follow.current = true; el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }) }} /></div>}
       <div className="bottom">
-        {s.error && <div className="line error">{s.error}<i /><Button icon="X" tip="Zamknij komunikat" click={() => act('dismiss')} /></div>}
+        {s.error && <div className="line error">{s.error}<i /><Button icon="X" tip={tr('Zamknij komunikat')} click={() => act('dismiss')} /></div>}
         {!!s.todo?.length && <TodoList items={s.todo} />}
         {tree.length > 0 && <div className="tree">
-          <Button icon="ListTree" tip="Pokaż drzewo zadań" click={() => toggleTasks(!tasks)}>Zadania · {tree.filter(t => t.status === 'completed').length}/{tree.length}</Button>
-          {tasks && <div className="tasklist scroll">{tree.map(t => <button key={t.id} title="Przejdź do zadania" onClick={() => showTask(t.id)} className={t.parent ? 'child' : ''}><Icon name={t.parent ? 'Bot' : 'MessageSquare'} /><span className={'dot ' + t.status} /><b>{t.engine}</b> {t.title} · {statuses[t.status]} · {Math.max(0, (t.ended || Math.floor(Date.now() / 1000)) - t.started)} s</button>)}</div>}
+          <Button icon="ListTree" tip={tr('Pokaż drzewo zadań')} click={() => toggleTasks(!tasks)}>{tr('Zadania · ')}{tree.filter(t => t.status === 'completed').length}/{tree.length}</Button>
+          {tasks && <div className="tasklist scroll">{tree.map(t => <button key={t.id} title={tr('Przejdź do zadania')} onClick={() => showTask(t.id)} className={t.parent ? 'child' : ''}><Icon name={t.parent ? 'Bot' : 'MessageSquare'} /><span className={'dot ' + t.status} /><b>{t.engine}</b> {t.title} · {statuses[t.status]} · {Math.max(0, (t.ended || Math.floor(Date.now() / 1000)) - t.started)} s</button>)}</div>}
         </div>}
         <div className="extras scroll">
           {s.queue.map((q, i) => <div className="line" key={i}><Icon name="Clock" /><span className="ell">{q}</span><i />
-            <Button icon="Play" tip="Wyślij teraz" click={() => act('now', '', i)} />
-            <Button icon="Pencil" tip="Edytuj wiadomość" click={() => { reset(q); act('editQueue', '', i) }} />
-            <Button icon="X" tip="Usuń z kolejki" click={() => act('dropQueue', '', i)} /></div>)}
-          {!!s.queue.length && s.paused && <Button icon="Play" tip="Wznów kolejkę" click={() => act('resume')}>Wznów kolejkę</Button>}
-          {s.running.map(([key, cmd]) => <div className="line" key={key}><span className="ell">{cmd}</span><i /><Button icon="SkipForward" tip="Pomiń tylko tę komendę" click={() => act('skip', '', key)}>Pomiń komendę</Button></div>)}
+            <Button icon="Play" tip={tr('Wyślij teraz')} click={() => act('now', '', i)} />
+            <Button icon="Pencil" tip={tr('Edytuj wiadomość')} click={() => { reset(q); act('editQueue', '', i) }} />
+            <Button icon="X" tip={tr('Usuń z kolejki')} click={() => act('dropQueue', '', i)} /></div>)}
+          {!!s.queue.length && s.paused && <Button icon="Play" tip={tr('Wznów kolejkę')} click={() => act('resume')}>{tr('Wznów kolejkę')}</Button>}
+          {s.running.map(([key, cmd]) => <div className="line" key={key}><span className="ell">{cmd}</span><i /><Button icon="SkipForward" tip={tr('Pomiń tylko tę komendę')} click={() => act('skip', '', key)}>{tr('Pomiń komendę')}</Button></div>)}
         </div>
-        {s.waiting && <section className="approval"><b>Uruchomić w katalogu roboczym?</b><pre>{s.waiting[1]}</pre>
-          <div className="row"><Button icon="Check" tip="Zatwierdź tę komendę" cls="primary" click={() => act('allow', '', s.waiting![0])}>Uruchom</Button>
-            <Button icon="X" tip="Odrzuć tę komendę" click={() => act('deny', '', s.waiting![0])}>Odrzuć</Button></div></section>}
+        {s.waiting && <section className="approval"><b>{tr('Uruchomić w katalogu roboczym?')}</b><pre>{s.waiting[1]}</pre>
+          <div className="row"><Button icon="Check" tip={tr('Zatwierdź tę komendę')} cls="primary" click={() => act('allow', '', s.waiting![0])}>{tr('Uruchom')}</Button>
+            <Button icon="X" tip={tr('Odrzuć tę komendę')} click={() => act('deny', '', s.waiting![0])}>{tr('Odrzuć')}</Button></div></section>}
         <section className={'composer ' + (s.busy ? 'busy' : '')}>
           {!!menu.length && <div className="suggest scroll">{menu.map((c, i) => <button key={c.name} className={i === index ? 'selected' : ''} title={c.desc} onClick={() => accept(c)}>
             <Icon name="Command" size={14} /><b>{c.name}</b><span className="ell">{c.args || c.desc}</span></button>)}</div>}
-          {!!s.attachments.length && <div className="row wrap attachments">{s.attachments.map((file, i) => <Button key={i} icon="X" tip={'Odłącz ' + file} click={() => act('detach', '', i)}>{file}</Button>)}</div>}
-          <textarea ref={editor} rows={2} placeholder={s.busy ? 'Dodaj wiadomość do kolejki…' : 'Wpisz wiadomość lub /komendę…'} aria-label="Wiadomość" value={draft} onChange={e => { write(e.target.value); hideList(false); select(0); recall(-1) }} onKeyDown={keydown} />
+          {!!s.attachments.length && <div className="row wrap attachments">{s.attachments.map((file, i) => <Button key={i} icon="X" tip={tr('Odłącz ') + file} click={() => act('detach', '', i)}>{file}</Button>)}</div>}
+          <textarea ref={editor} rows={2} placeholder={s.busy ? tr('Dodaj wiadomość do kolejki…') : tr('Wpisz wiadomość lub /komendę…')} aria-label={tr('Wiadomość')} value={draft} onChange={e => { write(e.target.value); hideList(false); select(0); recall(-1) }} onKeyDown={keydown} />
           <div className="bar">
-            <Button icon="Paperclip" tip="Załącz plik" click={attach} />
-            <Choice icon={web ? 'Globe' : 'Terminal'} tip="Silnik" value={s.engine} options={s.engines.map(e => [e.key, e.name])} choose={k => slash('/' + k)} />
-            {!web ? <Choice icon="Cpu" tip="Model OpenCode" value={s.model} options={Array.from(new Set(['', s.model, ...s.models])).map(x => [x, x || 'Domyślny'])} choose={m => act('model', m)} /> :
-              !['claude', 'gemini'].includes(s.engine) && <Choice icon="Brain" tip={s.engine === 'deepseek' ? 'DeepThink' : 'Myślenie na stronie'} value={String(s.config.web_thinking)} options={[['null', s.engine === 'deepseek' ? 'DeepThink' : 'Myślenie'], ['true', 'Włączone'], ['false', 'Wyłączone']]} choose={x => act('configure', '', undefined, { ...s.config, web_thinking: x === 'null' ? null : x === 'true' })} />}
-            {!web && s.variants.length > 0 && <Choice icon="Brain" tip="Wariant lub budżet rozumowania" value={s.effort} options={[['', 'Auto'], ...s.variants.map((x): [string, string] => [x, x])]} choose={v => act('effort', v)} />}
+            <Button icon="Paperclip" tip={tr('Załącz plik')} click={attach} />
+            <Choice icon={web ? 'Globe' : 'Terminal'} tip={tr('Silnik')} value={s.engine} options={s.engines.map(e => [e.key, e.name])} choose={k => slash('/' + k)} />
+            {!web ? <Choice icon="Cpu" tip={tr('Model OpenCode')} value={s.model} options={Array.from(new Set(['', s.model, ...s.models])).map(x => [x, x || tr('Domyślny')])} choose={m => act('model', m)} /> :
+              !['claude', 'gemini'].includes(s.engine) && <Choice icon="Brain" tip={s.engine === 'deepseek' ? 'DeepThink' : tr('Myślenie na stronie')} value={String(s.config.web_thinking)} options={[['null', s.engine === 'deepseek' ? 'DeepThink' : tr('Myślenie')], ['true', tr('Włączone')], ['false', tr('Wyłączone')]]} choose={x => act('configure', '', undefined, { ...s.config, web_thinking: x === 'null' ? null : x === 'true' })} />}
+            {!web && s.variants.length > 0 && <Choice icon="Brain" tip={tr('Wariant lub budżet rozumowania')} value={s.effort} options={[['', 'Auto'], ...s.variants.map((x): [string, string] => [x, x])]} choose={v => act('effort', v)} />}
             <Choice icon="Bot" tip="Agent (Tab)" value={s.agent} options={['plan', 'build', 'nyx'].map(x => [x, x])} choose={a => slash('/' + a)} />
-            <Choice icon="Workflow" tip="Tryb pracy" value={s.mode} options={[['solo', 'Solo'], ['plan', 'Planer'], ['orkiestra', 'Orkiestra']]} choose={a => slash('/tryb ' + a)} />
-            {web && s.agent !== 'plan' && <Button icon="ShieldCheck" cls={s.config.approve ? 'enabled' : ''} tip={s.config.approve ? 'Wyłącz pytania o zgodę' : 'Pytaj przed wykonaniem komendy'} click={() => slash('/approve')} />}
-            <Button icon="Repeat2" cls={s.loop ? 'enabled' : ''} tip={s.loop ? 'Zatrzymaj pętlę' : 'Ustaw pętlę'} click={() => s.loop ? slash('/loop stop') : reset('/loop ')}>{s.loop && ('#' + s.loop.runs + ' · ' + time(s.loop.seconds))}</Button>
+            <Choice icon="Workflow" tip={tr('Tryb pracy')} value={s.mode} options={[['solo', 'Solo'], ['plan', tr('Planer')], ['orkiestra', tr('Orkiestra')]]} choose={a => slash('/tryb ' + a)} />
+            {web && s.agent !== 'plan' && <Button icon="ShieldCheck" cls={s.config.approve ? 'enabled' : ''} tip={s.config.approve ? tr('Wyłącz pytania o zgodę') : tr('Pytaj przed wykonaniem komendy')} click={() => slash('/approve')} />}
+            <Button icon="Repeat2" cls={s.loop ? 'enabled' : ''} tip={s.loop ? tr('Zatrzymaj pętlę') : tr('Ustaw pętlę')} click={() => s.loop ? slash('/loop stop') : reset('/loop ')}>{s.loop && ('#' + s.loop.runs + ' · ' + time(s.loop.seconds))}</Button>
             <i />
-            {s.busy && <Button icon="Square" cls="stop" tip="Zatrzymaj (Esc)" click={() => act('stop')} />}
-            <Button cls="primary send" icon="ArrowUp" disabled={!draft.trim() || s.loading} tip={s.busy ? 'Dodaj do kolejki' : 'Wyślij (Enter)'} click={submit} />
+            {s.busy && <Button icon="Square" cls="stop" tip={tr('Zatrzymaj (Esc)')} click={() => act('stop')} />}
+            <Button cls="primary send" icon="ArrowUp" disabled={!draft.trim() || s.loading} tip={s.busy ? tr('Dodaj do kolejki') : tr('Wyślij (Enter)')} click={submit} />
           </div>
         </section>
-        {!s.messages.length && !current.id && <div className="row wrap starters"><Button icon="ListTree" tip="Wybierz agenta plan" click={() => slash('/plan')}>Zaplanuj</Button>
-          <Button icon="Code" tip="Wybierz agenta build" click={() => slash('/build')}>Programuj</Button>
-          <Button icon="Plug" tip="Otwórz pluginy" click={() => visit('plugins')}>Dodaj plugin</Button>
-          <Button icon="Smile" tip="Obejrzyj scenki Octo" click={() => visit('octo')}>Scenki Octo</Button></div>}
-        <div className="foot"><span className={'dot ' + current.status} /><span className="ell" title={s.status}>{s.status || statuses[current.status]}</span><i /><span className="ell" title={offline || s.usage || ''}>{web ? (offline || 'Firefox · połączono') : s.usage || 'OpenCode CLI'}</span></div>
+        {!s.messages.length && !current.id && <div className="row wrap starters"><Button icon="ListTree" tip={tr('Wybierz agenta plan')} click={() => slash('/plan')}>{tr('Zaplanuj')}</Button>
+          <Button icon="Code" tip={tr('Wybierz agenta build')} click={() => slash('/build')}>{tr('Programuj')}</Button>
+          <Button icon="Plug" tip={tr('Otwórz pluginy')} click={() => visit('plugins')}>{tr('Dodaj plugin')}</Button>
+          <Button icon="Smile" tip={tr('Obejrzyj scenki Octo')} click={() => visit('octo')}>{tr('Scenki Octo')}</Button></div>}
+        <div className="foot"><span className={'dot ' + current.status} /><span className="ell" title={s.status}>{s.status || statuses[current.status]}</span><i /><span className="ell" title={offline || s.usage || ''}>{web ? (offline || tr('Firefox · połączono')) : s.usage || 'OpenCode CLI'}</span></div>
       </div>
       </>}
     </main>
@@ -302,7 +304,7 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
     {settings !== false && <Settings start={settings === true ? 0 : settings} s={s} act={act} notes={notes} saveNotes={saveNotes} close={() => openSettings(false)} gallery={() => visit('octo')} />}
     {palette && <Palette entries={entries()} close={() => { openPalette(false); focus() }} />}
     <Toasts list={toasts} drop={id => setToasts(all => all.filter(n => n.id !== id))} />
-    {drag && <div className="drop"><Icon name="Paperclip" size={36} />Upuść pliki, żeby je załączyć</div>}
+    {drag && <div className="drop"><Icon name="Paperclip" size={36} />{tr('Upuść pliki, żeby je załączyć')}</div>}
   </div>
 }
 if (typeof document !== 'undefined') { applyTheme(); applyLook(); createRoot(document.getElementById('root')!).render(<Main />) }
