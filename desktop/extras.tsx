@@ -4,36 +4,57 @@ import { Octo } from './octo'
 import { ACTS } from './octo-acts'
 import { tr } from './lang'
 
-export type Entry = { group: string, name: string, hint?: string, icon: Glyph, run: () => void }
+/** `group` w liczbie pojedynczej służy szukaniu, `many` to nagłówek grupy. */
+export type Entry = { group: string, many: string, name: string, hint?: string, icon: Glyph, run: () => void }
+/** Pogrubia trafione słowa. Gdy uproszczenie zmieniło długość napisu, pokazuje go bez zmian. */
+function hit(name: string, words: string[]): ReactNode {
+  const flat = fold(name), marks = new Set<number>()
+  if (flat.length !== name.length) return name
+  for (const w of words) { const at = flat.indexOf(w); if (at >= 0) for (let i = 0; i < w.length; i++) marks.add(at + i) }
+  const out: ReactNode[] = []
+  for (let i = 0, j = 0; i < name.length; i = j) {
+    while (j < name.length && marks.has(j) === marks.has(i)) j++
+    out.push(marks.has(i) ? <b key={i}>{name.slice(i, j)}</b> : name.slice(i, j))
+  }
+  return out
+}
 const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/g, 'l')
 
 /** Paleta poleceń: sesje, pluginy, komendy i ustawienia w jednym polu. */
 export function Palette({ entries, close }: { entries: Entry[], close: () => void }) {
   const [query, type] = useState(''), [at, move] = useState(0), box = useRef<HTMLDivElement>(null)
-  const found = useMemo(() => {
-    const words = fold(query).split(/\s+/).filter(Boolean)
+  const words = useMemo(() => fold(query).split(/\s+/).filter(Boolean), [query])
+  // Najlepsze trafienie wyznacza pierwszą grupę, a strzałki idą w kolejności widocznej na ekranie.
+  const groups = useMemo(() => {
     const score = (e: Entry) => { const n = fold(e.name), all = n + ' ' + fold((e.hint || '') + ' ' + e.group); return !words.every(w => all.includes(w)) ? -1 : words.length && n.startsWith(words[0]) ? 2 : words.every(w => n.includes(w)) ? 1 : 0 }
-    return entries.map(e => [e, score(e)] as const).filter(x => x[1] >= 0).sort((a, b) => b[1] - a[1]).slice(0, 60).map(x => x[0])
-  }, [entries, query])
+    const all = new Map<string, Entry[]>()
+    for (const [e] of entries.map(e => [e, score(e)] as const).filter(x => x[1] >= 0).sort((a, b) => b[1] - a[1]).slice(0, 200)) all.get(e.many)?.push(e) ?? all.set(e.many, [e])
+    return [...all]
+  }, [entries, words])
+  const found = groups.flatMap(g => g[1])
   const index = Math.min(at, found.length - 1), pick = (e?: Entry) => { if (e) { close(); e.run() } }
-  useEffect(() => { box.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' }) }, [index, query])
+  useEffect(() => { index ? box.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' }) : box.current?.scrollTo(0, 0) }, [index, query])
   return <div className="shade top" onMouseDown={e => { if (e.currentTarget === e.target) close() }}>
     <section className="palette" role="dialog" aria-modal aria-label={tr('Paleta poleceń')}>
-      <label className="finder"><Icon name="Search" /><input autoFocus value={query} placeholder={tr('Czego szukasz?')} aria-label={tr('Szukaj polecenia')} onChange={e => { type(e.target.value); move(0) }} onKeyDown={e => {
+      <label className="finder"><Icon name="Search" /><input autoFocus value={query} placeholder={tr('Czego szukasz?')} aria-label={tr('Szukaj polecenia')} role="combobox" aria-expanded aria-controls="palette-list" aria-activedescendant={found.length ? 'palette-' + index : undefined} onChange={e => { type(e.target.value); move(0) }} onKeyDown={e => {
         if (e.nativeEvent.isComposing) return
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (found.length) move((index + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length) }
         else if (e.key === 'Enter') { e.preventDefault(); pick(found[index]) }
-      }} /><kbd>Esc</kbd></label>
-      <div className="scroll" ref={box}>{found.map((e, i) => <button key={e.group + e.name + i} className={i === index ? 'selected' : ''} title={e.name} onMouseMove={() => i !== index && move(i)} onClick={() => pick(e)}>
-        <Icon name={e.icon} /><span className="ell">{e.name}</span>{e.hint && <small className="ell">{e.hint}</small>}<i /><small>{e.group}</small></button>)}
+      }} /></label>
+      <div className="scroll" ref={box} id="palette-list" role="listbox" aria-label={tr('Polecenia')}>{groups.map(([name, list]) => <section key={name} role="group" aria-label={name}><h4 aria-hidden>{name}</h4>{list.map(e => {
+        const i = found.indexOf(e), keys = e.hint?.startsWith('Ctrl ')
+        return <button key={i} id={'palette-' + i} role="option" aria-selected={i === index} className={i === index ? 'selected' : ''} title={e.name} onMouseMove={() => i !== index && move(i)} onClick={() => pick(e)}>
+          <Icon name={e.icon} /><span className="ell">{hit(e.name, words)}</span>{e.hint && !keys && <small className="ell">{e.hint}</small>}<i />{keys && <kbd>{e.hint}</kbd>}</button>
+      })}</section>)}
         {!found.length && <p>{tr('Nic nie znalazłem.')}</p>}</div>
+      <footer><span><kbd>↑</kbd><kbd>↓</kbd>{tr('wybierz')}</span><span><kbd>Enter</kbd>{tr('otwórz')}</span><span><kbd>Esc</kbd>{tr('zamknij')}</span></footer>
     </section>
   </div>
 }
 
 export type Note = { id: number, text: string, icon: Glyph, run?: () => void }
 export function Toasts({ list, drop }: { list: Note[], drop: (id: number) => void }) {
-  return <div className="toasts" role="status">{list.map(n => <button key={n.id} title={n.run ? tr('Otwórz') : tr('Zamknij')} onClick={() => { drop(n.id); n.run?.() }}><Icon name={n.icon} /><span>{n.text}</span></button>)}</div>
+  return <div className="toasts" role="status">{list.map(n => <button key={n.id} data-tone={n.icon} title={n.run ? tr('Otwórz') : tr('Zamknij')} onClick={() => { drop(n.id); n.run?.() }}><Icon name={n.icon} /><span>{n.text}</span>{n.run && <Icon name="ArrowRight" size={14} />}</button>)}</div>
 }
 
 /** Uchwyt do zmiany szerokości panelu. Działa też strzałkami, podwójne kliknięcie przywraca domyślną. */

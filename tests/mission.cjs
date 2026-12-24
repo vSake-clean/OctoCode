@@ -365,7 +365,7 @@ test('React: panel misji i lista zadań, przyciski, brak surowego HTML', () => {
   controls.forEach(c => c.onClick()); assert.deepEqual(acts.splice(0), ['missionPause', 'missionReport', 'missionStop'])
   assert.match(show({ status: 'blocked', reason: 'Limit prób' }), /Wznów[\s\S]+Limit prób/)
   // Pierwsze kliknięcie cofania tylko pyta, więc nic jeszcze nie wysyła.
-  const undone = show({ status: 'paused', undone: 'Widok', tasks: [{ ...m.tasks[0], status: 'completed', undo: { back: ['Widok'], gone: 0 } }] })
+  const undone = show({ status: 'paused', undone: 'Widok', tasks: [{ ...m.tasks[0], status: 'completed', undo: { back: ['Widok'], gone: 0, repos: ['frontend'] } }] })
   assert.match(undone, /title="Wróć do stanu sprzed tego zadania"/); assert.match(undone, /Odwróć cofnięcie/)
   const ask = controls.filter(c => /Wróć do|sprzed cofnięcia/.test(c.title)); assert.equal(ask.length, 2); ask.forEach(c => c.onClick()); assert.deepEqual(acts, [])
   assert.ok(!show({}).includes('Wróć do stanu')); assert.match(show({ status: 'done' }), /wymaga Twojej zgody/)
