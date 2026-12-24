@@ -1,5 +1,20 @@
 # OctoCode na Linuksie · weryfikacja
 
+## 24 grudnia 2026: wydanie 4.0
+
+**@SUMA@ testów zaliczonych, 0 nieudanych**: Rust 123, okno i pluginy w Electronie i Node.js @JS@.
+
+| Zakres | Sposób sprawdzenia |
+| --- | --- |
+| Cofanie zadań misji | Prawdziwy proces, atrapy modeli, folder z Gitem i bez, dowiązania, pliki ignorowane, odwrócenie cofnięcia |
+| Wzór z obrazka | Prawdziwe zdjęcie aplikacji i runda poprawek, model oceniający to atrapa. Wzoru z adresu WWW nie przetestowano od początku do końca |
+| Ranking silników | Testy obliczeń, zapisu i kolejności na danych testowych |
+| Test stron | Atrapa rozszerzenia, bez wysyłania pytań do prawdziwych stron |
+| Powiadomienia na telefon | Lokalne atrapy ntfy i Telegrama. Prawdziwych serwerów i telefonu nie sprawdzono |
+| Angielski interfejs | Test sprawdza, że każdy polski tekst w kodzie okna ma tłumaczenie. Nagranie misji w README pokazuje okno po angielsku |
+
+Po polsku zostały: raport misji zapisywany na dysku, część nazw komend i przewodnik po pluginach.
+
 ## 22 grudnia 2026: próba na żywo w prawdziwym Firefoksie
 
 Okno OctoCode działało w Xvfb z osobną konfiguracją, a czaty otwierały się w Firefoksie użytkownika na jego kontach. Każdy silnik dostał to samo zadanie: policzyć jednym poleceniem sumę liczb z pliku, zapisać ją i podać (100), a potem bez narzędzi pomnożyć przez trzy (300).

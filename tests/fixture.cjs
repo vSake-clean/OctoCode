@@ -2,6 +2,9 @@ const fs = require('node:fs'), path = require('node:path'), os = require('node:o
 const { execFileSync } = require('node:child_process')
 function fixture() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'octocode-'))
+  // bez pamięci czcionek pierwszy Electron w pustym domu budowałby ją od nowa, kilka sekund na każdy test
+  const fonts = path.join(os.homedir(), '.cache/fontconfig')
+  if (fs.existsSync(fonts)) fs.cpSync(fonts, home + '/.cache/fontconfig', { recursive: true })
   const cwd = path.join(home, 'Atlas'), data = path.join(home, '.local/share/octocode')
   for (const d of [cwd, data + '/chats', home + '/legacy', home + '/.config/opencode/agents', cwd + '/.octocode/commands']) fs.mkdirSync(d, { recursive: true })
   const git = (...args) => execFileSync('git', args, { cwd, stdio: 'ignore', env: { ...process.env, HOME: home } })

@@ -104,7 +104,7 @@ Domyślnie nic nie wysyła. Kanał rusza dopiero po udanym **Wyślij próbne**, 
 | --- | --- |
 | Kiedy | Koniec misji, misja, która utknęła, komenda czekająca na zgodę dłużej niż 60 s i opcjonalnie koniec odpowiedzi dłuższej niż 5 min. Misja zatrzymana przez Ciebie nie wysyła nic |
 | Treść | Ogólna, np. „Misja skończona”. Tytuł rozmowy dodasz osobnym przełącznikiem. Komend plugin nie zna |
-| Token bota | Leży w `plugin-data/telefon.json` z prawami 600 i trafia tylko do `api.telegram.org`. Widok pokazuje „zapisany”. Plugin „Kopia rozmów” zapisuje cały folder ustawień, więc token będzie też w jego archiwach |
+| Token bota | Leży w `plugin-data/telefon.json` z prawami 600 i trafia tylko do `api.telegram.org`. Widok pokazuje „zapisany”. Plugin „Kopia rozmów” pomija ten plik, więc token nie trafia do archiwów. |
 | Połączenie | Tylko https, a http w tym komputerze i sieci lokalnej. Bez przekierowań. Najwyżej 3 próby, a gdy serwer zamilknie po wysłaniu, plugin nie ponawia, żeby nie wysłać dwa razy |
 | Tempo | Co najmniej 15 s przerwy i 30 wysyłek na godzinę. Zdarzenia z tego czasu idą jedną wiadomością |
 

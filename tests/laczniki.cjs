@@ -6,7 +6,7 @@ const zlib = require('node:zlib')
 const ts = require('typescript')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-require.extensions['.tsx'] = (mod, file) => mod._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+require.extensions['.ts'] = require.extensions['.tsx'] = (mod, file) => mod._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
   fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, esModuleInterop: true }
 }).outputText, file)
 const { ACTS, Stage } = require('../desktop/octo-acts.tsx')

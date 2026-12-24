@@ -2,7 +2,7 @@
 // Uruchom: node --test tests/przejscia-silnik.cjs. Z OCTO_KLATKI=katalog zapisuje też podgląd klatek (PPM).
 const fs = require('node:fs'), path = require('node:path'), ts = require('typescript'), assert = require('node:assert/strict')
 const { test } = require('node:test')
-require.extensions['.tsx'] = (mod, file) => mod._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), { fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText, file)
+require.extensions['.ts'] = require.extensions['.tsx'] = (mod, file) => mod._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), { fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText, file)
 const { draw, blendLen, blendTent, animFor, animLen, VIEW } = require('../desktop/octo.tsx'), { ACTS, findAct } = require('../desktop/octo-acts.tsx')
 
 const PX = 20, AGENTS = ['plan', 'build', 'nyx'], IDS = ['', ...ACTS.map(a => a.id)]

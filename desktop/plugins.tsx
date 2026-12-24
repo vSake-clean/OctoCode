@@ -11,8 +11,8 @@ const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, 
 /** Lista pluginów: zainstalowane, gotowe do instalacji i instalacja z folderu. */
 export function PluginList({ plugins, run, open }: { plugins: PluginState, run: Run, open: (id: string) => void }) {
   const [query, search] = useState(''), [group, pick] = useState('')
-  const all = [...plugins.installed, ...plugins.available], groups = [...new Set(all.map(p => p.category || 'Inne'))].sort((a, b) => a.localeCompare(b, 'pl'))
-  const fits = (p: PluginInfo) => (!group || (p.category || 'Inne') === group) && fold(p.name + ' ' + p.description).includes(fold(query))
+  const all = [...plugins.installed, ...plugins.available], groups = [...new Set(all.map(p => p.category || tr('Inne')))].sort((a, b) => a.localeCompare(b, 'pl'))
+  const fits = (p: PluginInfo) => (!group || (p.category || tr('Inne')) === group) && fold(p.name + ' ' + p.description).includes(fold(query))
   const mine = plugins.installed.filter(fits), more = plugins.available.filter(fits)
   const access = (p: PluginInfo) => p.permissions.length > 0 && <details className="access"><summary><Icon name="ShieldCheck" size={14} />{tr('Dostęp · ')}{p.permissions.length}</summary><ul>{p.permissions.map(x => <li key={x}>{x}</li>)}</ul></details>
   return <div className="scroll page"><div className="column broad">

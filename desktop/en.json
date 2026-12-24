@@ -1130,5 +1130,7 @@
  "brak": "none",
  "Ostatnio:": "Last:",
  "W kolejce": "Queued",
- "CLI gotowe": "CLI ready"
+ "CLI gotowe": "CLI ready",
+ "W toku": "In progress",
+ "Powód:": "Reason:"
 }

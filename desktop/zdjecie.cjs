@@ -89,7 +89,11 @@ const args = process.argv.slice(2).filter(a => a !== __filename && a !== '--head
 // własny profil na czas pracy, żeby nie ruszać katalogów użytkownika; sprząta go bin/octo-zdjecie
 app.setPath('userData', process.env.OCTO_PROFIL || fs.mkdtempSync(path.join(os.tmpdir(), 'octo-zdjecie-')))
 process.on('SIGTERM', () => app.exit(143))
-setTimeout(() => end('Strona nie wczytała się w 40 s'), 40000)
+let stage = 'start Electrona'
+const limit = secs => setTimeout(() => end(`Brak zdjęcia po ${secs} s. Zatrzymało się na etapie: ${stage}`), secs * 1000)
+// pierwszy start na nowym koncie buduje pamięć czcionek, a na zajętej maszynie trwa to długo, więc strona ma osobny limit
+const boot = limit(60)
+app.whenReady().then(() => { clearTimeout(boot); limit(40) })
 let options_
 if (args[0] === '--porownaj') app.whenReady().then(() => {
   const [a, b] = args.slice(1, 3).map(f => nativeImage.createFromPath(path.resolve(f || '')))
@@ -127,15 +131,24 @@ if (options_) {
     let status = 0
     web.on('did-navigate', (_e, _u, code) => { status = code })
     const js = code => web.executeJavaScript(code)
+    stage = 'wczytywanie strony'
     await win.loadURL(o.target)
     win.setContentSize(o.w, o.h)
+    stage = 'czcionki'
     await js('document.fonts?.ready.then(() => true)').catch(() => {})
     await new Promise(r => setTimeout(r, o.wait))
+    stage = 'odczyt treści'
     const page = await js(`(() => { const d = document.documentElement; return { title: document.title, w: d.scrollWidth, h: d.scrollHeight, iw: innerWidth, text: (document.body?.innerText || '').slice(0, 6000) } })()`)
     if (o.full) { win.setContentSize(o.w, Math.min(6000, Math.max(o.h, page.h))); await new Promise(r => setTimeout(r, 400)) }
     let image
-    for (let i = 0; i < 3; i++) { web.invalidate(); await new Promise(r => setTimeout(r, 120)); image = await web.capturePage() }
-    if (image.isEmpty()) throw Error('Pusty obraz')
+    stage = 'zdjęcie'
+    // capturePage czasem nie wraca, gdy maszyna jest zajęta: po 3 s próbujemy jeszcze raz
+    for (let good = 0, i = 0; good < 3 && i < 9; i++) {
+      web.invalidate(); await new Promise(r => setTimeout(r, 120))
+      const next = await Promise.race([web.capturePage(), new Promise(r => setTimeout(r, 3000))])
+      if (next) { image = next; good++ }
+    }
+    if (!image || image.isEmpty()) throw Error('Pusty obraz')
     const size = image.getSize(), file = save(image.toPNG())
     // treść strony ma przedrostek, żeby strona nie mogła podrobić wiersza ze zdjęciem
     const text = page.text.split('\n').map(line).filter(Boolean).slice(0, 40).map(l => '| ' + l.slice(0, 200))

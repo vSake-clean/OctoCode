@@ -261,7 +261,7 @@ test('React: panel misji i lista zadań, przyciski, brak surowego HTML', () => {
   const ts = require('typescript'), React = require('react'), { renderToStaticMarkup } = require('react-dom/server')
   let controls = []
   global.record = (type, props, ...kids) => { if (type === 'button') controls.push(props); return React.createElement(type, props, ...kids) }
-  require.extensions['.tsx'] = (mod, file) => mod._compile('const record = globalThis.record, React = require("react");\n' + ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+  require.extensions['.ts'] = require.extensions['.tsx'] = (mod, file) => mod._compile('const record = globalThis.record, React = require("react");\n' + ts.transpileModule(fs.readFileSync(file, 'utf8'), {
     fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, jsxFactory: 'record', jsxFragmentFactory: 'React.Fragment', target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText, file)
   const { Turn } = require('../desktop/widgets.tsx'), { TodoList } = require('../desktop/todo.tsx'), { MissionPanel, missionAt } = require('../desktop/mission.tsx')
   const m = { goal: '<b>cel</b>', status: 'running', reason: '', done: 18, total: 29, percent: 62, agents: 4, max: 8, errors: 2, run: '', report: '', package: '', notes: [], stages: [{ name: 'Backend', status: 'completed' }, { name: 'Frontend', status: 'running' }, { name: 'Testy', status: 'pending' }],

@@ -119,7 +119,7 @@ pub fn camera(args: &[String], cwd: &Path, h: &RunHandle) -> Result<String, Stri
     c.args(args);
     let mut g = Group::spawn(c, cwd).map_err(|e| format!("nie udało się uruchomić octo-zdjecie: {e}"))?;
     let start = Instant::now();
-    let end = g.wait(|| h.cancel.load(Ordering::SeqCst) || start.elapsed() > Duration::from_secs(75));
+    let end = g.wait(|| h.cancel.load(Ordering::SeqCst) || start.elapsed() > Duration::from_secs(110));
     let text = g.text();
     match end {
         Some(Some(0)) => Ok(text),

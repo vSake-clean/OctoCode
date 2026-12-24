@@ -12,7 +12,13 @@ OctoCode łączy lokalne OpenCode z siedmioma czatami w Firefoksie. Domyślny in
 curl -fsSL https://raw.githubusercontent.com/vSake-clean/OctoCode/main/install.sh | bash
 ```
 
-Skrypt sprawdza wymagania, pobiera kod do `~/OctoCode`, buduje go i dodaje skrót w menu i na pulpicie. Nie używa sudo. Uruchom go ponownie, żeby zaktualizować. Inny folder ustawisz w `OCTOCODE_DIR`.
+**Bez kompilowania:** pobierz `.deb` albo przenośne `.tar.gz` z [wydań](https://github.com/vSake-clean/OctoCode/releases/latest). Mają w sobie Electron i wymagają Debiana 13, Ubuntu 24.04 lub nowszych na komputerze 64-bitowym (glibc 2.39).
+
+```bash
+sudo apt install ./octocode_4.0.0_amd64.deb
+```
+
+Komenda z `install.sh` buduje program ze źródeł. Skrypt sprawdza wymagania, pobiera kod do `~/OctoCode`, buduje go i dodaje skrót w menu i na pulpicie. Nie używa sudo. Uruchom go ponownie, żeby zaktualizować. Inny folder ustawisz w `OCTOCODE_DIR`.
 
 Potrzebujesz Linuksa z X11 lub Waylandem, Git, kompilatora C, Rusta z Cargo i Node.js 20.19+ lub 22.12+.
 
@@ -21,6 +27,14 @@ Możesz też zbudować i uruchomić aplikację ręcznie:
 ```bash
 git clone https://github.com/vSake-clean/OctoCode.git && cd OctoCode && ./run.sh
 ```
+
+Interfejs jest po polsku albo angielsku. Idzie za językiem systemu, a zmienisz go w **Ustawienia → Wygląd → Język**.
+
+## Misja w akcji
+
+![Misja planuje, buduje, naprawia nieudane sprawdzenie i kończy](docs/screenshots/mission.gif)
+
+_Prawdziwy przebieg misji, z atrapami modeli zamiast kont._
 
 ## Zrzuty ekranu
 
@@ -46,6 +60,7 @@ W katalogu projektu uruchom `./run.sh`. Za pierwszym razem skrypt instaluje zale
 | `./run.sh --legacy` | Uruchamia dotychczasowe egui |
 | `./build.sh` | Buduje obie części bez otwierania okna |
 | `./install-desktop.sh` | Dodaje skrót OctoCode w menu i na pulpicie |
+| `./paczka.sh` | Buduje `.deb` i przenośne archiwum w `dist-paczki/` |
 | `./test.sh` | Buduje, sprawdza paczkę rozszerzenia i uruchamia testy Rust, Node i React |
 | `npm run screenshots` | W sesji graficznej otwiera projekt testowy i zapisuje obrazy PNG w `docs/screenshots/` |
 
@@ -183,6 +198,7 @@ W treści działają `$ARGUMENTS` oraz `$1`…`$9`. Gdy treść ich nie zawiera,
 - **Poziomy** ustawisz w zakładce „Misja”. Domyślny podział to wybór autorów. Modele płatne obciążają Twoje konto, więc te, których misja ma nie ruszać, wpisz w „Nie używaj w misji”.
 - **Równoległość**: zadania na różnych plikach idą naraz, do limitu agentów z ustawień.
 - **Pomoc innych modeli**: agent zadania, np. DeepSeek, może sam zapytać inny model albo oddać mu część pracy na plikach swojego zadania. Wezwani są widoczni pod zadaniem. Najwyżej 4 rundy po 4 zlecenia, tylko silniki z listy misji.
+- **Zrób tak jak na obrazku**: dołącz obraz do `/mission` albo wpisz `/mission wzór <plik albo adres> <cel>`. Po budowie OctoCode fotografuje aplikację, pokazuje oba obrazy modelowi, który widzi, i oddaje różnice do naprawy, najwyżej 3 rundy.
 - **Koniec**: misja jest gotowa dopiero, gdy wszystkie komendy sprawdzające przejdą. Jeśli którejś nie uruchomiono, panel pokaże „Bez pełnego sprawdzenia”.
 - **Sterowanie**: przyciski Pauza, Raport i Zatrzymaj albo `/mission pauza`, `wznow`, `stop`, `raport`. Po zamknięciu programu misja czeka na wznowienie. Raport trafia do `.octocode/raport-misji.md`.
 - **Wyniki**: ta sama zakładka pokazuje, jak silniki naprawdę wypadają w misjach, osobno na każdym poziomie: zaliczone od razu, po poprawkach, nieudane, awarie, średni czas i ostrożna ocena (dolna granica przedziału Wilsona 95%, więc kilka szczęśliwych prób nie daje wysokiej). Liczą się tylko próby sprawdzone komendą oraz plany, które sprawdza program. Recenzje, zadania bez sprawdzenia i polecenia, które odrzucisz, się nie liczą. Przełącznik „Układaj kolejność według wyników” jest domyślnie wyłączony. Po włączeniu wyniki zmieniają kolejność w poziomie od 5 prób, a poziom najwyżej o jeden i tylko przy wyraźnej próbie (np. 12 z 12 albo 1 z 8). Silniki wpisane przez Ciebie pełną nazwą i lista pominiętych zawsze mają pierwszeństwo. Zakładka mówi, który silnik został przesunięty i dlaczego. Wyniki zostają na Twoim komputerze w pliku `wyniki.json`.

@@ -18,7 +18,7 @@ function record(type, props, ...children) {
   if (typeof type === 'string' && props) controls.push({ type, ...props })
   return React.createElement(type, props, ...children)
 }
-require.extensions['.tsx'] = (mod, file) => {
+require.extensions['.ts'] = require.extensions['.tsx'] = (mod, file) => {
   const { outputText } = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
     fileName: file, compilerOptions: {
       module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, jsxFactory: "record", jsxFragmentFactory: "React.Fragment", target: ts.ScriptTarget.ES2022, esModuleInterop: true

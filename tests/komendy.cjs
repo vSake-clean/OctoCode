@@ -1,6 +1,6 @@
 // Która scenka Octo gra przy której komendzie.
 const fs = require('node:fs'), ts = require('typescript'), assert = require('node:assert/strict'), { test } = require('node:test')
-require.extensions['.tsx'] = (m, f) => m._compile(ts.transpileModule(fs.readFileSync(f, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText, f)
+require.extensions['.ts'] = require.extensions['.tsx'] = (m, f) => m._compile(ts.transpileModule(fs.readFileSync(f, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText, f)
 const { scenes, actsFor } = require('../desktop/octo-cmds.tsx'), { ACTS, pickAct } = require('../desktop/octo-acts.tsx')
 const is = (c, ...want) => assert.deepEqual(scenes(c), want, c)
 test('Komendy: git, łańcuchy, cudzysłowy, opakowania', () => {

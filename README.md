@@ -12,15 +12,29 @@ OctoCode connects local OpenCode with seven chats in Firefox. The default interf
 curl -fsSL https://raw.githubusercontent.com/vSake-clean/OctoCode/main/install.sh | bash
 ```
 
-The script checks requirements, downloads the source to `~/OctoCode`, builds it and adds a shortcut to the menu and desktop. It does not use sudo. Run it again to update. Set `OCTOCODE_DIR` to choose another folder.
+**Without compiling:** download the `.deb` or the portable `.tar.gz` from [Releases](https://github.com/vSake-clean/OctoCode/releases/latest). They include Electron and need Debian 13, Ubuntu 24.04 or newer on a 64-bit PC (glibc 2.39).
 
-You need Linux with X11 or Wayland, Git, a C compiler, Rust with Cargo and Node.js 20.19+ or 22.12+. The interface is in Polish.
+```bash
+sudo apt install ./octocode_4.0.0_amd64.deb
+```
+
+The `install.sh` command above builds from source instead. The script checks requirements, downloads the source to `~/OctoCode`, builds it and adds a shortcut to the menu and desktop. It does not use sudo. Run it again to update. Set `OCTOCODE_DIR` to choose another folder.
+
+You need Linux with X11 or Wayland, Git, a C compiler, Rust with Cargo and Node.js 20.19+ or 22.12+.
+
+The interface is in English or Polish. It follows your system, and you can change it in **Settings → Appearance → Language**. A few things are still Polish only: mission reports saved to disk, some command words such as `/pamiec`, and the plugin guide.
 
 Or build and launch it by hand:
 
 ```bash
 git clone https://github.com/vSake-clean/OctoCode.git && cd OctoCode && ./run.sh
 ```
+
+## Mission in action
+
+![A mission plans, builds, repairs a failed check and finishes](docs/screenshots/mission.gif)
+
+_A real mission run with mock models in place of real accounts._
 
 ## Screenshots
 
@@ -46,6 +60,7 @@ Run `./run.sh` from the project directory. The first run installs npm packages, 
 | `./run.sh --legacy` | Launch the existing egui interface |
 | `./build.sh` | Build both parts without opening a window |
 | `./install-desktop.sh` | Add the OctoCode shortcut to the menu and desktop |
+| `./paczka.sh` | Build the `.deb` and the portable archive in `dist-paczki/` |
 | `./test.sh` | Build, check the extension package and run Rust, Node and React tests |
 | `npm run screenshots` | Use a graphical session to capture the sample project as PNGs in `docs/screenshots/` |
 
@@ -65,7 +80,7 @@ The octopus has 80 scenes: work, commands, sea, weather, play, space, holidays a
 
 Use **Pluginy** to install, disable and remove add-ons, either bundled or from your own folder. The first one is **Nadzorca Codex** (Codex Supervisor). DeepSeek reads a chosen Codex session from the ChatGPT app and writes to it until your instructions are met. It steers the session back on topic, resumes after a usage limit resets and can write on a schedule, for example every 300 minutes. After a refusal it sends at most two factual clarifications, then asks you.
 
-The catalogue has 23 plugins for AI, code, work and system tasks, including a change reviewer, model council, task queue, test guard, secret scanner and statistics. Their interface is in Polish.
+The catalogue has 23 plugins for AI, code, work and system tasks, including a change reviewer, model council, task queue, test guard, secret scanner and statistics.
 
 ![Plugin list with search and categories](docs/screenshots/plugins.png)
 
@@ -183,6 +198,7 @@ The body supports `$ARGUMENTS` and `$1`…`$9`. If it has none of them, the argu
 - **Levels** are set in the „Misja” tab. The default split is the authors' choice. Paid models are billed to your account, so list the ones to avoid under „Nie używaj w misji”.
 - **Parallel work**: tasks on different files run together, up to the agent limit in settings.
 - **Help from other models**: the agent on a task, such as DeepSeek, can ask another model or hand it part of the work on that task's files. Called models appear under the task. Up to 4 rounds of 4 requests, only engines from the mission's list.
+- **Match a picture**: attach an image to `/mission`, or use `/mission wzór <file or address> <goal>`. After the build OctoCode captures the application, shows both images to a model that can see and sends the differences to repair, up to 3 rounds.
 - **Finish**: a mission is done only when every check command passes. If one was not run, the panel says „Bez pełnego sprawdzenia” (not fully checked).
 - **Controls**: Pauza, Raport and Zatrzymaj buttons, or `/mission pauza`, `wznow`, `stop`, `raport`. After you close the app, the mission waits to be resumed. The report is saved in `.octocode/raport-misji.md`.
 - **Results**: the same tab shows how your engines really do in missions, per level: passed at once, passed after fixes, failed, crashed, average time and a careful score (the lower bound of the 95% Wilson interval, so a few lucky tries do not give a high one). Only attempts checked by a command count, plus plans, which the program validates. Reviews, tasks without a check and commands you refused do not. The switch „Układaj kolejność według wyników” is off by default. When on, results reorder engines within a level from 5 attempts, and move an engine by one level at most, only on clear evidence (for example 12 of 12, or 1 of 8). Engines you typed in by full name and the skip list always win. The tab says which engine was moved and why. Results stay on your computer in `wyniki.json`.
