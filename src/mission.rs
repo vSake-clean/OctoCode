@@ -27,6 +27,10 @@ const STRIKES: usize = 2;
 /// Najdluzsza tura jednego zadania.
 const TURN: Duration = Duration::from_secs(45 * 60);
 const RESERVED: [&str; 6] = ["plan", "sprawdzenie", "wzor", "recenzja", "dokumentacja", "odbior"];
+/// Zadania, ktore dodaje program, a nie plan modelu.
+fn reserved(id: &str) -> bool {
+    RESERVED.contains(&id) || id.starts_with("naprawa-")
+}
 const README: &str = "test -s README.md && grep -qiE 'uruchom|instal|start|run' README.md";
 
 // ============================== STAN ==============================
@@ -483,7 +487,7 @@ fn accept_plan(p: Plan) -> Result<Accepted, String> {
         if t.id.is_empty() || t.id.len() > 40 || !t.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             bad.push(format!("zadanie {name}: id musi mieć litery, cyfry, - lub _"));
         }
-        if RESERVED.contains(&t.id.as_str()) || t.id.starts_with("naprawa-") {
+        if reserved(&t.id) {
             bad.push(format!("zadanie {name}: ta nazwa jest zajęta przez OctoCode"));
         }
         if ids[..i].contains(&t.id.as_str()) {
@@ -616,6 +620,11 @@ fn clip(s: &str, n: usize) -> String {
     let s = s.trim();
     let c = s.chars().count();
     if c <= n { s.into() } else { format!("…{}", s.chars().skip(c - n).collect::<String>()) }
+}
+
+/// Jak `truncate`, ale zostawia podzial na linie.
+fn cut(s: &str, n: usize) -> String {
+    if s.chars().count() <= n { s.into() } else { s.chars().take(n - 1).collect::<String>() + "..." }
 }
 
 /// Kogo i kiedy agent zadania moze wezwac.
@@ -1302,7 +1311,7 @@ pub fn run(live: &Live, ctx: &Ctx, tx: &Sender<Engine>, h: &RunHandle) {
                 t.status = status.into();
                 t.ended = Some(engine::now_secs());
                 if !t.engine.is_empty() {
-                    t.history.push(Try { engine: t.engine.clone(), level: t.level, result: truncate(note, 200) });
+                    t.history.push(Try { engine: t.engine.clone(), level: t.level, result: cut(note, 200) });
                 }
             };
             match out {
@@ -1495,18 +1504,34 @@ fn status_name(s: &str) -> &'static str {
 
 // ============================== RAPORT I PACZKA ==============================
 
-pub fn report(s: &State) -> String {
+/// Dopiski programu w wyjsciu komendy.
+const ADDED: [&str; 3] = ["(brak wyjścia)", "[przekroczono limit ", "nie udało się uruchomić bash: "];
+
+/// Raport w jezyku okna. Tlumaczone sa tylko slowa programu: cel, zalozenia, tytuly i kryteria z planu, uwagi
+/// modeli i wyjscie komend zostaja takie, jakie przyszly.
+pub fn report(s: &State, en: bool) -> String {
+    let tr = |x: &str| if en { lang::english(x) } else { x.to_string() };
+    // komunikat programu; to, co pod pierwsza linia, jest zwykle cudzym wyjsciem (`first`: czy pierwsza jest programu)
+    let told = |text: &str, first: bool| {
+        let all = text.starts_with("Plan odrzucony:");
+        let own = |i: usize, l: &str| all || (first && i == 0) || l.contains("` → ") || ADDED.iter().any(|a| l.starts_with(a));
+        text.split('\n').enumerate().map(|(i, l)| if own(i, l) { tr(l) } else { l.to_string() }).collect::<Vec<_>>().join("\n")
+    };
     let (a, b) = s.progress();
-    let mut o = format!("# Raport misji\n\n**Stan: {}.** {}\n\n**Cel:** {}\n\nZadania: {a}/{b}. Błędy do rozwiązania: {}.\n", status_name(&s.status), s.reason, s.goal, s.errors());
+    let mut o = format!("# {}\n\n**{}** {}\n\n", tr("Raport misji"), tr(&format!("Stan: {}.", status_name(&s.status))), told(&s.reason, true));
+    o.push_str(&format!("**{}** {}\n\n{}\n", tr("Cel:"), s.goal, tr(&format!("Zadania: {a}/{b}. Błędy do rozwiązania: {}.", s.errors()))));
     if !s.summary.trim().is_empty() {
-        o.push_str(&format!("\n## Założenia\n\n{}\n", s.summary.trim()));
+        o.push_str(&format!("\n## {}\n\n{}\n", tr("Założenia"), s.summary.trim()));
     }
     if !s.run.trim().is_empty() {
-        o.push_str(&format!("\n## Uruchomienie\n\nKomenda podana przez model w planie, OctoCode jej nie uruchamiał:\n\n```bash\n{}\n```\n", s.run.trim()));
+        let who = tr("Komenda podana przez model w planie, OctoCode jej nie uruchamiał:");
+        o.push_str(&format!("\n## {}\n\n{who}\n\n```bash\n{}\n```\n", tr("Uruchomienie"), s.run.trim()));
     }
+    // jedyne kryterium programu to README, reszta pochodzi od modeli
+    let text = |c: &Criterion| if c.last { tr(&c.text) } else { c.text.clone() };
     let (run, manual): (Vec<&Criterion>, Vec<&Criterion>) = s.criteria.iter().partition(|c| !c.cmd.is_empty());
     if !run.is_empty() {
-        o.push_str("\n## Kryteria sprawdzone komendami\n\n");
+        o.push_str(&format!("\n## {}\n\n", tr("Kryteria sprawdzone komendami")));
         for c in run {
             let st = match c.state.as_str() {
                 "ok" => "przeszło, kod 0".into(),
@@ -1514,17 +1539,18 @@ pub fn report(s: &State) -> String {
                 "skipped" => "nie sprawdzono: komendę odrzucono albo pominięto".into(),
                 _ => "jeszcze nie sprawdzono".to_string(),
             };
-            o.push_str(&format!("- [{}] {}: {st}. `{}`\n", if c.state == "ok" { "x" } else { " " }, c.text, c.cmd.replace('\n', " ")));
+            o.push_str(&format!("- [{}] {}: {}. `{}`\n", if c.state == "ok" { "x" } else { " " }, text(c), tr(&st), c.cmd.replace('\n', " ")));
             if c.state == "fail" && !c.output.is_empty() {
-                o.push_str(&format!("\n````text\n{}\n````\n\n", clip(&c.output, 800)));
+                o.push_str(&format!("\n````text\n{}\n````\n\n", told(&clip(&c.output, 800), false)));
             }
         }
     }
     if !manual.is_empty() {
-        o.push_str("\n## Tego OctoCode nie sprawdził\n\nTe kryteria nie mają komendy, więc trzeba je ocenić samodzielnie.\n\n");
-        o.extend(manual.iter().map(|c| format!("- {}\n", c.text)));
+        let why = tr("Te kryteria nie mają komendy, więc trzeba je ocenić samodzielnie.");
+        o.push_str(&format!("\n## {}\n\n{why}\n\n", tr("Tego OctoCode nie sprawdził")));
+        o.extend(manual.iter().map(|c| format!("- {}\n", text(c))));
     }
-    o.push_str("\n## Zadania\n\n");
+    o.push_str(&format!("\n## {}\n\n", tr("Zadania")));
     for t in &s.tasks {
         let st = match t.status.as_str() {
             "completed" => "zrobione",
@@ -1532,9 +1558,11 @@ pub fn report(s: &State) -> String {
             "error" => "nie udało się",
             _ => "czeka",
         };
-        o.push_str(&format!("- [{}] {}: {} ({st})\n", if t.status == "completed" { "x" } else { " " }, t.stage, t.title));
+        let title = if reserved(&t.id) { tr(&t.title) } else { t.title.clone() };
+        o.push_str(&format!("- [{}] {}: {title} ({})\n", if t.status == "completed" { "x" } else { " " }, tr(&t.stage), tr(st)));
         for h in &t.history {
-            o.push_str(&format!("  - {} · {}: {}\n", h.engine, ladder::NAMES[h.level.clamp(1, ladder::LEVELS) - 1], h.result));
+            let level = tr(ladder::NAMES[h.level.clamp(1, ladder::LEVELS) - 1]);
+            o.push_str(&format!("  - {} · {level}: {}\n", h.engine, told(&h.result, true).replace('\n', " ")));
         }
         for h in &t.helpers {
             let st = match h.status.as_str() {
@@ -1543,27 +1571,29 @@ pub fn report(s: &State) -> String {
                 "cancelled" => "przerwano",
                 _ => "w toku",
             };
-            o.push_str(&format!("  - wezwany {} · {} ({st})\n", h.engine, h.title.replace('\n', " ")));
+            o.push_str(&format!("  - {} {} · {} ({})\n", tr("wezwany"), h.engine, tr(&h.title.replace('\n', " ")), tr(st)));
         }
     }
     if let Some(l) = &s.look {
-        o.push_str(&format!("\n## Zgodność ze wzorem\n\n- Wzór: {} (`{}`)\n", l.source, l.pattern));
+        o.push_str(&format!("\n## {}\n\n- {} {} (`{}`)\n", tr("Zgodność ze wzorem"), tr("Wzór:"), l.source, l.pattern));
         if !l.shot.is_empty() {
             let n = l.score.map_or("nie policzono".into(), |n| format!("{n} na 100"));
-            o.push_str(&format!("- Ostatnie zdjęcie aplikacji: `{}`\n- Podobieństwo policzone przez program: {n}. To wskazówka, nie ocena.\n", l.shot));
+            let n = tr(&format!("Podobieństwo policzone przez program: {n}. To wskazówka, nie ocena."));
+            o.push_str(&format!("- {} `{}`\n- {n}\n", tr("Ostatnie zdjęcie aplikacji:"), l.shot));
         }
         let judge = if l.judge.is_empty() { "żaden model".into() } else { format!("{}, różnic: {}", l.judge, l.differences.len()) };
-        o.push_str(&format!("- Wygląd ocenił: {judge}. Rund poprawek: {} z {}.\n", l.rounds, look::ROUNDS));
+        o.push_str(&format!("- {}\n", tr(&format!("Wygląd ocenił: {judge}. Rund poprawek: {} z {}.", l.rounds, look::ROUNDS))));
         o.extend(l.differences.iter().map(|d| format!("  - {d}\n")));
         if !l.note.is_empty() {
-            o.push_str(&format!("\n{}\n", l.note));
+            o.push_str(&format!("\n{}\n", told(&l.note, true)));
         }
     }
     if !s.notes.is_empty() {
-        o.push_str("\n## Uwagi\n\n");
-        o.extend(s.notes.iter().map(|n| format!("- {n}\n")));
+        o.push_str(&format!("\n## {}\n\n", tr("Uwagi")));
+        o.extend(s.notes.iter().map(|n| format!("- {}\n", told(n, true))));
     }
-    o.push_str("\n## Wydanie\n\nMisja niczego nie opublikowała. Publikacja, wdrożenie i git push wymagają osobnej zgody.\n");
+    let end = tr("Misja niczego nie opublikowała. Publikacja, wdrożenie i git push wymagają osobnej zgody.");
+    o.push_str(&format!("\n## {}\n\n{end}\n", tr("Wydanie")));
     o
 }
 
@@ -1578,7 +1608,7 @@ fn save_report(live: &Live) -> Result<String, String> {
                 .unwrap_or_default();
         }
         let file = cwd.join(&s.report);
-        std::fs::create_dir_all(cwd.join(".octocode")).and_then(|_| std::fs::write(&file, report(s))).map_err(|e| format!("nie udało się zapisać raportu: {e}"))?;
+        std::fs::create_dir_all(cwd.join(".octocode")).and_then(|_| std::fs::write(&file, report(s, lang::en()))).map_err(|e| format!("nie udało się zapisać raportu: {e}"))?;
         Ok(s.report.clone())
     })
 }
@@ -1644,7 +1674,7 @@ pub fn view(live: &Live, agents: usize) -> Value {
         "done": done, "total": total, "percent": done * 100 / total.max(1), "stages": stages, "tasks": tasks,
         "agents": s.tasks.iter().filter(|t| t.status == "running" && !t.engine.is_empty()).count(), "max": agents, "errors": s.errors(),
         "criteria": s.criteria.iter().map(|c| json!({"text": c.text, "cmd": c.cmd, "state": c.state, "code": c.code, "output": clip(&c.output, 700)})).collect::<Vec<_>>(),
-        "run": s.run, "report": s.report, "report_md": live.show.load(Ordering::SeqCst).then(|| report(&s)), "package": s.package, "notes": s.notes,
+        "run": s.run, "report": s.report, "report_md": live.show.load(Ordering::SeqCst).then(|| report(&s, lang::en())), "package": s.package, "notes": s.notes,
         "look": s.look, "undone": s.undo.as_ref().filter(|_| !active).map(|u| &u.title),
         "undone_repos": s.undo.as_ref().filter(|_| !active).map(|u| s.untouched(&u.repos))})
 }

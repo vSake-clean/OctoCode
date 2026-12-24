@@ -95,6 +95,7 @@ async function start() {
     if (v.action === 'lang') {
       const before = lang
       lang = pick(v.text)
+      rust({ action: 'lang', text: lang })
       if (!started) begin()
       else if (lang !== before) void plugins.stopAll().then(() => { if (!closed) plugins.startAll() })
       return

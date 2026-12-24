@@ -219,7 +219,7 @@ fn lying_model_never_gets_done_and_limits_stop_the_mission() {
     assert_eq!(s.status, "blocked", "{s:#?}");
     assert!(s.reason.contains("nie przeszło sprawdzenia mimo 3 prób") && s.errors() > 0, "{}", s.reason);
     assert_eq!(names(&log).iter().filter(|n| n.starts_with("Naprawa")).count(), 3, "limit prób");
-    assert!(report(&s).contains("nie przeszło, kod 1"));
+    assert!(report(&s, false).contains("nie przeszło, kod 1"));
     // wznowienie daje nowa pule, ale nadal nie "gotowe"
     let s = go(&live, &c);
     assert_eq!(s.status, "blocked");
@@ -689,6 +689,101 @@ fn picture_is_compared_and_repaired_at_most_three_times() {
             want.extend([("poprawki", 2), ("ocena", 2)].repeat(rounds));
         }
         assert_eq!(*sent.lock().unwrap(), want);
-        assert!(report(&s).contains("## Zgodność ze wzorem") && report(&s).contains("40 na 100"));
+        assert!(report(&s, false).contains("## Zgodność ze wzorem") && report(&s, false).contains("40 na 100"));
     }
+}
+
+/// Misja, w ktorej kazda czesc raportu cos zawiera. Slowa modelu i uzytkownika sa po polsku i trafiaja w klucze slownika.
+fn full_state() -> State {
+    let mut s = State::new("Zbuduj licznik gości", "/tmp/x");
+    let task = |id: &str, title: &str, st: usize, status: &str, history: Vec<(usize, &str)>| Task {
+        id: id.into(),
+        title: title.into(),
+        stage: STAGES[st].into(),
+        status: status.into(),
+        history: history.into_iter().map(|(level, r)| Try { engine: "qwen".into(), level, result: r.into() }).collect(),
+        ..Default::default()
+    };
+    let mut core = task("rdzen", "Testy", 3, "error", vec![(2, "`sh a.sh` → kod 2\nTesty\nZapisano plik"), (3, "`sh a.sh` → bez kodu wyjścia\nczekam\n[przekroczono limit 5 s]"), (4, "silnik: przekroczono czas tury")]);
+    core.helpers = [("completed", "pytanie: Testy"), ("error", "subagent: napisz łatkę"), ("cancelled", "pytanie: co dalej"), ("running", "pytanie: jak")]
+        .map(|(st, title)| Helper { id: title.into(), engine: "claude".into(), title: title.into(), status: st.into() })
+        .to_vec();
+    s.tasks[0].status = "completed".into();
+    s.tasks[0].history = vec![Try { engine: "x/m-free".into(), level: 1, result: "Plan odrzucony:\nzadanie a: powtórzone id\nplan nie ma zadań".into() }, Try { engine: "x/m-free".into(), level: 1, result: "ok, potem cofnięte".into() }];
+    s.tasks.push(core);
+    s.tasks.extend(closing(&[], true));
+    s.tasks.extend([
+        task("naprawa-1", "Naprawa po sprawdzeniu", 6, "running", vec![]),
+        task("naprawa-2", "Naprawa uwag z recenzji", 8, "pending", vec![]),
+        task("naprawa-3", "Poprawki do wzoru, runda 2", 4, "pending", vec![]),
+    ]);
+    (s.status, s.reason) = ("blocked".into(), "Zadanie „Testy” nie przeszło sprawdzenia mimo 3 prób.".into());
+    (s.summary, s.run) = ("Założenia modelu: jedna strona.".into(), "sh a.sh".into());
+    let crit = |text: &str, cmd: &str, state: &str, code: Option<i32>, output: &str| Criterion { text: text.into(), cmd: cmd.into(), state: state.into(), code, output: output.into(), ..Default::default() };
+    s.criteria = vec![
+        crit("Testy", "sh t.sh", "ok", Some(0), ""),
+        crit("Licznik działa", "sh l.sh", "fail", Some(1), "Testy\nZapisano plik"),
+        crit("Serwer odpowiada", "sh s.sh", "fail", None, "czekam\n[przekroczono limit 5 s]"),
+        crit("Styl", "sh c.sh", "skipped", None, ""),
+        crit("Wygląd jest czytelny", "", "", None, ""),
+        Criterion { last: true, ..crit("README z instrukcją uruchomienia", README, "", None, "") },
+    ];
+    let note = "Po 3 rundach poprawek aplikacja nadal różni się od wzoru: Testy".to_string();
+    s.look = Some(Look { source: "/wzór.png".into(), pattern: "/w.png".into(), shot: "/z.png".into(), score: Some(40), judge: "gemini".into(), differences: vec!["Testy".into()], rounds: 3, note: note.clone(), ..Default::default() });
+    s.notes = vec![
+        note,
+        "qwen: wyłączony w tym przebiegu (przekroczono czas tury)".into(),
+        "Nie udało się pokazać aplikacji: serwer „sh a.sh” nie odpowiada na porcie 3000 po 30 s\nTesty".into(),
+        "Recenzent nie podał listy problemów w wymaganym formacie.".into(),
+    ];
+    s
+}
+
+#[test]
+fn report_speaks_the_language_of_the_window() {
+    let mut s = full_state();
+    let pl = report(&s, false);
+    let heads = |r: &str| r.lines().filter(|l| l.starts_with('#')).map(String::from).collect::<Vec<_>>();
+    assert_eq!(heads(&pl), ["# Raport misji", "## Założenia", "## Uruchomienie", "## Kryteria sprawdzone komendami", "## Tego OctoCode nie sprawdził", "## Zadania", "## Zgodność ze wzorem", "## Uwagi", "## Wydanie"]);
+    let en = report(&s, true);
+    assert_eq!(heads(&en), ["# Mission report", "## Requirements and decisions", "## How to run it", "## Criteria checked by commands", "## Not checked by OctoCode", "## Tasks", "## Match with the reference", "## Notes", "## Release"]);
+    assert_eq!(pl.lines().count(), en.lines().count());
+    for x in [
+        "**Status: interrupted: needs attention.** The task “Testy” failed its check after 3 attempts.",
+        "**Goal:** Zbuduj licznik gości",
+        "- [x] Testy: passed, exit code 0. `sh t.sh`",
+        "- [ ] Licznik działa: failed, exit code 1. `sh l.sh`\n\n````text\nTesty\nZapisano plik\n````",
+        "````text\nczekam\n[time limit of 5 s exceeded]\n````",
+        "- [ ] README with start instructions: not checked yet.",
+        "- [ ] Backend: Testy (failed)",
+        "qwen · Development: `sh a.sh` → exit code 2 Testy Zapisano plik\n",
+        "qwen · Hard parts: `sh a.sh` → no exit code czekam [time limit of 5 s exceeded]\n",
+        "qwen · Finishing: engine: the turn took too long",
+        "x/m-free · Foundation: Plan rejected: task a: duplicate id the plan has no tasks\n",
+        "- called claude · question: Testy (answered)",
+        "- called claude · subagent: napisz łatkę (error)",
+        "- [ ] Tests: Repair after the check (in progress)",
+        "- Look judged by: gemini, differences: 1. Fix rounds: 3 of 3.\n  - Testy\n",
+        "- After 3 fix rounds the application still differs from the reference: Testy\n",
+        "- qwen: turned off for this run (the turn took too long)",
+        "- Could not show the application: the server “sh a.sh” does not answer on port 3000 after 30 s\nTesty\n",
+    ] {
+        assert!(en.contains(x), "brak: {x}\n{en}");
+    }
+    // po usunieciu cudzych slow nie zostaje zaden polski znak
+    let mut own = en;
+    for x in ["Zbuduj licznik gości", "Założenia modelu", "Licznik działa", "Wygląd jest czytelny", "napisz łatkę", "/wzór.png"] {
+        assert!(own.contains(x) && pl.contains(x), "{x}");
+        own = own.replace(x, "");
+    }
+    let polish = |r: &str| r.chars().find(|c| "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ„".contains(*c));
+    assert_eq!(polish(&own), None, "{own}");
+    // kazdy stan misji, etap i poziom ma odpowiednik
+    for x in ["running", "paused", "stopped", "planned", "blocked", "unverified", "done", ""].map(status_name).iter().chain(&ladder::NAMES).chain(STAGES.iter().filter(|x| !x.ends_with("end"))) {
+        assert_ne!(lang::english(x), *x);
+    }
+    s.look.as_mut().unwrap().judge.clear();
+    s.look.as_mut().unwrap().score = None;
+    let none = report(&s, true);
+    assert!(none.contains("Look judged by: no model. Fix rounds: 3 of 3.") && none.contains("not available. This is a hint"), "{none}");
 }

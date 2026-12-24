@@ -172,6 +172,7 @@ impl OctoApp {
                 self.reload_commands();
             }
             "dismiss" => self.cur_mut().err_banner = None,
+            "lang" => lang::set(text),
             "model" => {
                 let c = self.cur_mut();
                 c.model = text.trim().into();

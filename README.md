@@ -90,7 +90,7 @@ The catalogue has 23 plugins for AI, code, work and system tasks, including a ch
 
 The **Powiadomienia na telefon** plugin sends a short message through [ntfy](https://ntfy.sh) or your own Telegram bot when a mission ends or gets stuck, or when a command waits too long for approval. A notification at the end of a longer reply is optional. Nothing is sent until you set up a channel and press **Wyślij próbne** (send test). Messages are generic, such as "Misja skończona" (mission finished), and adding the chat title is a separate switch. A topic on ntfy.sh is public to anyone who knows its name, so keep the long random one. It works only while OctoCode is running, and you cannot approve commands from the phone.
 
-Plugin guides and API, in Polish: [plugins/README.md](plugins/README.md).
+Plugin guides and API: [plugins/README.md](plugins/README.md).
 
 ## Engines
 
