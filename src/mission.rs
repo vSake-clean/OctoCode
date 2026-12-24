@@ -8,6 +8,7 @@ use crate::points::Store;
 use crate::ranking::{self, Board};
 use crate::*;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -88,14 +89,17 @@ pub struct Mark {
     /// zadania istniejace i zakonczone w tamtej chwili
     pub known: Vec<String>,
     pub done: Vec<String>,
+    /// podkatalogi z wlasnym .git, ktorych punkt nie obejmuje
+    pub repos: Vec<String>,
 }
 
-/// Ostatnie cofniecie: punkt ze stanem sprzed niego i tytul zadania.
+/// Cofniecie do odwrocenia: punkt ze stanem sprzed niego i tytul zadania.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Undo {
     pub point: String,
     pub title: String,
+    pub repos: Vec<String>,
 }
 
 /// Inny model wezwany przez agenta tego zadania.
@@ -132,6 +136,8 @@ pub struct State {
     /// running | paused | stopped | planned | blocked | unverified | done
     pub status: String,
     pub reason: String,
+    /// `paused`, ale nie z woli uzytkownika: brak silnikow albo wzoru
+    pub stuck: bool,
     pub tasks: Vec<Task>,
     pub criteria: Vec<Criterion>,
     pub repairs: usize,
@@ -141,7 +147,11 @@ pub struct State {
     /// plik raportu i paczki
     pub report: String,
     pub package: String,
+    /// cofniecie, ktore odwroci nastepne „przywroc”, i dalsze w kolejce (ostatnie idzie pierwsze)
     pub undo: Option<Undo>,
+    pub undos: Vec<Undo>,
+    /// podkatalogi z wlasnym .git, ktore sa w projekcie teraz: tych cofniecie nie rusza
+    pub repos: Vec<String>,
     /// wzor wygladu, jesli uzytkownik go podal
     pub look: Option<Look>,
 }
@@ -183,6 +193,11 @@ impl State {
         (!p.id.is_empty()).then(|| (back.into_iter().filter(moved).map(|x| x.title.as_str()).collect(), gone.len()))
     }
 
+    /// Podkatalogi z wlasnym .git, ktorych nie ruszy powrot do punktu z lista `then`: obecne i te, ktorych juz nie ma.
+    fn untouched(&self, then: &[String]) -> Vec<String> {
+        self.repos.iter().chain(then).cloned().collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
     /// Stan sprzed zadania: jego lista zadan i kryteria do sprawdzenia od nowa. Zostaje historia prob, zeby
     /// nastepna zaczal inny silnik.
     fn rewind(&mut self, mut old: State, title: &str) {
@@ -200,6 +215,7 @@ impl State {
         }
         (self.tasks, self.criteria, self.repairs, self.look) = (old.tasks, old.criteria, old.repairs, old.look);
         self.package.clear();
+        self.stuck = false;
         self.status = "paused".into();
         self.reason = format!("Cofnięto do stanu sprzed zadania „{title}”. Wznów misję, żeby zrobić je od nowa.");
     }
@@ -832,7 +848,10 @@ impl Live {
         store.stop = stop.clone();
         let ids = |done: bool| s.tasks.iter().filter(|t| !done || t.status == "completed").map(|t| t.id.clone()).collect();
         match store.save(Path::new(&s.cwd), json!(s)) {
-            Ok(p) => self.change(|x| x.task(id).point = Mark { id: p.id, known: ids(false), done: ids(true) }),
+            Ok(p) => self.change(|x| {
+                x.repos = p.repos.clone();
+                x.task(id).point = Mark { id: p.id, known: ids(false), done: ids(true), repos: p.repos };
+            }),
             Err(_) if stop.load(Ordering::SeqCst) => {}
             Err(e) => self.change(|x| {
                 let n = format!("Bez punktu przywracania: {e}. Zadań bez punktu nie da się cofnąć, misja idzie dalej.");
@@ -843,44 +862,57 @@ impl Live {
         }
     }
 
-    /// Przywraca pliki i stan misji: sprzed zadania `task` albo, bez niego, sprzed ostatniego cofniecia.
-    /// Najpierw zapisuje obecny stan, wiec kazde cofniecie da sie odwrocic.
+    /// Przywraca pliki i stan misji: sprzed zadania `task` albo, bez niego, sprzed ostatniego nieodwroconego cofniecia.
+    /// Najpierw zapisuje obecny stan, wiec kazde cofniecie da sie odwrocic. Stan sprzed odwrocenia idzie na koniec kolejki.
     fn restore(&self, task: Option<&str>) -> Result<String, String> {
         let s = self.get();
-        let (to, title) = match task {
+        let (to, title, then) = match task {
             Some(id) => {
                 let t = s.tasks.iter().find(|t| t.id == id).ok_or("Nie ma takiego zadania")?;
                 if t.point.id.is_empty() {
                     return Err(format!("Zadanie „{}” nie ma punktu przywracania", t.title));
                 }
-                (t.point.id.clone(), t.title.clone())
+                (t.point.id.clone(), t.title.clone(), t.point.repos.clone())
             }
-            None => s.undo.clone().map(|u| (u.point, u.title)).ok_or("Nie ma cofnięcia do odwrócenia")?,
+            None => s.undo.clone().map(|u| (u.point, u.title, u.repos)).ok_or("Nie ma cofnięcia do odwrócenia")?,
         };
         let cwd = allowed(Path::new(&s.cwd))?;
         let store = self.points().ok_or("Ta misja nie ma punktów przywracania")?;
         let old: State = serde_json::from_value(store.extra(&to)?).map_err(|_| "punkt przywracania jest uszkodzony")?;
         let now = store.save(&cwd, json!(s)).map_err(|e| format!("Niczego nie cofnięto, bo nie udało się zapisać obecnego stanu: {e}"))?;
         // zapisane przed zmiana plikow: przerwane cofniecie tez da sie odwrocic
-        self.change(|s| s.undo = Some(Undo { point: now.id.clone(), title: title.clone() }));
+        let saved = Undo { point: now.id.clone(), title: title.clone(), repos: now.repos.clone() };
+        self.change(|s| match task {
+            Some(_) => s.undos.extend(s.undo.replace(saved)),
+            None => s.undos.insert(0, saved),
+        });
         let r = store.restore(&cwd, &to, &now)?;
         if !r.failed.is_empty() {
             return Err(format!("Cofnięcie nie objęło wszystkich plików: {}. Usuń przeszkodę i spróbuj jeszcze raz.", few(&r.failed)));
         }
         self.show.store(false, Ordering::SeqCst);
-        self.change(|s| {
-            let undo = s.undo.take();
+        let left = self.change(|s| {
             match task {
                 Some(_) => s.rewind(old, &title),
-                None => *s = old,
+                None => {
+                    let mut undos = std::mem::take(&mut s.undos);
+                    *s = old;
+                    (s.undo, s.undos) = (undos.pop(), undos);
+                }
             }
-            s.undo = undo;
-            if !r.left.is_empty() {
-                s.notes.push(format!("Przy cofaniu nie ruszono plików ignorowanych, z osobnych repozytoriów albo zmienionych w tej samej chwili: {}.", few(&r.left)));
+            s.repos = now.repos.clone();
+            let left = [s.untouched(&then), r.left].concat();
+            if left.is_empty() {
+                return String::new();
             }
+            let n = format!("Przy cofaniu nie ruszono plików ignorowanych, z osobnych repozytoriów albo zmienionych w tej samej chwili: {}.", few(&left));
+            if !s.notes.contains(&n) {
+                s.notes.push(n.clone());
+            }
+            format!("\n{n}")
         });
         let what = if task.is_some() { format!("cofnięto do stanu sprzed zadania „{title}”") } else { "przywrócono stan sprzed cofnięcia".into() };
-        Ok(format!("{what}: pliki przywrócone {}, usunięte {}", r.restored, r.removed))
+        Ok(format!("{what}: pliki przywrócone {}, usunięte {}{left}", r.restored, r.removed))
     }
 }
 
@@ -1109,6 +1141,7 @@ pub fn run(live: &Live, ctx: &Ctx, tx: &Sender<Engine>, h: &RunHandle) {
         }
         s.status = "running".into();
         s.reason.clear();
+        s.stuck = false;
         s.ended = None;
     });
     if let Some(l) = live.get().look.filter(|l| !Path::new(&l.pattern).is_file()) {
@@ -1405,9 +1438,16 @@ pub fn run(live: &Live, ctx: &Ctx, tx: &Sender<Engine>, h: &RunHandle) {
 /// Zamyka przebieg: stan koncowy wynika z zadan i kryteriow, nie ze slow modelu.
 fn finish(live: &Live, stop: bool, pause: bool, halt: Option<(&str, String)>) {
     live.pause.store(false, Ordering::SeqCst);
+    let s = live.get();
+    // zadania mogly zalozyc nowe repozytoria juz po ostatnim punkcie
+    let repos = live.points().filter(|_| s.tasks.iter().any(|t| !t.point.id.is_empty())).and_then(|p| p.repos(Path::new(&s.cwd)).ok());
     let write = live.change(|s| {
         release(s);
+        if let Some(r) = repos {
+            s.repos = r;
+        }
         let all = s.tasks.iter().all(|t| t.status == "completed");
+        s.stuck = !stop && matches!(halt, Some(("paused", _)));
         let (status, reason) = match halt {
             _ if stop => ("stopped", "Zatrzymana przez użytkownika.".to_string()),
             Some((a, b)) => (a, b),
@@ -1597,7 +1637,7 @@ pub fn view(live: &Live, agents: usize) -> Value {
             json!({"id": t.id, "title": t.title, "stage": t.stage, "status": t.status, "engine": t.engine, "deps": t.deps, "files": t.files,
                 "level": if matches!(t.kind, Kind::Verify | Kind::Compare) { "" } else { ladder::NAMES[t.level.clamp(1, ladder::LEVELS) - 1] },
                 "tries": t.history.len(), "error": if t.status == "completed" { String::new() } else { clip(&t.error, 700) }, "now": now.get(&t.id), "helpers": t.helpers, "shots": t.shots,
-                "undo": if active { None } else { s.rewinds(t).map(|(back, gone)| json!({"back": back, "gone": gone})) }})
+                "undo": if active { None } else { s.rewinds(t).map(|(back, gone)| json!({"back": back, "gone": gone, "repos": s.untouched(&t.point.repos)})) }})
         })
         .collect();
     json!({"goal": s.goal, "status": if active && live.pause.load(Ordering::SeqCst) { "pausing" } else { s.status.as_str() }, "reason": s.reason,
@@ -1605,7 +1645,8 @@ pub fn view(live: &Live, agents: usize) -> Value {
         "agents": s.tasks.iter().filter(|t| t.status == "running" && !t.engine.is_empty()).count(), "max": agents, "errors": s.errors(),
         "criteria": s.criteria.iter().map(|c| json!({"text": c.text, "cmd": c.cmd, "state": c.state, "code": c.code, "output": clip(&c.output, 700)})).collect::<Vec<_>>(),
         "run": s.run, "report": s.report, "report_md": live.show.load(Ordering::SeqCst).then(|| report(&s)), "package": s.package, "notes": s.notes,
-        "look": s.look, "undone": s.undo.as_ref().filter(|_| !active).map(|u| &u.title)})
+        "look": s.look, "undone": s.undo.as_ref().filter(|_| !active).map(|u| &u.title),
+        "undone_repos": s.undo.as_ref().filter(|_| !active).map(|u| s.untouched(&u.repos))})
 }
 
 // ============================== APLIKACJA ==============================

@@ -186,10 +186,27 @@ impl RunHandle {
     }
 }
 
-/// Ile procesow `opencode run` jeszcze dziala.
+/// Ile procesow potomnych jeszcze dziala.
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
-/// Przed wyjsciem z aplikacji: poczekaj, az przerwane procesy opencode zatrzymaja swoje sesje.
+/// Znacznik dzialajacego procesu potomnego: dopoki istnieje, `wait_stopped` czeka.
+pub struct Alive(());
+
+impl Alive {
+    pub fn start() -> Self {
+        RUNNING.fetch_add(1, Ordering::SeqCst);
+        Alive(())
+    }
+}
+
+impl Drop for Alive {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Przed wyjsciem z aplikacji: poczekaj, najwyzej 3 s, az przerwane procesy opencode zatrzymaja swoje sesje,
+/// a serwery i komendy zostana zabite.
 pub fn wait_stopped() {
     for _ in 0..30 {
         if RUNNING.load(Ordering::SeqCst) == 0 {
@@ -331,7 +348,7 @@ pub fn run_blocking(req: RunRequest, tx: &Sender<Engine>, handle: &RunHandle) ->
         };
         // anulowanie (Stop) zabija ten proces
         let finished = Arc::new(AtomicBool::new(false));
-        RUNNING.fetch_add(1, Ordering::SeqCst);
+        let _alive = Alive::start();
         {
             let (fin, cancel, pid) = (finished.clone(), handle.cancel.clone(), child.id());
             thread::spawn(move || {
@@ -458,7 +475,6 @@ pub fn run_blocking(req: RunRequest, tx: &Sender<Engine>, handle: &RunHandle) ->
 
         let code = child.wait().map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
         finished.store(true, Ordering::SeqCst);
-        RUNNING.fetch_sub(1, Ordering::SeqCst);
         code
     }
 }

@@ -39,7 +39,7 @@ impl OctoApp {
             );
             items.push(json!({"uid":x.uid,"id":x.list_id(),"title":x.title(&self.aliases),"engine":x.engine,
                 "status":status(x),"cwd":x.cwd,"unseen":x.unseen,"ask":waiting(x).map(|w|w.0),
-                "mission":x.mission.as_ref().map(|m|{let m=m.state.lock().unwrap_or_else(|e|e.into_inner()); json!({"status":m.status,"created":m.created,"ended":m.ended})})}));
+                "mission":x.mission.as_ref().map(|m|{let m=m.state.lock().unwrap_or_else(|e|e.into_inner()); json!({"status":m.status,"created":m.created,"ended":m.ended,"stuck":m.stuck})})}));
         }
         for h in &self.stored {
             if seen.contains(&h.id)

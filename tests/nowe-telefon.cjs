@@ -7,6 +7,7 @@ const { createInterface } = require('node:readline')
 require('../desktop/plugin-lib.cjs')
 const { Plugins } = require('../desktop/plugins.cjs')
 const { fixture } = require('./fixture.cjs')
+const { english } = require('../desktop/lang.cjs')
 const { activate } = require('../plugins/telefon/main.cjs'), send = require('../plugins/telefon/send.cjs')
 const root = path.join(__dirname, '..'), source = path.join(root, 'plugins/telefon'), bin = process.env.OCTOCODE_BIN || path.join(root, 'target/debug/octocode')
 const TOKEN = '123456789:AAtajnyTokenKtorego_NiktNieZobaczy-01', until = async (fn, what, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end;) { const v = await fn(); if (v) return v; await new Promise(r => setTimeout(r, 10)) } assert.fail('Nie doczekano się: ' + what) }
@@ -64,6 +65,40 @@ test('Misja skończona między ramkami daje jedno powiadomienie, a historia żad
   // Trzy misje z jednej ramki to jedna wiadomość, nawet gdy odstęp już minął.
   p.look(x(4, 'done', 1e9 + 2), x(5, 'done', 1e9 + 3), x(6, 'blocked', 1e9 + 4)); await until(() => s.got.length > 1, 'zbiorcza'); await wait(60)
   assert.deepEqual(said().slice(1), ['Misja skończona (2)\nMisja utknęła i czeka na Ciebie'])
+})
+
+test('Misja, która stanęła sama, daje znać jak przy „utknęła”, a pauza i zatrzymanie milczą', async t => {
+  const s = await phone(t), p = load(t, {}), said = () => s.got.map(r => r.body.message), x = (status, created, ended, stuck = false) => { const m = mission(status, created, ended); return { ...m, mission: { ...m.mission, stuck } } }
+  await p.act('test:ntfy', { server: s.url, topic: 'a' }); s.got.length = 0
+  p.look(x('running', 5)); p.look(x('paused', 5, 9)); p.look(x('running', 5)); p.look(x('stopped', 5, 10)); await wait(50); assert.deepEqual(said(), [], 'decyzja użytkownika')
+  p.look(x('running', 5)); p.look(x('paused', 5, 11, true)); p.look(x('paused', 5, 11, true)); await until(() => s.got.length, 'stanęła sama'); await wait(30)
+  assert.deepEqual(said(), ['Misja utknęła i czeka na Ciebie'])
+  // Po wznowieniu liczy się od nowa, a wyłączone „Misja utknęła” obejmuje też ten przypadek.
+  p.look(x('running', 5)); p.look(x('paused', 5, 20, true)); await until(() => s.got.length === 2, 'drugi raz')
+  await p.act('when', { end: true, stuck: false }); p.look(x('running', 5)); p.look(x('paused', 5, 30, true)); await wait(50); assert.equal(s.got.length, 2)
+})
+
+test('Angielska aplikacja wysyła na telefon angielskie teksty, a widok zostaje bez zmian', async t => {
+  const s = await phone(t), old = process.env.OCTOCODE_LANG, said = () => s.got.splice(0).map(r => r.body.message); let time = 1e12
+  t.after(() => { if (old === undefined) delete process.env.OCTOCODE_LANG; else process.env.OCTOCODE_LANG = old })
+  /** Te same zdarzenia w podanym języku; zwraca wszystko, co doszło na telefon. */
+  const all = async lang => {
+    process.env.OCTOCODE_LANG = lang
+    const p = load(t, { now: () => time }), out = [], got = async what => { await until(() => s.got.length, what); await wait(20); out.push(...said()) }, x = (status, uid, ended) => ({ ...mission(status, uid, ended), uid })
+    await p.act('test:ntfy', { server: s.url, topic: 'a' }); assert.equal(p.card().title, 'Powiadomienia'); await got('próbne')
+    await p.act('when', { end: true, stuck: true, ask: true, long: true, wait: 5, min: 1 })
+    for (const [i, end] of ['done', 'unverified', 'planned', 'blocked'].entries()) { p.look(x('running', i + 1)); p.look(x(end, i + 1, 9)); await got(end) }
+    p.look({ uid: 9, title: 'x', status: 'approval', ask: '1-1' }); await got('zgoda')
+    for (const end of ['ready', 'error']) { p.look({ uid: 10, title: 'x', status: 'running' }); time += 6e4; p.look({ uid: 10, title: 'x', status: end }); await got(end) }
+    // Tytuły rozmów dają sześć różnych wierszy, więc ostatni to „i jeszcze 1”.
+    await p.act('when', { end: true, title: true }); const six = [1, 2, 3, 4, 5, 6].map(n => 20 + n)
+    p.look(...six.map(n => ({ ...x('running', n), title: 'T' + n }))); p.look(...six.map(n => ({ ...x('done', n, 9), title: 'T' + n }))); await got('zbiorcza')
+    return out
+  }
+  const pl = await all('pl'), en = await all('en')
+  assert.deepEqual(pl.slice(0, -1), ['To jest próbne powiadomienie', 'Misja skończona', 'Misja skończona bez pełnego sprawdzenia', 'Plan misji gotowy', 'Misja utknęła i czeka na Ciebie', 'Komenda czeka na zgodę', 'Odpowiedź gotowa', 'Odpowiedź przerwana błędem'])
+  assert.deepEqual(en.slice(0, -1), pl.slice(0, -1).map(english), 'te same słowa co w oknie')
+  assert.match(pl.at(-1), /^Misja skończona: T21\n[\s\S]+\ni jeszcze 1$/); assert.match(en.at(-1), /^Mission finished: T21\n[\s\S]+\nand 1 more$/)
 })
 
 test('Zdarzenia: bez powtórek, także po restarcie, zgoda po czasie i dłuższa odpowiedź', async t => {
@@ -154,4 +189,21 @@ test('Od prawdziwego procesu Rust do telefonu: zgoda i plan misji', { timeout: 6
   go('/plan'); go('/new'); go('/plan'); go('/mission Licznik')
   await until(() => s.got.length >= 2, 'plan misji', 30000).catch(e => { e.message += '\n' + JSON.stringify({ got: s.got.map(x => x.body), status: last.status, error: last.error, busy: last.busy, mission: last.mission }); throw e })
   assert.equal(last.mission.status, 'planned'); assert.equal(s.got[1].body.message, 'Plan misji gotowy')
+})
+
+test('Od prawdziwego procesu Rust do telefonu: limit wszystkich silników zatrzymuje misję i daje znać', { timeout: 60000 }, async t => {
+  const f = fixture(), s = await phone(t), dir = path.join(f.home, 'apka'); t.after(f.dispose); fs.mkdirSync(dir)
+  f.write(f.data + '/state.json', { agent: 'build', engine: 'opencode', cwd: dir, approve: false, memory_on: false, fallback_on: false })
+  f.write(f.env.OCTOCODE_OPENCODE, `#!/bin/sh
+case "$1" in models) echo test/small ;; session) echo '[]' ;; *) echo '{"type":"error","error":{"message":"Free usage limit reached"}}' ;; esac
+`)
+  const p = load(t, {}), child = spawn(bin, ['--bridge'], { cwd: root, env: { ...f.env, NODE_TEST_CONTEXT: undefined, OCTO_OPEN: '' }, stdio: ['pipe', 'pipe', 'inherit'] })
+  t.after(() => new Promise(r => { if (child.exitCode !== null) return r(); child.once('exit', r); child.stdin.end() }))
+  const m = new Plugins({ config: f.home + '/config', catalog: f.home, ask() { }, cancel() { }, notify() { }, changed() { } }); let last
+  createInterface({ input: child.stdout }).on('line', l => { last = JSON.parse(l); m.state(last); p.look(...m.project.items) })
+  await p.act('test:ntfy', { server: s.url, topic: 'a' }); s.got.length = 0
+  await until(() => last?.models.length, 'modele', 20000); child.stdin.write(JSON.stringify({ action: 'send', text: '/mission Licznik' }) + '\n')
+  await until(() => last.mission && !last.busy && last.mission.status !== 'running', 'koniec przebiegu', 30000)
+  assert.equal(last.mission.status, 'paused'); assert.match(last.mission.reason, /wyczerpany limit/)
+  await until(() => s.got.length, 'powiadomienie'); assert.equal(s.got[0].body.message, 'Misja utknęła i czeka na Ciebie')
 })

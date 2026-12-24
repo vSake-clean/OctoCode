@@ -41,6 +41,8 @@ struct Meta {
 pub struct Point {
     pub id: String,
     tree: String,
+    /// podkatalogi z wlasnym .git: migawka ich nie obejmuje i cofniecie ich nie rusza
+    pub repos: Vec<String>,
     /// stan plikow w chwili migawki; zmieniony od tamtej pory plik zostaje
     seen: HashMap<Vec<u8>, Seen>,
 }
@@ -97,6 +99,13 @@ fn under(list: &HashSet<Vec<u8>>, rel: &[u8]) -> bool {
 }
 fn safe(rel: &[u8]) -> bool {
     !rel.is_empty() && rel.split(|b| *b == b'/').all(|c| !c.is_empty() && c != b"." && c != b"..")
+}
+
+/// Podkatalogi z wlasnym .git wsrod tego, co nie weszlo do migawki.
+fn repos(root: &Path, skipped: &HashSet<Vec<u8>>) -> Vec<String> {
+    let mut v: Vec<String> = skipped.iter().filter(|p| at(root, p).join(".git").exists()).map(|p| show(p)).collect();
+    v.sort();
+    v
 }
 
 /// Git bez zmiennych srodowiska, ktore moglyby wskazac mu inne repozytorium.
@@ -224,6 +233,12 @@ impl Store {
         Ok((files, skipped))
     }
 
+    /// Podkatalogi z wlasnym .git, bez zapisywania punktu.
+    pub fn repos(&self, root: &Path) -> Result<Vec<String>, String> {
+        self.init(root)?;
+        Ok(repos(root, &self.list(root)?.1))
+    }
+
     /// Zapisuje migawke projektu. `extra` wraca z `extra()`.
     pub fn save(&self, root: &Path, extra: Value) -> Result<Point, String> {
         self.init(root)?;
@@ -289,7 +304,7 @@ impl Store {
         let tmp = self.dir.join("zapis.tmp");
         fs::write(&tmp, serde_json::to_vec(&meta).map_err(|e| e.to_string())?).map_err(e)?;
         fs::rename(&tmp, self.dir.join(format!("{id}.json"))).map_err(e)?;
-        Ok(Point { id, tree: meta.tree, seen: stats })
+        Ok(Point { id, tree: meta.tree, repos: repos(root, &skipped), seen: stats })
     }
 
     fn meta(&self, id: &str) -> Result<Meta, String> {

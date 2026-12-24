@@ -230,6 +230,39 @@ console.log(JSON.stringify({ sessionID: 'ses_9', type: 'text', part: { id: 'a', 
   await assert.rejects(new Promise((ok, no) => net.connect(port, '127.0.0.1').once('connect', ok).once('error', no)), 'serwer aplikacji został po misji')
 })
 
+for (const photo of [false, true]) test('Zamknięcie okna w trakcie ' + (photo ? 'zdjęcia' : 'komendy sprawdzającej') + ': nie zostaje żaden proces, a port jest wolny', async t => {
+  const f = project(); t.after(f.dispose)
+  const free = net.createServer().listen(0, '127.0.0.1'); await new Promise(r => free.once('listening', r)); const port = free.address().port; await new Promise(r => free.close(r))
+  f.write(f.env.OCTOCODE_OPENCODE, `#!${process.execPath}
+const fs = require('fs'), a = process.argv.slice(2), text = a.at(-1)
+if (a[0] === 'models') { console.log('atrapa/mocny-pro'); process.exit() }
+if (a[0] === 'session') { console.log('[]'); process.exit() }
+const plan = { summary: 'Strona', run: 'node serwer.js', tasks: [{ id: 'ui', title: 'Strona', stage: 'Frontend', desc: 'x', deps: [], files: ['index.html', 'serwer.js'] }], criteria: [{ text: 'jest', cmd: 'sh sprawdz.sh' }], shot: { target: 'http://localhost:${port}/', start: 'node serwer.js' } }
+if (text.includes('ZADANIE: Strona')) {
+  fs.writeFileSync('index.html', '<h1>Sklep</h1>'); fs.writeFileSync('sprawdz.sh', 'if [ -f "$HOME/wolno" ]; then sleep 60 & wait; fi\\ntest -s index.html\\n')
+  fs.writeFileSync('serwer.js', "require('http').createServer((q, r) => r.end(require('fs').readFileSync('index.html'))).listen(${port}, '127.0.0.1')")
+}
+console.log(JSON.stringify({ sessionID: 'ses_9', type: 'text', part: { id: 'a', text: text.includes('ANALIZA WYMAGAŃ') ? '\`\`\`json\\n' + JSON.stringify(plan) + '\\n\`\`\`' : 'ok' } }))
+`)
+  // Wolny komputer: samo zabicie grupy trwa dłużej niż reszta zamykania.
+  for (const d of ['/bin', '/tmp']) fs.mkdirSync(f.home + d)
+  f.write(f.home + '/bin/kill', `#!/bin/sh\nsleep 0.7\nPATH='${process.env.PATH}'\nexec kill "$@"\n`); fs.chmodSync(f.home + '/bin/kill', 0o755)
+  const slow = { PATH: f.home + '/bin:' + process.env.PATH, TMPDIR: f.home + '/tmp' }
+  // Potomków poznajemy po katalogu domowym testu, także tych, którzy zostali bez rodzica. Chromium nadpisuje swoje środowisko, ale ma ten katalog w argumentach.
+  const read = p => { try { return fs.readFileSync(p, 'latin1').split('\0') } catch { return [] } }
+  const alive = () => fs.readdirSync('/proc').filter(p => /^\d+$/.test(p)).map(p => [p, read(`/proc/${p}/cmdline`).join(' '), read(`/proc/${p}/environ`)])
+    .filter(([, cmd, env]) => cmd.includes(f.home) || env.includes('HOME=' + f.home)).map(([p, cmd]) => p + ' ' + cmd)
+  const seen = async what => { for (const end = Date.now() + 30000; !alive().some(p => p.includes(what)); await new Promise(r => setTimeout(r, 20))) assert.ok(Date.now() < end, 'nie ruszyło: ' + what) }
+  const taken = () => new Promise(r => { const c = net.connect(port, '127.0.0.1').once('connect', () => { c.destroy(); r(true) }).once('error', () => r(false)) })
+
+  if (!photo) f.write(f.home + '/wolno', '')
+  const b = start(t, f, slow); await b.wait(s => s.models.length === 1)
+  b.send('/mission wzór ' + path.join(root, 'assets/octocode-256.png') + ' Strona')
+  await b.wait(s => photo ? s.mission?.tasks.find(x => x.id === 'wzor')?.now === 'robię zdjęcie aplikacji' : s.running.some(c => c[1] === 'sh sprawdz.sh'))
+  await seen(photo ? 'zdjecie.cjs' : 'sleep 60'); assert.equal(await taken(), photo)
+  await b.close(); await new Promise(r => setTimeout(r, 200)); assert.deepEqual([alive(), await taken()], [[], false])
+})
+
 test('TODO z OpenCode: jedna lista z todowrite, także po ponownym otwarciu', async t => {
   const f = project(); t.after(f.dispose)
   const b = start(t, f); await b.wait(s => s.models.length === 3)
