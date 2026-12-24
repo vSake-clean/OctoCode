@@ -12,7 +12,7 @@ OctoCode connects local OpenCode with seven chats in Firefox. The default interf
 curl -fsSL https://raw.githubusercontent.com/vSake-clean/OctoCode/main/install.sh | bash
 ```
 
-**Without compiling:** download the `.deb` or the portable `.tar.gz` from [Releases](https://github.com/vSake-clean/OctoCode/releases/latest). They include Electron and need Debian 13, Ubuntu 24.04 or newer on a 64-bit PC (glibc 2.39).
+**Without compiling:** download the `.deb` or the portable `.tar.gz` from [Releases](https://github.com/vSake-clean/OctoCode/releases/latest). They include Electron and need Debian 13, Ubuntu 24.04 or newer on a 64-bit PC (glibc 2.39). On Ubuntu take the `.deb`: the system blocks the sandbox of unpacked Electron apps, so the portable version asks for one extra command there.
 
 ```bash
 sudo apt install ./octocode_4.0.0_amd64.deb

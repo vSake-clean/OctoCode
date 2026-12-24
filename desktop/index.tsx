@@ -16,7 +16,8 @@ import { lang, localPlugins, localState, tr } from './lang'
 const api = window.octo
 const narrow = () => window.innerWidth < 1040
 const tiny = () => window.innerWidth < 740
-const empty: Record<number, string> = {}
+/** Szkice przeżywają przeładowanie okna, np. po zmianie języka. */
+const kept = (): Record<number, string> => { try { return JSON.parse(sessionStorage.getItem('drafts') || '{}') } catch { return {} } }
 const noPlugins: PluginState = { installed: [], available: [] }
 const saved = (name: string, defaultOpen: boolean) => localStorage.getItem(name) == null ? defaultOpen : localStorage.getItem(name) === 'true'
 const DAY = 864e5
@@ -29,8 +30,9 @@ export function period(v: number | string | undefined, now = new Date()) {
 const time = (s: number | null) => s == null ? tr('trwa') : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
 function Main() {
   const [s, state] = useState<State>(), [d, diff] = useState<Changes>(), [error, fatal] = useState('')
-  const [notes, saveNotes] = useState(''), [drafts, setDrafts] = useState(empty), [plugins, setPlugins] = useState(noPlugins)
+  const [notes, saveNotes] = useState(''), [drafts, setDrafts] = useState(kept), [plugins, setPlugins] = useState(noPlugins)
   const [insert, setInsert] = useState<{ text: string }>(), [toast, setToast] = useState<{ text: string }>()
+  useEffect(() => sessionStorage.setItem('drafts', JSON.stringify(drafts)), [drafts])
   useEffect(() => {
     api.send({ action: 'lang', text: lang })
     api.listen(v => {

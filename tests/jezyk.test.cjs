@@ -35,3 +35,15 @@ test('Wzorce, odstępy, zagnieżdżenia i cudzy tekst', () => {
   for (const [pl, en] of Object.entries(dict)) assert.equal(pl.split('{}').length, en.split('{}').length, pl)
   assert.deepEqual([pick('auto', 'pl-PL'), pick(null, 'de'), pick('en', 'pl'), pick('pl', 'en-US')], ['pl', 'en', 'en', 'pl'])
 })
+test('Zmiana języka w oknie: od razu, ze szkicem i bez wyjścia na inną stronę', t => {
+  const { spawnSync } = require('node:child_process'), electron = path.join(__dirname, '../node_modules/electron/dist/electron')
+  if (!fs.existsSync(path.join(__dirname, '../dist/index.html')) || spawnSync('which', ['xvfb-run']).status) return t.skip('potrzebne dist i xvfb-run')
+  const r = spawnSync(path.join(__dirname, 'ukryty.sh'), [electron, path.join(__dirname, 'jezyk-okno.cjs')], { encoding: 'utf8', timeout: 90000 })
+  assert.match(r.stdout, /^OKNO OK$/m, r.stdout + r.stderr.slice(-800))
+})
+test('Wynik pluginu nie jest tłumaczony, a jego etykiety tak', () => {
+  const src = fs.readFileSync(path.join(dir, 'lang.ts'), 'utf8').replace(/^import .*$/gm, '')
+  const out = {}; new Function('english', 'pick', 'exports', 'globalThis', 'navigator', ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(english, pick, out, { localStorage: { getItem: () => 'en' } }, {})
+  const view = out.localPlugins({ installed: [{ id: 'x', view: { blocks: [{ type: 'text', title: 'Ustawienia', text: 'Zapisz\nAnuluj' }, { type: 'note', text: 'Anuluj' }] } }], available: [] }).installed[0].view.blocks
+  assert.deepEqual(view, [{ type: 'text', title: 'Settings', text: 'Zapisz\nAnuluj' }, { type: 'note', text: 'Cancel' }])
+})

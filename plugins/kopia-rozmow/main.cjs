@@ -17,7 +17,8 @@ exports.activate = (ctx, { now = Date.now, home = os.homedir() } = {}) => {
     status = 'Pakuję…'; show()
     fs.mkdirSync(d.dir, { recursive: true, mode: 0o700 })
     const file = path.join(d.dir, 'octocode-' + new Date(now()).toISOString().slice(0, 19).replace(/[T:]/g, '-') + '.tar.gz'), part = file + '.part'
-    const r = await exec('tar', ['--exclude=*/plugin-data/telefon.json', '-czf', part, '-C', home, ...src], { timeout: 300000 })
+    // bez tokenu bota i bez punktów przywracania misji, bo to pliki projektów
+    const r = await exec('tar', ['--exclude=*/plugin-data/telefon.json', '--exclude=*/missions/*.punkty', '-czf', part, '-C', home, ...src], { timeout: 300000 })
     // Kod 1 oznacza, że plik zmienił się w trakcie pakowania. Archiwum jest wtedy poprawne.
     if (![0, 1].includes(r.code)) { fs.rmSync(part, { force: true }); status = 'Kopia się nie udała: ' + r.err.trim().split('\n').pop(); ctx.notify('Kopia się nie udała', status); return show() }
     fs.chmodSync(part, 0o600); fs.renameSync(part, file)

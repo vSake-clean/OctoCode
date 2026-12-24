@@ -24,6 +24,13 @@ node -e 'const p = require("./package.json"); console.log(JSON.stringify({ name:
 cat > "$app/octocode" <<'S'
 #!/bin/sh
 root="$(dirname "$(readlink -f "$0")")"
+box="$root/electron/chrome-sandbox"
+if [ ! -u "$box" ] && ! unshare -Ur true 2>/dev/null; then
+  echo "This system blocks the sandbox OctoCode needs (Ubuntu does this by default)." >&2
+  echo "Install the .deb instead, or allow it once:" >&2
+  echo "  sudo chown root \"$box\" && sudo chmod 4755 \"$box\"" >&2
+  exit 1
+fi
 exec "$root/electron/octocode" --class=OctoCode "$root" "$@"
 S
 chmod 755 "$app/octocode"

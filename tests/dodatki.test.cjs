@@ -116,10 +116,11 @@ test('Rada, tłumacz, prompty i notatnik', async t => {
 test('System: kopia z limitem, porządki bez kasowania, porty, zależności i monitor', async t => {
   const w = world(t), home = w.dir + '/dom'; let time = 1e12
   fs.mkdirSync(home + '/.config/octocode', { recursive: true }); fs.writeFileSync(home + '/.config/octocode/x', 'dane')
+  for (const f of ['.local/share/octocode/missions/a.punkty/objects/kod', '.local/share/octocode/missions/a.json', '.local/share/octocode/plugin-data/telefon.json']) { fs.mkdirSync(path.dirname(home + '/' + f), { recursive: true }); fs.writeFileSync(home + '/' + f, 'x') }
   const k = w.load('kopia-rozmow', undefined, { home, now: () => time }); await k.act('set', { dir: w.dir + '/kopie', keep: 2, auto: false }); fs.mkdirSync(w.dir + '/kopie'); fs.writeFileSync(w.dir + '/kopie/moje.tar.gz', 'x')
   for (let i = 0; i < 3; i++) { time += 5000; await k.act('now') }
   const all = fs.readdirSync(w.dir + '/kopie').sort(); assert.equal(all.length, 3); assert.ok(all.includes('moje.tar.gz')); assert.equal(fs.statSync(path.join(w.dir, 'kopie', all[1])).mode & 0o777, 0o600)
-  assert.match(execFileSync('tar', ['-tzf', path.join(w.dir, 'kopie', all[1])], { encoding: 'utf8' }), /octocode\/x/); await assert.rejects(k.act('set', { dir: 'wzgledna' }), /ścieżkę/)
+  const packed = execFileSync('tar', ['-tzf', path.join(w.dir, 'kopie', all[1])], { encoding: 'utf8' }); assert.match(packed, /octocode\/x/); assert.match(packed, /missions\/a\.json/); assert.doesNotMatch(packed, /punkty|telefon/); await assert.rejects(k.act('set', { dir: 'wzgledna' }), /ścieżkę/)
   w.write('node_modules/x/i.js', 'x'.repeat(9000)); w.write('package.json', '{}'); fs.mkdirSync(w.dir + '/inne/target', { recursive: true })
   const d = w.load('porzadki'); await d.act('scan', { root: w.dir }); assert.equal(d.block('list').items.length, 1); assert.match(d.block('list').items[0].title, /node_modules$/); assert.ok(fs.existsSync(w.cwd + '/node_modules/x/i.js'))
   const ports = require('../plugins/serwery/main.cjs').parse('LISTEN 0 4096 127.0.0.1:5173 0.0.0.0:* users:(("node",pid=12,fd=3))\nLISTEN 0 4096 [::]:22 [::]:*\nLISTEN 0 4096 *:80 *:*')

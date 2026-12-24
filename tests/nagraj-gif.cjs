@@ -34,6 +34,7 @@ main()
 `)
 fs.chmodSync(f.env.OCTOCODE_OPENCODE, 0o700)
 f.write(f.data + '/state.json', { agent: 'build', engine: 'opencode', cwd: dir, approve: false, memory_on: false, fallback_on: false, max_agents: 3 })
+fs.rmSync(f.home + '/legacy', { recursive: true, force: true })
 for (const name of fs.readdirSync(f.data + '/chats')) fs.rmSync(path.join(f.data, 'chats', name))
 Object.assign(process.env, f.env, { OCTO_OPEN: '' }); delete process.env.NODE_TEST_CONTEXT
 app.commandLine.appendSwitch('lang', 'en-US'); app.setPath('userData', f.home); app.on('quit', f.dispose)

@@ -35,7 +35,7 @@ const raw = new Set(['id', 'key', 'type', 'action', 'value', 'icon', 'tone', 'ca
 function deep(v: unknown, key = ''): unknown {
   if (typeof v === 'string') return raw.has(key) ? v : tr(v)
   if (Array.isArray(v)) return key === 'options' ? v.map(([k, label]) => [k, tr(label)]) : v.map(x => deep(x))
-  return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'value' ? x : deep(x, k)])) : v
+  return v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'value' || k === 'text' && 'type' in v && v.type === 'text' ? x : deep(x, k)])) : v
 }
-/** Pluginy piszą po polsku, więc ich nazwy, przyciski i komunikaty przechodzą przez ten sam słownik. */
+/** Wynik w bloku „text” to treść, więc zostaje bez zmian. Pluginy piszą po polsku, więc ich nazwy, przyciski i komunikaty przechodzą przez ten sam słownik. */
 export const localPlugins = (p: PluginState): PluginState => lang === 'pl' ? p : deep(p) as PluginState

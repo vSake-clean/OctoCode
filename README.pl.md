@@ -12,7 +12,7 @@ OctoCode łączy lokalne OpenCode z siedmioma czatami w Firefoksie. Domyślny in
 curl -fsSL https://raw.githubusercontent.com/vSake-clean/OctoCode/main/install.sh | bash
 ```
 
-**Bez kompilowania:** pobierz `.deb` albo przenośne `.tar.gz` z [wydań](https://github.com/vSake-clean/OctoCode/releases/latest). Mają w sobie Electron i wymagają Debiana 13, Ubuntu 24.04 lub nowszych na komputerze 64-bitowym (glibc 2.39).
+**Bez kompilowania:** pobierz `.deb` albo przenośne `.tar.gz` z [wydań](https://github.com/vSake-clean/OctoCode/releases/latest). Mają w sobie Electron i wymagają Debiana 13, Ubuntu 24.04 lub nowszych na komputerze 64-bitowym (glibc 2.39). Na Ubuntu wybierz `.deb`: system blokuje piaskownicę rozpakowanych aplikacji Electrona, więc przenośna wersja poprosi tam o jedną dodatkową komendę.
 
 ```bash
 sudo apt install ./octocode_4.0.0_amd64.deb

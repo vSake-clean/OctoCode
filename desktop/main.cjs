@@ -22,12 +22,13 @@ async function start() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   })
   const web = win.webContents
-  web.on('will-navigate', e => e.preventDefault())
+  // zmiana języka przeładowuje okno, każde inne przejście jest zablokowane
+  web.on('will-navigate', e => { if (e.url !== web.getURL()) e.preventDefault() })
   web.setWindowOpenHandler(() => ({ action: 'deny' }))
   web.session.setPermissionRequestHandler((_w, _p, reply) => reply(false))
   const send = (channel, data) => { if (!win.isDestroyed()) web.send(channel, data) }
   const child = spawn(engine, ['--bridge'], { cwd: engine.includes('/target/') ? root : process.cwd(), stdio: ['pipe', 'pipe', 'inherit'] })
-  let last, initial = '', instructions = '', diff, scanning = false, closed = false
+  let last, initial = '', instructions = '', diff, scanning = false, closed = false, greeted = false
   async function refresh() {
     if (scanning || !last || closed) return
     const cwd = last.cwd
@@ -76,10 +77,15 @@ async function start() {
     send('state', s)
     if (changed) void refresh()
   })
+  // Pluginy ruszają z językiem okna. Gdy okno go nie poda, po 10 s wystarczy język systemu.
+  const begin = () => { if (started || closed) return; started = true; plugins.startAll() }
+  setTimeout(begin, 10000).unref?.()
   const valid = e => e.sender === web && e.senderFrame === web.mainFrame
   ipcMain.on('ready', e => {
     if (!valid(e)) return
-    if (last) send('state', { ...last, initial, instructions })
+    // po przeładowaniu szkice trzyma okno, więc tekst startowy nie może ich nadpisać
+    if (last) send('state', { ...last, initial: greeted ? null : initial, instructions })
+    greeted = true
     if (diff) send('diff', diff)
     send('plugins', plugins.list())
     if (child.exitCode !== null || child.signalCode) fatal()
@@ -87,8 +93,10 @@ async function start() {
   ipcMain.on('action', (e, v) => {
     if (!valid(e) || !v || typeof v.action !== 'string' || v.action.startsWith('plugin')) return
     if (v.action === 'lang') {
+      const before = lang
       lang = pick(v.text)
-      if (!started) { started = true; plugins.startAll() }
+      if (!started) begin()
+      else if (lang !== before) void plugins.stopAll().then(() => { if (!closed) plugins.startAll() })
       return
     }
     if (v.action === 'refresh') void refresh()
