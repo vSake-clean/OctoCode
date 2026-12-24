@@ -176,7 +176,7 @@ class Plugins {
       for (const [key, a] of this.asks) if (a.run === run) { this.asks.delete(key); this.o.cancel(key) }
       if (this.running.get(id) !== run) return
       this.running.delete(id)
-      if (!run.stopping) this.errors[id] = 'Plugin zakończył pracę (kod ' + code + '). ' + log.trim().split('\n').filter(l => /Error/.test(l)).pop()?.slice(0, 300)
+      if (!run.stopping) this.errors[id] = 'Plugin zakończył pracę (kod ' + code + ').' + (log.trim().split('\n').filter(l => /Error/.test(l)).pop()?.slice(0, 300) ?? '').replace(/^(?=.)/, ' ')
       this.o.changed()
     })
     child.send({ type: 'start', main: path.resolve(this.dir, id, m.main), data, project: can('project') ? this.project : null })

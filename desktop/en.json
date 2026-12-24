@@ -1419,5 +1419,6 @@
  "brak zamykającego cudzysłowu w ścieżce wzoru": "the closing quotation mark is missing in the reference path",
  "wyżej na liście, bo {}": "higher in the list, because {}",
  "niżej na liście, bo {}": "lower in the list, because {}",
- "żaden model": "no model"
+ "żaden model": "no model",
+ "Plugin zakończył pracę (kod {}).": "The plugin stopped (code {})."
 }
