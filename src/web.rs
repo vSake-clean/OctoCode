@@ -2766,7 +2766,7 @@ mod desktop_tests {
         for _ in 0..2 {
             let command = rx.recv_timeout(Duration::from_secs(3)).unwrap();
             let (id, shown, dir) = handle.waiting.lock().unwrap().clone().unwrap();
-            assert_eq!((shown, dir.as_str()), (command, "/projekt"));
+            assert_eq!((shown.as_str(), dir.as_str()), (command, "/projekt"));
             assert!(rx.try_recv().is_err());
             ids.push(id);
             handle.approval.store(if shown=="echo A" {1} else {2}, Ordering::SeqCst);
