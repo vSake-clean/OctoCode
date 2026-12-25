@@ -29,6 +29,6 @@ main() {
   "$dir/install-desktop.sh"
   echo
   echo "Done. Start OctoCode from the menu or run: $dir/run.sh"
-  echo "For browser chats, load $dir/extension/manifest.json in Firefox at about:debugging#/runtime/this-firefox"
+  echo "For browser chats, install the signed Firefox extension (.xpi) from https://github.com/vSake-clean/OctoCode/releases/latest"
 }
 main "$@"

@@ -7,6 +7,10 @@ i odsyła odpowiedź jako Markdown (z blokami ```lang). Komendy z bloków ```bas
 
 Id gecko zostaje `deepseek-agent@vsake.local`, więc v1.3 zastępuje starą wersję „DeepSeek Agent” 0.10.
 
+## Instalacja
+
+Pobierz podpisany plik `octocode-firefox-1.16.xpi` z [wydań](https://github.com/vSake-clean/OctoCode/releases/latest) i zainstaluj go w `about:addons` → koło zębate → „Zainstaluj dodatek z pliku…”. Dodatek zostaje po restarcie Firefoksa.
+
 ## Instalacja do testów
 
 Otwórz `about:debugging#/runtime/this-firefox`, wybierz tymczasowe wczytanie dodatku i wskaż `manifest.json`. Zaloguj się na stronie wybranej usługi. Po restarcie Firefoksa wczytaj dodatek ponownie. Skrypt `./build.sh` w tym katalogu tworzy niepodpisany plik XPI.
@@ -18,7 +22,7 @@ Adaptery DeepSeek, Claude i Gemini szukają przycisku „Continue” przy ostatn
 Zwykły Firefox instaluje na stałe tylko podpisane dodatki. Podpis jest darmowy, ale wymaga Twojego konta Mozilli, więc ten krok robisz sam:
 
 1. Zaloguj się na [addons.mozilla.org](https://addons.mozilla.org/developers/addon/api/key/) i utwórz klucz API.
-2. Uruchom w terminalu `extension/podpisz.sh`. Skrypt zapyta o „JWT issuer” i „JWT secret” z tej strony. Sekretu nie widać na ekranie i żaden klucz nie trafia do pliku.
+2. Uruchom w terminalu `extension/podpisz.sh`. Skrypt zapyta o „Wystawcę JWT” (issuer, zaczyna się od `user:`) i „Klucz tajny JWT” (secret) z tej strony. Sekretu nie widać na ekranie i żaden klucz nie trafia do pliku.
 3. Podpisany plik XPI pojawi się w `dist-paczki`. Zainstalujesz go w Firefoksie: `about:addons` → koło zębate → „Zainstaluj dodatek z pliku…”.
 
 Dodatek idzie kanałem „unlisted”: Mozilla go podpisuje, ale nie pokazuje w katalogu. Tego samego numeru wersji nie da się podpisać dwa razy, więc przed kolejnym podpisem zwiększ `version` w `manifest.json`. Samo sprawdzenie, bez konta: `extension/podpisz.sh --sprawdz`.

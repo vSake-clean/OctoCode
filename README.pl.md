@@ -102,7 +102,7 @@ Zainstaluj CLI pod `~/.opencode/bin/opencode`, dodaj je do PATH lub ustaw `OCTOC
 
 ### Firefox
 
-W `about:debugging#/runtime/this-firefox` wybierz tymczasowe wczytanie dodatku i otwórz `extension/manifest.json`. Zaloguj się do wybranych usług w tym samym profilu. Rozszerzenie wymaga ponownego wczytania po restarcie Firefoksa. `extension/build.sh` pakuje źródła do niepodpisanego XPI. Szczegóły są w [opisie rozszerzenia](extension/README.md).
+Pobierz podpisany przez Mozillę plik `octocode-firefox-1.16.xpi` z [wydań](https://github.com/vSake-clean/OctoCode/releases/latest). W Firefoksie otwórz `about:addons`, kliknij koło zębate, wybierz „Zainstaluj dodatek z pliku…” i wskaż ten plik. Zaloguj się do wybranych usług w tym samym profilu. Do pracy nad kodem wczytaj `extension/manifest.json` tymczasowo w `about:debugging#/runtime/this-firefox`. Szczegóły są w [opisie rozszerzenia](extension/README.md).
 
 Claude i Gemini działają przez karty przeglądarki. Model wybierasz na stronie. Przełącznik myślenia jest dostępny dla DeepSeek, Qwen, Z.ai, ChatGPT i Kimi. DeepSeek, Claude i Gemini mają obsługę przycisku Continue przy najnowszej odpowiedzi, z limitem ośmiu kontynuacji. Selektory stron wymagają weryfikacji po zmianach w serwisach.
 

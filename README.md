@@ -102,7 +102,7 @@ Install the CLI at `~/.opencode/bin/opencode`, add it to PATH or set `OCTOCODE_O
 
 ### Firefox
 
-Open `about:debugging#/runtime/this-firefox`, choose Load Temporary Add-on and select `extension/manifest.json`. Sign in to your chosen services in that profile. Reload temporary extensions after restarting Firefox. Run `extension/build.sh` to package the unsigned XPI. See the [extension notes](extension/README.md).
+Download `octocode-firefox-1.16.xpi`, signed by Mozilla, from [Releases](https://github.com/vSake-clean/OctoCode/releases/latest). In Firefox open `about:addons`, click the gear, choose Install Add-on From File and select it. Sign in to your chosen services in that profile. For development, load `extension/manifest.json` as a temporary add-on at `about:debugging#/runtime/this-firefox`. See the [extension notes](extension/README.md).
 
 Claude and Gemini use browser tabs. Select the model on the site. Thinking controls are available for DeepSeek, Qwen, Z.ai, ChatGPT and Kimi. DeepSeek, Claude and Gemini support the Continue button near the latest response, up to eight times. Selectors need verification when sites change.
 
