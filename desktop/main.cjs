@@ -8,6 +8,7 @@ const readline = require('node:readline')
 const { inspect } = require('./git.cjs')
 const { Plugins, manifest, PERMISSIONS } = require('./plugins.cjs')
 const { english, pick } = require('./lang.cjs')
+const { Remote } = require('./remote.cjs')
 const root = path.join(__dirname, '..')
 // w zainstalowanej paczce program leży w bin, w repozytorium w target
 const engine = [path.join(root, 'bin/octocode'), path.join(root, 'target/debug/octocode')].find(existsSync) || 'octocode'
@@ -37,10 +38,10 @@ async function start() {
     scanning = false
     if (last.cwd !== cwd) return refresh()
     const next = { ...changes, cwd }
-    if (JSON.stringify(next) !== JSON.stringify(diff)) { diff = next; send('diff', diff) }
+    if (JSON.stringify(next) !== JSON.stringify(diff)) { diff = next; send('diff', diff); remote.emit('diff', diff) }
   }
   const clock = setInterval(refresh, 4500)
-  const fatal = () => { if (!closed) send('fatal', 'Proces Rust zakończył pracę. Uruchom ponownie OctoCode.') }
+  const fatal = () => { if (!closed) { send('fatal', 'Proces Rust zakończył pracę. Uruchom ponownie OctoCode.'); remote.emit('fatal', 'Proces Rust zakończył pracę. Uruchom ponownie OctoCode.') } }
   child.on('error', fatal)
   child.stdin.on('error', fatal)
   child.on('exit', fatal)
@@ -48,6 +49,20 @@ async function start() {
   // język wybiera okno; do tego czasu obowiązuje język systemu
   let lang = pick('', app.getLocale()), started = false, queued = false
   const say = s => lang === 'pl' ? s : english(s)
+  // Telefon w sieci domowej: ten sam stan i te same akcje co okno. Prośbę o parowanie trzeba potwierdzić tutaj.
+  const remote = new Remote({
+    dir: process.env.OCTOCODE_CONFIG_DIR || path.join(os.homedir(), '.config/octocode'),
+    data: path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local/share'), 'octocode'),
+    dist: path.join(root, 'dist'), web: path.join(__dirname, 'phone'), version: app.getVersion(),
+    action: act, plugin, shot, instructions: () => instructions,
+    changed: view => send('remote', view),
+    ask: p => {
+      if (closed) return
+      win.flashFrame(true)
+      if (!win.isFocused() && Notification.isSupported()) new Notification({ title: say('Telefon chce się połączyć'), body: p.device + (p.code ? ' · ' + say('kod ') + p.code : ''), icon: path.join(root, 'assets/octocode-128.png') }).show()
+    }
+  })
+  void remote.start()
   const plugins = new Plugins({
     config: process.env.OCTOCODE_CONFIG_DIR || path.join(os.homedir(), '.config/octocode'),
     catalog: path.join(root, 'plugins'), lang: () => lang,
@@ -56,14 +71,14 @@ async function start() {
     notify: (title, body) => { if (!closed && !win.isFocused() && Notification.isSupported()) new Notification({ title: say(title), body: say(body), icon: path.join(root, 'assets/octocode-128.png') }).show() },
     chat: (kind, text) => {
       if (kind === 'copy') clipboard.writeText(text)
-      else if (kind === 'insert') send('insert', text)
+      else if (kind === 'insert') { send('insert', text); remote.emit('insert', text) }
       else { rust({ action: 'new' }); rust({ action: 'send', text: text.replace(/^[\s/]+/, '') }) }
-      if (kind !== 'insert') send('toast', kind === 'copy' ? 'Skopiowano do schowka' : 'Zlecono zadanie w nowej rozmowie')
+      if (kind !== 'insert') { const note = kind === 'copy' ? 'Skopiowano do schowka' : 'Zlecono zadanie w nowej rozmowie'; send('toast', note); remote.emit('toast', note) }
     },
     changed: () => {
       if (queued || closed) return
       queued = true
-      setTimeout(() => { queued = false; if (!closed) send('plugins', plugins.list()) }, 60)
+      setTimeout(() => { queued = false; if (!closed) { const list = plugins.list(); send('plugins', list); remote.emit('plugins', list) } }, 60)
     }
   })
   readline.createInterface({ input: child.stdout }).on('line', line => {
@@ -75,6 +90,7 @@ async function start() {
     last = s
     plugins.state(s)
     send('state', s)
+    remote.state(s)
     if (changed) void refresh()
   })
   // Pluginy ruszają z językiem okna. Gdy okno go nie poda, po 10 s wystarczy język systemu.
@@ -88,8 +104,15 @@ async function start() {
     greeted = true
     if (diff) send('diff', diff)
     send('plugins', plugins.list())
+    send('remote', remote.view())
     if (child.exitCode !== null || child.signalCode) fatal()
   })
+  // Akcje z okna i z telefonu idą tą samą drogą. Język ustawia tylko okno.
+  function act(v) {
+    if (v.action === 'refresh') void refresh()
+    if (v.action === 'instructions') instructions = v.text
+    rust(v)
+  }
   ipcMain.on('action', (e, v) => {
     if (!valid(e) || !v || typeof v.action !== 'string' || v.action.startsWith('plugin')) return
     if (v.action === 'lang') {
@@ -100,13 +123,11 @@ async function start() {
       else if (lang !== before) void plugins.stopAll().then(() => { if (!closed) plugins.startAll() })
       return
     }
-    if (v.action === 'refresh') void refresh()
-    if (v.action === 'instructions') instructions = v.text
-    rust(v)
+    act(v)
   })
   // Zwraca opis błędu albo pusty tekst. Plugin z folderu wymaga zgody, bo to kod uruchamiany z prawami użytkownika.
-  ipcMain.handle('plugin', async (e, op, id, name, value) => {
-    if (!valid(e)) return 'Odrzucono'
+  ipcMain.handle('plugin', (e, op, id, name, value) => valid(e) ? plugin(op, id, name, value) : 'Odrzucono')
+  async function plugin(op, id, name, value) {
     try {
       if (op === 'action') plugins.action(id, name, value)
       else if (op === 'enable' || op === 'disable') await plugins.enable(id, op === 'enable')
@@ -127,7 +148,7 @@ async function start() {
       } else return 'Nieznana operacja'
       return ''
     } catch (error) { return error.message }
-  })
+  }
   // Schowek przez proces główny: okno odrzuca wszystkie prośby o uprawnienia, także clipboard-write.
   ipcMain.handle('copy', (e, text) => {
     if (!valid(e) || typeof text !== 'string' || text.length > 5_000_000) return false
@@ -135,13 +156,25 @@ async function start() {
     return true
   })
   // Podgląd zdjęcia zrobionego przez agenta. Tylko pliki narzędzia octo-zdjecie, bez dowiązań.
-  ipcMain.handle('shot', async (e, file) => {
-    if (!valid(e) || typeof file !== 'string' || !/^\/.+\/\.octocode\/zdjecia\/zdjecie-\d+-\d+\.png$/.test(file)) return ''
+  ipcMain.handle('shot', (e, file) => valid(e) ? shot(file) : '')
+  async function shot(file) {
+    if (typeof file !== 'string' || !/^\/.+\/\.octocode\/zdjecia\/zdjecie-\d+-\d+\.png$/.test(file)) return ''
     try {
       if (await fs.realpath(file) !== path.normalize(file) || (await fs.stat(file)).size > 8 << 20) return ''
       const data = await fs.readFile(file)
       return data.subarray(1, 4).toString() === 'PNG' ? 'data:image/png;base64,' + data.toString('base64') : ''
     } catch { return '' }
+  }
+  ipcMain.handle('remote', async (e, op, arg) => {
+    if (!valid(e)) return 'Odrzucono'
+    try {
+      if (op === 'on' || op === 'off') await remote.enable(op === 'on')
+      else if (op === 'allow' || op === 'deny') remote.answer(String(arg), op === 'allow')
+      else if (op === 'forget') remote.forget(String(arg))
+      else if (op !== 'view') return 'Nieznana operacja'
+      send('remote', remote.view())
+      return ''
+    } catch (error) { return error.message }
   })
   // Odnośniki z odpowiedzi otwierają się w przeglądarce dopiero po kliknięciu i tylko dla http(s).
   ipcMain.on('open', (e, url) => { if (valid(e) && typeof url === 'string' && url.length < 4000 && /^https?:\/\/[^\s]+$/i.test(url) && URL.canParse(url)) void shell.openExternal(url) })
@@ -154,6 +187,7 @@ async function start() {
     closed = true
     clearInterval(clock)
     void plugins.stopAll()
+    void remote.stop()
     child.stdin.end()
   })
   await win.loadFile(path.join(root, 'dist/index.html'))

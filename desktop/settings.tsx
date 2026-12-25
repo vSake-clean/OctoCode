@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Icon, type Glyph } from './widgets'
 import { SiteTest } from './sites'
-import type { State, Action, Config, Rank } from './types'
+import { PhonePane } from './phone'
+import type { State, Action, Config, Rank, RemoteView } from './types'
 import { lang, setLang, tr } from './lang'
 
 const themes: [string, string][] = [['auto', tr('Jak w systemie')], ['light', tr('Jasny')], ['dark', tr('Ciemny')]]
@@ -32,10 +33,11 @@ const tabs: Tab[] = [
   { name: tr('Instrukcje'), icon: 'FileText', hint: tr('Zasady i notatki, które dostaje każdy agent.') },
   { name: tr('Pamięć'), icon: 'Brain', hint: tr('Co agent pamięta o projekcie między rozmowami.') },
   { name: tr('Misja'), icon: 'Workflow', hint: tr('Które silniki robią które zadania i ile mają prób.') },
-  { name: tr('Silniki'), icon: 'Globe', hint: tr('Czy strony i OpenCode są gotowe i czy odpowiadają.'), words: tr('Test stron'), now: true }]
+  { name: tr('Silniki'), icon: 'Globe', hint: tr('Czy strony i OpenCode są gotowe i czy odpowiadają.'), words: tr('Test stron'), now: true },
+  { name: tr('Telefon'), icon: 'Smartphone', hint: tr('Steruj OctoCode z telefonu: ten sam widok, dyktowanie i rozmowa głosowa.'), words: tr('Android pilot mikrofon głos'), now: true }]
 /** Zakładka z testem stron, otwierana też przez /test-stron. */
-export const SITES_TAB = tabs.length - 1
-const menu: [string, number[]][] = [['', [0, 1]], [tr('Praca agentów'), [2, 6, 3]], [tr('Wiedza'), [4, 5]], [tr('Połączenia'), [SITES_TAB]]]
+export const SITES_TAB = 7, PHONE_TAB = 8
+const menu: [string, number[]][] = [['', [0, 1]], [tr('Praca agentów'), [2, 6, 3]], [tr('Wiedza'), [4, 5]], [tr('Połączenia'), [SITES_TAB, PHONE_TAB]]]
 /** W której zakładce leży pole zapisywane przyciskiem. */
 const home: Partial<Record<keyof Config, number>> = {
   show_thinking: 0, approve: 0, max_agents: 2, sub_engine: 2, planner: 2, reviewer: 2, review_rounds: 2, engines: 2,
@@ -47,14 +49,14 @@ const fits = (query: string, ...texts: string[]) => fold(query).split(/\s+/).eve
 /** Szukany tekst. Opcja, która do niego nie pasuje, znika, a grupy bez opcji chowa arkusz stylów. */
 const Query = createContext('')
 /** Jedna opcja: nazwa z opisem i pole. `wide` daje pole pod opisem, `group` jest dla kilku przycisków, bo etykieta kliknęłaby pierwszy z nich. */
-function Opt({ name, hint = '', wide, group, cls = '', children }: { name: string, hint?: string, wide?: boolean, group?: boolean, cls?: string, children: ReactNode }) {
+export function Opt({ name, hint = '', wide, group, cls = '', children }: { name: string, hint?: string, wide?: boolean, group?: boolean, cls?: string, children: ReactNode }) {
   const css = 'opt ' + (wide ? 'wide ' : '') + cls, about = <span className="what"><b>{name}</b>{hint && <small>{hint}</small>}</span>
   if (!fits(useContext(Query), name, hint)) return null
   return group ? <div className={css} role="group" aria-label={name}>{about}{children}</div> : <label className={css}>{about}{children}</label>
 }
 const Instant = () => <span className="instant" title={tr('Bez przycisku Zapisz')}>{tr('działa od razu')}</span>
 /** Grupa opcji. `now` oznacza, że działa bez zapisywania, choć reszta zakładki czeka na przycisk. */
-const Opts = ({ title, hint, now, children }: { title?: string, hint?: string, now?: boolean, children: ReactNode }) => <section className="opts">
+export const Opts = ({ title, hint, now, children }: { title?: string, hint?: string, now?: boolean, children: ReactNode }) => <section className="opts">
   {title && <h4>{title}{now && <Instant />}</h4>}{hint && <p>{hint}</p>}{children}</section>
 
 const span = (s: number | null) => s == null ? '–' : s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : (s / 3600).toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' h'
@@ -69,7 +71,7 @@ export const Ranking = ({ rows }: { rows: Rank[] }) => <div className="rank"><ta
   <tbody>{rows.map(r => <tr key={r.engine + r.level}><td><b>{r.engine}</b><small>{r.level}</small></td>{columns.map(([name, , cell]) => <td key={name} data-name={name}>{cell(r)}</td>)}</tr>)}</tbody></table>
   <small>{tr('Liczą się tylko próby sprawdzone komendą i plany. Ocena jest ostrożna: im mniej prób, tym niższa.')}</small></div>
 
-export function Settings({ s, act, close, notes, saveNotes, gallery, start = 0 }: { start?: number, gallery: () => void, s: State, act: Action, close: () => void, notes: string, saveNotes: (v: string) => void }) {
+export function Settings({ s, act, close, notes, saveNotes, gallery, start = 0, remote }: { start?: number, gallery: () => void, s: State, act: Action, close: () => void, notes: string, saveNotes: (v: string) => void, remote?: RemoteView }) {
   // Stan z chwili otwarcia: tylko różnice względem niego są „niezapisane” i tylko one idą do zapisu.
   const [was] = useState({ config: s.config, model: s.model, cwd: s.cwd, notes, fallback: s.config.fallback.join(', ') })
   const [p, set] = useState(was.config), [model, setModel] = useState(was.model), [cwd, setCwd] = useState(was.cwd)
@@ -173,7 +175,8 @@ export function Settings({ s, act, close, notes, saveNotes, gallery, start = 0 }
         {s.ranking?.length ? <><Ranking rows={s.ranking} /><div className="row wrap"><Button icon="Trash2" cls={'edge' + (forget ? ' error' : '')} tip={tr('Usuń zapisane wyniki silników')} click={() => { if (forget) act('missionForget'); drop(!forget) }}>{forget ? tr('Na pewno? Wyniki znikną na stałe') : tr('Wyczyść wyniki')}</Button><Instant /></div></>
           : <p>{tr('Nie ma jeszcze wyników. Pojawią się po pierwszej misji.')}</p>}
       </Opts></>,
-    () => query ? <Opts><Opt group name={tr('Test stron')} hint={tr('Czy strony i OpenCode są gotowe i czy odpowiadają.')}><Button icon="Globe" cls="edge" tip={tr('Otwórz test stron')} click={() => visit(SITES_TAB)}>{tr('Otwórz')}</Button></Opt></Opts> : <SiteTest s={s} act={act} />]
+    () => query ? <Opts><Opt group name={tr('Test stron')} hint={tr('Czy strony i OpenCode są gotowe i czy odpowiadają.')}><Button icon="Globe" cls="edge" tip={tr('Otwórz test stron')} click={() => visit(SITES_TAB)}>{tr('Otwórz')}</Button></Opt></Opts> : <SiteTest s={s} act={act} />,
+    () => <PhonePane remote={remote} />]
 
   const screen = (i: number) => { const t = tabs[i], whole = !!query && fits(query, t.name, t.words || ''); return <Query.Provider key={i} value={whole ? '' : query.trim()}><section className="pane" aria-label={t.name}>
     <h3>{t.name}{t.now && <Instant />}</h3>{!query && <p className="lead">{t.hint}</p>}{panes[i]()}</section></Query.Provider> }

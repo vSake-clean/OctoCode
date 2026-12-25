@@ -88,9 +88,31 @@ The catalogue has 23 plugins for AI, code, work and system tasks, including a ch
 
 ### Phone notifications
 
-The **Powiadomienia na telefon** plugin sends a short message through [ntfy](https://ntfy.sh) or your own Telegram bot when a mission ends or gets stuck, or when a command waits too long for approval. A notification at the end of a longer reply is optional. Nothing is sent until you set up a channel and press **Wyślij próbne** (send test). Messages are generic, such as "Misja skończona" (mission finished), and adding the chat title is a separate switch. A topic on ntfy.sh is public to anyone who knows its name, so keep the long random one. It works only while OctoCode is running, and you cannot approve commands from the phone.
+The **Powiadomienia na telefon** plugin sends a short message through [ntfy](https://ntfy.sh) or your own Telegram bot when a mission ends or gets stuck, or when a command waits too long for approval. A notification at the end of a longer reply is optional. Nothing is sent until you set up a channel and press **Wyślij próbne** (send test). Messages are generic, such as "Misja skończona" (mission finished), and adding the chat title is a separate switch. A topic on ntfy.sh is public to anyone who knows its name, so keep the long random one. It works only while OctoCode is running. To approve commands from the phone, use the phone app below.
 
 Plugin guides and API: [plugins/README.md](plugins/README.md).
+
+## Phone app
+
+The Android app shows the same OctoCode window on your phone. Everything you do there goes to the computer first and runs there: chats, engines, missions, plugins, command approvals and anything added to the window later. On top of that the phone has a microphone button that turns your speech into text in the message box, and a voice chat where you talk and the reply is read aloud.
+
+**Connect once:**
+
+1. Build the app with `android/build.sh` (Android SDK build-tools and JDK 17 or 21, no Gradle, works offline) and install it with `adb install -r android/build/octocode-telefon.apk`. `./paczka.sh` also puts `octocode-telefon-<version>.apk` in `dist-paczki/` when the SDK is present.
+2. On the computer open **Settings → Phone** and turn on **Let phones on this network connect**. It is off by default.
+3. Open the app on the phone. It finds the computer on the network, or you type the address shown in settings. Both screens show the same six digit code: click **Allow** on the computer.
+
+After that the app connects on its own, also when the computer gets a new address in the network. The phone and the computer must share a Wi-Fi network or a Tailscale network. Port 8768 must be open for TCP and UDP. `OCTOCODE_PHONE_PORT` changes the port, but then the phone needs the address typed by hand. With ufw, allow your network, for example `sudo ufw allow from 192.168.1.0/24 to any port 8768`. Over USB without Wi-Fi, run `adb reverse tcp:8768 tcp:8768` and type `127.0.0.1:8768` in the app. After pairing it finds the computer on Wi-Fi by itself.
+
+**Voice:**
+
+- **Dictation**: the microphone button next to Send. It keeps listening through pauses until you tap it again.
+- **Voice chat**: the sound wave button at the top. Start a new voice chat, where the engine is told its reply will be read aloud and to ask one question when something is unclear, or talk in the current conversation, where the agent can also work on the computer. Replies are read sentence by sentence, code is skipped. **Hands-free** starts listening again after each reply. Tapping the microphone while it speaks interrupts it. A command that needs approval is announced, but you approve it with a tap, never by voice.
+- Speech recognition and reading use the phone's own services, usually Google, so your speech goes to that service. Without a microphone or permission, everything else still works.
+
+**Security:** the connection is HTTPS with a certificate the computer creates for itself. The app remembers its SHA-256 fingerprint when pairing and refuses any other, and the code on both screens is derived from that fingerprint, so a device posing as your computer shows a different code. The phone keeps a random key, and the computer stores only its hash. A paired phone can do everything the window can, including running commands, so remove lost phones in **Settings → Phone**. There is no relay over the internet.
+
+**Browser instead of the app** (iPhone or any phone): open `https://<address>:8768` from settings, accept the certificate warning and ask for access. A browser cannot see the certificate, so there is no code to compare: check that the fingerprint shown by the browser starts like the one in settings. Voice works only where the browser supports it.
 
 ## Engines
 
@@ -315,6 +337,8 @@ Images, PDFs and Office files up to 8 MB are uploaded to the site's chat by the 
 - State (settings, prompt history): `~/.local/share/octocode/state.json`.
 - Conversations: `~/.local/share/octocode/chats/` (`OCTOCODE_CHATS_DIR`), older DeepSeek ones: `deepseek/` (`OCTOCODE_DS_DIR`).
 - Last site test: `~/.local/share/octocode/site-test.json`.
+- Paired phones and the phone certificate: `~/.config/octocode/telefon.json` and `telefon-cert.json`. Files sent from a phone: `~/.local/share/octocode/telefon/`, removed after 7 days.
 - Instructions and commands: `~/.config/octocode/` (`OCTOCODE_CONFIG_DIR`).
 - `OCTOCODE_PORT` changes the bridge port (default 8767; the extension only knows 8767).
+- `OCTOCODE_PHONE_PORT` changes the phone port (default 8768).
 - `OCTO_OPEN=<conversation or session id>` opens a conversation at startup, and `OCTO_INPUT='/lo'` fills the input.

@@ -88,9 +88,31 @@ W katalogu są 23 pluginy w działach AI, Kod, Praca i System, między innymi re
 
 ### Powiadomienia na telefon
 
-Plugin wysyła krótką wiadomość przez [ntfy](https://ntfy.sh) albo Twojego bota Telegram, gdy misja się skończy lub utknie albo gdy komenda za długo czeka na zgodę. Możesz też włączyć powiadomienie o końcu dłuższej odpowiedzi. Nic nie wychodzi, dopóki nie ustawisz kanału i nie naciśniesz **Wyślij próbne**. Treść jest ogólna, np. „Misja skończona”, a tytuł rozmowy dodajesz osobnym przełącznikiem. Temat na ntfy.sh jest publiczny dla każdego, kto go zna, więc zostaw długi, wylosowany. Działa tylko, gdy OctoCode jest włączony, a zgody na komendę nie udzielisz z telefonu.
+Plugin wysyła krótką wiadomość przez [ntfy](https://ntfy.sh) albo Twojego bota Telegram, gdy misja się skończy lub utknie albo gdy komenda za długo czeka na zgodę. Możesz też włączyć powiadomienie o końcu dłuższej odpowiedzi. Nic nie wychodzi, dopóki nie ustawisz kanału i nie naciśniesz **Wyślij próbne**. Treść jest ogólna, np. „Misja skończona”, a tytuł rozmowy dodajesz osobnym przełącznikiem. Temat na ntfy.sh jest publiczny dla każdego, kto go zna, więc zostaw długi, wylosowany. Działa tylko, gdy OctoCode jest włączony. Zgodę na komendę z telefonu dasz w aplikacji na telefon opisanej niżej.
 
 Instrukcje obu pluginów i opis tworzenia własnych: [plugins/README.pl.md](plugins/README.pl.md).
+
+## Aplikacja na telefon
+
+Aplikacja na Androida pokazuje na telefonie to samo okno OctoCode. Wszystko, co tam robisz, idzie najpierw do komputera i tam się wykonuje: rozmowy, silniki, misje, pluginy, zgody na komendy i wszystko, co dojdzie do okna później. Do tego telefon ma przycisk mikrofonu, który zamienia mowę na tekst w polu wiadomości, oraz rozmowę głosową: mówisz, a odpowiedź jest czytana na głos.
+
+**Połączenie raz na zawsze:**
+
+1. Zbuduj aplikację przez `android/build.sh` (Android SDK build-tools i JDK 17 albo 21, bez Gradle, działa bez sieci) i zainstaluj ją przez `adb install -r android/build/octocode-telefon.apk`. `./paczka.sh` też kładzie `octocode-telefon-<wersja>.apk` w `dist-paczki/`, gdy jest SDK.
+2. Na komputerze otwórz **Ustawienia → Telefon** i włącz **Pozwól łączyć się telefonom w tej sieci**. Domyślnie jest wyłączone.
+3. Otwórz aplikację na telefonie. Sama znajdzie komputer w sieci albo wpiszesz adres z ustawień. Oba ekrany pokazują ten sam sześciocyfrowy kod: kliknij **Zezwól** na komputerze.
+
+Potem aplikacja łączy się sama, także wtedy, gdy komputer dostanie nowy adres w sieci. Telefon i komputer muszą być w tej samej sieci Wi-Fi albo w tej samej sieci Tailscale. Port 8768 musi być otwarty dla TCP i UDP. `OCTOCODE_PHONE_PORT` zmienia port, ale wtedy adres trzeba wpisać w telefonie ręcznie. Przy ufw wpuść swoją sieć, np. `sudo ufw allow from 192.168.1.0/24 to any port 8768`. Przez USB bez Wi-Fi uruchom `adb reverse tcp:8768 tcp:8768` i wpisz w aplikacji `127.0.0.1:8768`. Po sparowaniu aplikacja sama znajdzie komputer w Wi-Fi.
+
+**Głos:**
+
+- **Dyktowanie**: przycisk mikrofonu obok Wyślij. Słucha także przez przerwy, aż dotkniesz go ponownie.
+- **Rozmowa głosowa**: przycisk z falą dźwięku na górze. Zacznij nową rozmowę głosową, w której silnik wie, że jego odpowiedź będzie czytana, i zadaje jedno pytanie, gdy czegoś nie wie, albo mów w bieżącej rozmowie, gdzie agent może też działać na komputerze. Odpowiedź jest czytana zdanie po zdaniu, bez kodu. **Bez rąk** po każdej odpowiedzi znów słucha. Dotknięcie mikrofonu w trakcie czytania przerywa je. Komenda czekająca na zgodę jest zapowiadana, ale zgodę dajesz dotknięciem, nigdy głosem.
+- Rozpoznawanie mowy i czytanie robią usługi telefonu, zwykle Google, więc Twoja mowa trafia do tej usługi. Bez mikrofonu albo bez zgody na niego działa cała reszta.
+
+**Bezpieczeństwo:** połączenie to HTTPS z certyfikatem, który komputer tworzy sam dla siebie. Aplikacja zapamiętuje przy parowaniu jego odcisk SHA-256 i odrzuca każdy inny, a kod na obu ekranach wynika z tego odcisku, więc urządzenie podszywające się pod komputer pokaże inny kod. Telefon trzyma losowy klucz, a komputer tylko jego skrót. Sparowany telefon może wszystko, co okno, także uruchamiać komendy, więc zgubiony telefon usuń w **Ustawienia → Telefon**. Nie ma pośrednika w internecie.
+
+**Przeglądarka zamiast aplikacji** (iPhone albo inny telefon): otwórz `https://<adres>:8768` z ustawień, zaakceptuj ostrzeżenie o certyfikacie i poproś o dostęp. Przeglądarka nie widzi certyfikatu, więc nie ma kodu do porównania: sprawdź, czy odcisk pokazany przez przeglądarkę zaczyna się tak samo jak w ustawieniach. Głos działa tylko tam, gdzie przeglądarka go obsługuje.
 
 ## Silniki
 
@@ -315,6 +337,8 @@ Obrazy, PDF i pliki Office do 8 MB rozszerzenie wgrywa do czatu na stronie.
 - Stan (ustawienia, historia promptów): `~/.local/share/octocode/state.json`.
 - Rozmowy: `~/.local/share/octocode/chats/` (`OCTOCODE_CHATS_DIR`), starsze DeepSeek: `deepseek/` (`OCTOCODE_DS_DIR`).
 - Ostatni test stron: `~/.local/share/octocode/site-test.json`.
+- Sparowane telefony i certyfikat dla telefonu: `~/.config/octocode/telefon.json` i `telefon-cert.json`. Pliki wysłane z telefonu: `~/.local/share/octocode/telefon/`, usuwane po 7 dniach.
 - Instrukcje i komendy: `~/.config/octocode/` (`OCTOCODE_CONFIG_DIR`).
 - `OCTOCODE_PORT` zmienia port mostu (domyślnie 8767; rozszerzenie zna tylko 8767).
+- `OCTOCODE_PHONE_PORT` zmienia port dla telefonu (domyślnie 8768).
 - `OCTO_OPEN=<id rozmowy lub sesji>` otwiera rozmowę po starcie, a `OCTO_INPUT='/lo'` wypełnia pole wpisywania.

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>OctoCode</title>
+  <link rel="stylesheet" href="./pair.css">
+  <script src="./pair.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><img src="./octo.svg" alt="" width="56" height="56"><div><h1>OctoCode</h1><p data-t="Telefon jako pilot komputera">Telefon jako pilot komputera</p></div></header>
+
+    <section id="offline" hidden>
+      <h2 data-t="Komputer nie odpowiada">Komputer nie odpowiada</h2>
+      <p id="offline-text"></p>
+      <ul>
+        <li data-t="OctoCode musi być włączony na komputerze.">OctoCode musi być włączony na komputerze.</li>
+        <li data-t="W Ustawieniach → Telefon musi być włączone połączenie.">W Ustawieniach → Telefon musi być włączone połączenie.</li>
+        <li data-t="Telefon i komputer muszą być w tej samej sieci.">Telefon i komputer muszą być w tej samej sieci.</li>
+      </ul>
+      <div class="row"><button id="retry" class="primary" data-t="Spróbuj ponownie">Spróbuj ponownie</button><button id="other" data-t="Inny komputer">Inny komputer</button></div>
+    </section>
+
+    <section id="find" hidden>
+      <h2 data-t="Wybierz komputer">Wybierz komputer</h2>
+      <p class="hint" data-t="Na komputerze otwórz OctoCode → Ustawienia → Telefon i włącz połączenie.">Na komputerze otwórz OctoCode → Ustawienia → Telefon i włącz połączenie.</p>
+      <div id="found" class="list" aria-live="polite"></div>
+      <p id="searching" class="hint" data-t="Szukam w sieci…">Szukam w sieci…</p>
+      <button id="again" data-t="Szukaj ponownie">Szukaj ponownie</button>
+      <details>
+        <summary data-t="Wpisz adres ręcznie">Wpisz adres ręcznie</summary>
+        <form id="manual" class="row"><input id="address" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="192.168.1.20:8768" aria-label="Adres komputera"><button class="primary" data-t="Połącz">Połącz</button></form>
+        <p class="hint" data-t="Adres widać w ustawieniach na komputerze. Przez Tailscale działa też poza domem.">Adres widać w ustawieniach na komputerze. Przez Tailscale działa też poza domem.</p>
+      </details>
+    </section>
+
+    <section id="web" hidden>
+      <h2 data-t="Połącz tę przeglądarkę">Połącz tę przeglądarkę</h2>
+      <label><span data-t="Nazwa urządzenia">Nazwa urządzenia</span><input id="device" maxlength="60" autocomplete="off"></label>
+      <button id="ask" class="primary" data-t="Poproś komputer o dostęp">Poproś komputer o dostęp</button>
+      <p class="hint" data-t="Pełna aplikacja na Androida ma też dyktowanie i rozmowę głosową bez ostrzeżeń przeglądarki.">Pełna aplikacja na Androida ma też dyktowanie i rozmowę głosową bez ostrzeżeń przeglądarki.</p>
+    </section>
+
+    <section id="wait" hidden>
+      <h2 data-t="Potwierdź na komputerze">Potwierdź na komputerze</h2>
+      <p id="wait-text"></p>
+      <div id="code" class="code" aria-label="Kod"></div>
+      <p class="hint" id="code-hint" data-t="Kliknij Zezwól tylko wtedy, gdy komputer pokazuje ten sam kod.">Kliknij Zezwól tylko wtedy, gdy komputer pokazuje ten sam kod.</p>
+      <button id="cancel" data-t="Anuluj">Anuluj</button>
+    </section>
+
+    <p id="error" class="error" role="alert" hidden></p>
+  </main>
+</body>
+</html>

@@ -1,13 +1,15 @@
 import { useState, useRef, useEffect, useLayoutEffect, type KeyboardEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, Choice, Copy, Diff, Icon, Turn, statuses, visible, type Glyph } from './widgets'
-import { SITES_TAB, Settings, applyLook, applyTheme, zoom } from './settings'
+import { PHONE_TAB, SITES_TAB, Settings, applyLook, applyTheme, zoom } from './settings'
 import { PluginList, PluginPage, glyph } from './plugins'
 import { Octo } from './octo'
 import { TodoList } from './todo'
 import { MissionPanel, missionAt } from './mission'
 import { Elapsed, Gallery, Grip, Palette, Toasts, type Entry, type Note } from './extras'
-import type { Action, State, Changes, Item, Command, PluginState } from './types'
+import { VoiceMode, useDictation } from './voice'
+import { PairRequests } from './phone'
+import type { Action, State, Changes, Item, Command, PluginState, RemoteView } from './types'
 import logo from '../assets/octocode.svg'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
@@ -38,7 +40,7 @@ const time = (s: number | null) => s == null ? tr('trwa') : Math.floor(s / 60) +
 function Main() {
   const [s, state] = useState<State>(), [d, diff] = useState<Changes>(), [error, fatal] = useState('')
   const [notes, saveNotes] = useState(''), [drafts, setDrafts] = useState(kept), [plugins, setPlugins] = useState(noPlugins)
-  const [insert, setInsert] = useState<{ text: string }>(), [toast, setToast] = useState<{ text: string }>()
+  const [insert, setInsert] = useState<{ text: string }>(), [toast, setToast] = useState<{ text: string }>(), [remote, setRemote] = useState<RemoteView>()
   useEffect(() => sessionStorage.setItem('drafts', JSON.stringify(drafts)), [drafts])
   useEffect(() => {
     api.send({ action: 'lang', text: lang })
@@ -46,18 +48,18 @@ function Main() {
       if (v.initial != null) setDrafts({ [v.uid]: v.initial })
       if (v.instructions != null) saveNotes(v.instructions)
       state(localState(v))
-    }, v => diff(v.error ? { ...v, error: tr(v.error) } : v), v => fatal(tr(v)), v => setPlugins(localPlugins(v)), text => setInsert({ text }), text => setToast({ text: tr(text) }))
+    }, v => diff(v.error ? { ...v, error: tr(v.error) } : v), v => fatal(tr(v)), v => setPlugins(localPlugins(v)), text => setInsert({ text }), text => setToast({ text: tr(text) }), setRemote)
   }, [])
   if (error || !s) return <div className="empty"><img src={logo} alt="OctoCode" />{error || tr('Uruchamiam OctoCode…')}</div>
-  return <App s={s} insert={insert} toast={toast} plugins={plugins} d={d?.cwd === s.cwd ? d : undefined} notes={notes} saveNotes={saveNotes}
+  return <App s={s} insert={insert} toast={toast} plugins={plugins} remote={remote} d={d?.cwd === s.cwd ? d : undefined} notes={notes} saveNotes={saveNotes}
     draft={drafts[s.uid] || ''} write={val => setDrafts(all => ({ ...all, [s.uid]: val }))} />
 }
 
-export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins, start = '', insert, toast }: { insert?: { text: string }, toast?: { text: string }, plugins?: PluginState, start?: string, s: State, d?: Changes, notes: string, saveNotes: (x: string) => void, draft: string, write: (x: string) => void }) {
+export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins, start = '', insert, toast, remote }: { insert?: { text: string }, toast?: { text: string }, plugins?: PluginState, remote?: RemoteView, start?: string, s: State, d?: Changes, notes: string, saveNotes: (x: string) => void, draft: string, write: (x: string) => void }) {
   const [left, L] = useState(!tiny() && saved('left', true)), [right, R] = useState(!narrow() && saved('right', true))
   const [query, search] = useState(''), [settings, openSettings] = useState<boolean | number>(false), [drag, setDrag] = useState(false)
   const [sel, select] = useState(0), [hide, hideList] = useState(false), [hist, recall] = useState(-1)
-  const [tasks, toggleTasks] = useState(false)
+  const [tasks, toggleTasks] = useState(false), [talking, talk] = useState(false)
   // '' = rozmowa, 'plugins' = lista pluginów, 'plugin:<id>' = widok pluginu
   const [palette, openPalette] = useState(false), [away, setAway] = useState(false), [toasts, setToasts] = useState<Note[]>([])
   const [pins, setPins] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('pins') || '[]') } catch { return [] } })
@@ -74,7 +76,11 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
   const engine = s.engines.find(e => e.key === s.engine)!, web = s.engine !== 'opencode'
   const current = s.items.find(x => x.uid === s.uid)!
   const act: Action = (action, text, key, config) => api.send({ action, text, key, config, uid: s.uid })
-  const focus = () => requestAnimationFrame(() => editor.current?.focus())
+  // na telefonie klawiatura zasłoniłaby pół ekranu po każdym kliknięciu
+  const focus = () => { if (!api.phone) requestAnimationFrame(() => editor.current?.focus()) }
+  const [dictating, dictate] = useDictation(api.voice, draft, write, text => tell(text, 'CircleAlert'), s.uid)
+  // mikrofon ma jednego słuchacza naraz
+  const voiceChat = () => { if (dictating) dictate(); talk(true) }
   const reset = (v = '') => { write(v); select(0); hideList(false); recall(-1); focus() }
   // Test stron ma własny widok w ustawieniach; warianty z argumentem obsługuje Rust.
   const slash = (v: string) => { if (v === '/test-stron') return openSettings(SITES_TAB); act('send', v); focus() }
@@ -111,6 +117,7 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
   const menu = !hide && draft.startsWith('/') && !draft.includes('\n') ? s.commands.filter(c => c.name.startsWith(draft.toLowerCase())) : []
   const index = Math.min(sel, menu.length - 1)
   const submit = () => {
+    if (dictating) dictate()
     if (!draft.trim() || s.loading) return
     if (draft.trim() === '/attach') void attach()
     else slash(draft.trim())
@@ -141,7 +148,8 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
   useEffect(() => {
     function keys(e: globalThis.KeyboardEvent) {
       if (e.key === 'Escape') {
-        if (palette) openPalette(false)
+        if (talking) talk(false)
+        else if (palette) openPalette(false)
         else if (settings) openSettings(false)
         else if (menu.length) hideList(true)
         else if (tasks) toggleTasks(false)
@@ -203,6 +211,8 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
     { ...kinds.act, name: left ? tr('Zwiń sesje') : tr('Pokaż sesje'), hint: 'Ctrl B', icon: 'PanelLeft', run: () => side(true, !left) },
     { ...kinds.act, name: right ? tr('Zwiń zmiany') : tr('Pokaż zmiany'), icon: 'PanelRight', run: () => { visit(''); side(false, !right) } },
     { ...kinds.act, name: tr('Test stron'), icon: 'Globe', run: () => openSettings(SITES_TAB) },
+    { ...kinds.act, name: tr('Telefon'), icon: 'Smartphone', run: () => openSettings(PHONE_TAB) },
+    ...(api.voice ? [{ ...kinds.act, name: tr('Rozmowa głosowa'), icon: 'AudioLines', run: voiceChat } as Entry] : []),
     { ...kinds.act, name: tr('Pluginy'), icon: 'Plug', run: () => visit('plugins') },
     { ...kinds.act, name: tr('Scenki Octo'), icon: 'Smile', run: () => visit('octo') },
     ...plugins.installed.filter(p => p.enabled).map((p): Entry => ({ group: 'Plugin', many: tr('Pluginy'), name: p.name, icon: glyph(p.icon), run: () => visit('plugin:' + p.id) })),
@@ -256,6 +266,7 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
         {!view && current.id && <><Button icon="Pencil" tip={tr('Zmień nazwę rozmowy')} click={() => reset('/rename ' + s.title)} />
           <Button icon="Download" tip={tr('Eksportuj rozmowę do Markdown')} click={() => slash('/export')} />
           <Button icon="Trash2" tip={tr('Usuń zapisaną rozmowę')} disabled={s.busy} click={() => { if (confirm(tr('Usunąć rozmowę „') + s.title + '”?')) act('delete', current.id) }} /></>}
+        {api.voice && !view && <Button icon="AudioLines" cls="voice-open" tip={tr('Rozmowa głosowa')} click={voiceChat} />}
         {!left && <Button icon="Settings" tip={tr('Ustawienia')} click={() => openSettings(true)} />}
         {!view && !right && <Button icon="PanelRight" tip={tr('Pokaż zmiany')} click={() => side(false, true)}>{d?.count || ''}</Button>}
       </header>
@@ -311,6 +322,7 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
             <Button icon="Repeat2" cls={s.loop ? 'enabled' : ''} tip={s.loop ? tr('Zatrzymaj pętlę') : tr('Ustaw pętlę')} click={() => s.loop ? slash('/loop stop') : reset('/loop ')}>{s.loop && ('#' + s.loop.runs + ' · ' + time(s.loop.seconds))}</Button>
             <i />
             {s.busy && <Button icon="Square" cls="stop" tip={tr('Zatrzymaj (Esc)')} click={() => act('stop')} />}
+            {api.voice && <Button icon={dictating ? 'MicOff' : 'Mic'} cls={'mic' + (dictating ? ' enabled' : '')} tip={dictating ? tr('Przestań dyktować') : tr('Dyktuj wiadomość')} click={dictate} />}
             <Button cls="primary send" icon="ArrowUp" disabled={!draft.trim() || s.loading} tip={s.busy ? tr('Dodaj do kolejki') : tr('Wyślij (Enter)')} click={submit} />
           </div>
         </section>
@@ -327,7 +339,9 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
     </main>
     {right && !view && <Grip side="right" />}
     {right && !view && <Diff d={d} close={() => side(false, false)} refresh={() => act('refresh')} />}
-    {settings !== false && <Settings start={settings === true ? 0 : settings} s={s} act={act} notes={notes} saveNotes={saveNotes} close={() => openSettings(false)} gallery={() => visit('octo')} />}
+    {settings !== false && <Settings start={settings === true ? 0 : settings} s={s} act={act} notes={notes} saveNotes={saveNotes} close={() => openSettings(false)} gallery={() => visit('octo')} remote={remote} />}
+    {talking && api.voice && <VoiceMode s={s} act={act} voice={api.voice} slash={slash} close={() => talk(false)} />}
+    <PairRequests remote={remote} />
     {palette && <Palette entries={entries()} close={() => { openPalette(false); focus() }} />}
     <Toasts list={toasts} drop={id => setToasts(all => all.filter(n => n.id !== id))} />
     {drag && <div className="drop"><Icon name="Paperclip" size={36} />{tr('Upuść pliki, żeby je załączyć')}</div>}
