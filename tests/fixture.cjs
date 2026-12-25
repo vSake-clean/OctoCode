@@ -53,7 +53,8 @@ esac
   const env = {
     ...process.env, HOME: home, OCTO_OPEN: 'ds_12', OCTO_INPUT: '', OCTOCODE_DS_DIR: home + '/legacy',
     OCTOCODE_CHATS_DIR: data + '/chats', OCTOCODE_CONFIG_DIR: home + '/.config/octocode', XDG_DATA_HOME: home + '/.local/share',
-    OCTOCODE_OPENCODE: cli, OCTOCODE_PORT: '0', OCTOCODE_NO_BROWSER: '1'
+    OCTOCODE_OPENCODE: cli, OCTOCODE_PORT: '0', OCTOCODE_NO_BROWSER: '1',
+    OCTO_PULPIT_SOCKET: home + '/pulpit.sock', OCTO_PULPIT_HOLD: home + '/pulpit-wstrzymaj'
   }
   return { env, home, cwd, data, write, git, dispose: () => fs.rmSync(home, { recursive: true, force: true }) }
 }

@@ -8,6 +8,8 @@ version=$(node -p 'require("./package.json").version') arch=$(dpkg --print-archi
 command -v dpkg-deb >/dev/null || { echo "Brak dpkg-deb" >&2; exit 1; }
 ./build.sh
 cargo build --release --locked --bin octocode
+# aplikacja na telefon, gdy jest Android SDK
+if [[ -d ${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools ]]; then android/build.sh; fi
 out=dist-paczki stage=$(mktemp -d "${TMPDIR:-/var/tmp}/octocode-paczka-XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app=$stage/deb/opt/octocode
@@ -16,6 +18,7 @@ cp -a node_modules/electron/dist "$app/electron"
 mv "$app/electron/electron" "$app/electron/octocode"
 cp -a dist plugins assets "$app/"
 cp -a desktop/*.cjs desktop/*.json desktop/LICENSE-lucide "$app/desktop/"
+cp -a desktop/phone "$app/desktop/"
 mkdir "$app/extension" && (cd extension && tar -cf - --exclude='*.xpi' --exclude='*.sh' --exclude='.amo-upload-uuid' .) | tar -xf - -C "$app/extension"
 install -m755 target/release/octocode "$app/bin/octocode"
 strip "$app/bin/octocode"
@@ -39,6 +42,7 @@ chmod -R go-w,a+rX "$stage/deb"
 # przenośne archiwum: ten sam katalog, bez instalowania
 mkdir "$stage/tar" && cp -al "$app" "$stage/tar/octocode-$version"
 tar -C "$stage/tar" --owner=0 --group=0 -czf "$out/octocode-$version-linux-$arch.tar.gz" "octocode-$version"
+[[ -f android/build/octocode-telefon.apk ]] && cp android/build/octocode-telefon.apk "$out/octocode-telefon-$version.apk"
 rm -r "$stage/tar"
 
 d=$stage/deb

@@ -9,8 +9,10 @@ contextBridge.exposeInMainWorld('octo', {
   path: file => webUtils.getPathForFile(file),
   plugin: (op, id, name, value) => ipcRenderer.invoke('plugin', op, id, name, value),
   pulpit: op => ipcRenderer.invoke('pulpit', op),
-  listen: (state, diff, fatal, plugins, insert, toast, desk) => {
+  remote: (op, arg) => ipcRenderer.invoke('remote', op, arg),
+  listen: (state, diff, fatal, plugins, insert, toast, desk, remote) => {
     if (desk) ipcRenderer.on('pulpit', (_, v) => desk(v))
+    if (remote) ipcRenderer.on('remote', (_, v) => remote(v))
     ipcRenderer.on('insert', (_, v) => insert(v))
     ipcRenderer.on('toast', (_, v) => toast(v))
     ipcRenderer.on('plugins', (_, v) => plugins(v))

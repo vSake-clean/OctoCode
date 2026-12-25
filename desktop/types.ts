@@ -51,13 +51,23 @@ export type PluginInfo = { id: string, name: string, version: string, descriptio
 export type Installed = PluginInfo & { enabled: boolean, running: boolean, error: string, update: string, view: { blocks: Block[] } | null }
 export type PluginState = { installed: Installed[], available: PluginInfo[] }
 export type Action = (action: string, text?: string, key?: number, config?: Config) => void
+/** Sparowany telefon albo przeglądarka. */
+export type Phone = { id: string, name: string, added: number, seen: number, web: boolean, online: boolean }
+/** Most do telefonu widziany z okna na komputerze. */
+export type RemoteView = { on: boolean, running: boolean, port: number, name: string, error: string, discovery: string, fp: string, addresses: string[], devices: Phone[], pending: { id: string, device: string, code: string, at: number }[] }
+/** Zdarzenie rozpoznawania mowy. Po partial i final albo error zawsze przychodzi end. */
+export type Heard = { type: 'partial' | 'final' | 'end' | 'error' | 'level', text?: string, level?: number }
+/** Mikrofon i głos telefonu. Na komputerze ich nie ma. */
+export type Voice = { listen: (lang: string, on: (e: Heard) => void) => void, stop: () => void, cancel: () => void, speak: (text: string, lang: string) => void, hush: () => void, speaking: (on: (speaking: boolean) => void) => void }
 declare global {
   interface Window {
     octo: {
       send: (value: unknown) => void, path: (file: File) => string, pick: (directory: boolean) => Promise<string[]>, copy: (text: string) => Promise<boolean>, shot: (file: string) => Promise<string>, open: (url: string) => void, zoom: (factor: number) => void,
       plugin: (op: string, id?: string, name?: string, value?: unknown) => Promise<string>,
       pulpit?: (op: 'setup' | 'stop') => Promise<Record<string, string> | boolean | null>,
-      listen: (state: (v: State) => void, diff: (v: Changes) => void, error: (v: string) => void, plugins: (v: PluginState) => void, insert: (v: string) => void, toast: (v: string) => void, desk?: (v: Desk | null) => void) => void
+      remote?: (op: string, arg?: string) => Promise<string>, voice?: Voice,
+      phone?: { name: () => string, link: () => string, watch: (on: (link: string) => void) => () => void, unpair: () => Promise<void> },
+      listen: (state: (v: State) => void, diff: (v: Changes) => void, error: (v: string) => void, plugins: (v: PluginState) => void, insert: (v: string) => void, toast: (v: string) => void, desk?: (v: Desk | null) => void, remote?: (v: RemoteView) => void) => void
     }
   }
 }
