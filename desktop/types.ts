@@ -2,7 +2,7 @@ export type Config = {
   approve: boolean, show_thinking: boolean, web_thinking: boolean | null,
   max_agents: number, sub_engine: string, planner: string, reviewer: string, review_rounds: number,
   engines: string[], fallback_on: boolean, fallback: string[], fb_retries: number, fb_streak: number,
-  vault_on: boolean, vault_path: string, memory_on?: boolean,
+  vault_on: boolean, vault_path: string, memory_on?: boolean, desktop?: string, desktop_cursor?: boolean,
   mission: { levels: string[], skip: string, tries: number, secs: number, ranked?: boolean }
 }
 export type Todo = { text: string, status: string }
@@ -33,6 +33,8 @@ export type State = {
   attachments: string[], queue: string[], paused: boolean, busy: boolean, loading: boolean, connected: boolean,
   bridgeError?: string, error?: string, usage?: string, status: string, filter?: string, initial?: string, instructions?: string
 }
+/** Agent, który przed chwilą użył pulpitu: nazwa, działanie, kolor kursora. */
+export type Desk = { client: string, act: string, color: [string, string] }
 export type Changes = { cwd: string, branch: string, count: number, error?: string, files: { file: string, state: string, plus: number, minus: number, diff: string }[] }
 export type PluginAction = { icon?: string, label: string, action: string, value?: unknown, primary?: boolean, plain?: boolean }
 export type Field = { key: string, type: 'text' | 'secret' | 'area' | 'number' | 'check' | 'select' | 'engine' | 'hidden', label: string, hint?: string, value?: string | number | boolean, options?: [string, string][], empty?: string, min?: number, max?: number, rows?: number, wide?: boolean }
@@ -54,7 +56,8 @@ declare global {
     octo: {
       send: (value: unknown) => void, path: (file: File) => string, pick: (directory: boolean) => Promise<string[]>, copy: (text: string) => Promise<boolean>, shot: (file: string) => Promise<string>, open: (url: string) => void, zoom: (factor: number) => void,
       plugin: (op: string, id?: string, name?: string, value?: unknown) => Promise<string>,
-      listen: (state: (v: State) => void, diff: (v: Changes) => void, error: (v: string) => void, plugins: (v: PluginState) => void, insert: (v: string) => void, toast: (v: string) => void) => void
+      pulpit?: (op: 'setup' | 'stop') => Promise<Record<string, string> | boolean | null>,
+      listen: (state: (v: State) => void, diff: (v: Changes) => void, error: (v: string) => void, plugins: (v: PluginState) => void, insert: (v: string) => void, toast: (v: string) => void, desk?: (v: Desk | null) => void) => void
     }
   }
 }

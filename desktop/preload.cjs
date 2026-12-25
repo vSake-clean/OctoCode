@@ -8,7 +8,9 @@ contextBridge.exposeInMainWorld('octo', {
   zoom: factor => webFrame.setZoomFactor(factor),
   path: file => webUtils.getPathForFile(file),
   plugin: (op, id, name, value) => ipcRenderer.invoke('plugin', op, id, name, value),
-  listen: (state, diff, fatal, plugins, insert, toast) => {
+  pulpit: op => ipcRenderer.invoke('pulpit', op),
+  listen: (state, diff, fatal, plugins, insert, toast, desk) => {
+    if (desk) ipcRenderer.on('pulpit', (_, v) => desk(v))
     ipcRenderer.on('insert', (_, v) => insert(v))
     ipcRenderer.on('toast', (_, v) => toast(v))
     ipcRenderer.on('plugins', (_, v) => plugins(v))

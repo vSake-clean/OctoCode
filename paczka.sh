@@ -19,7 +19,7 @@ cp -a desktop/*.cjs desktop/*.json desktop/LICENSE-lucide "$app/desktop/"
 mkdir "$app/extension" && (cd extension && tar -cf - --exclude='*.xpi' --exclude='*.sh' --exclude='.amo-upload-uuid' .) | tar -xf - -C "$app/extension"
 install -m755 target/release/octocode "$app/bin/octocode"
 strip "$app/bin/octocode"
-install -m755 bin/octo-zdjecie "$app/bin/"
+install -m755 bin/octo-zdjecie bin/octo-pulpit "$app/bin/"
 node -e 'const p = require("./package.json"); console.log(JSON.stringify({ name: "octocode", productName: "OctoCode", version: p.version, main: p.main }))' > "$app/package.json"
 cat > "$app/octocode" <<'S'
 #!/bin/sh
@@ -44,6 +44,7 @@ rm -r "$stage/tar"
 d=$stage/deb
 mkdir -p "$d/usr/bin" "$d/usr/share/applications" "$d/DEBIAN"
 ln -s /opt/octocode/octocode "$d/usr/bin/octocode"
+ln -s /opt/octocode/bin/octo-pulpit "$d/usr/bin/octo-pulpit"
 for s in 48 64 128 256; do install -Dm644 "assets/octocode-$s.png" "$d/usr/share/icons/hicolor/${s}x$s/apps/octocode.png"; done
 install -Dm644 assets/octocode.svg "$d/usr/share/icons/hicolor/scalable/apps/octocode.svg"
 cat > "$d/usr/share/applications/octocode.desktop" <<'S'

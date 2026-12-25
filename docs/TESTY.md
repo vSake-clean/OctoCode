@@ -1,5 +1,17 @@
 # OctoCode na Linuksie · weryfikacja
 
+## 25 grudnia 2026: sterowanie pulpitem
+
+| Zakres | Sposób sprawdzenia | Stan |
+| --- | --- | --- |
+| Zrzuty, kliknięcia (lewy, prawy, środkowy, podwójny, z Ctrl+Shift), pisanie z polskimi literami, wklejanie, skróty, przewijanie, przeciąganie, przytrzymanie, osobne down/up, kroki, zbliżenie z siatką, lista okien | [pulpit-okno.cjs](../tests/pulpit-okno.cjs) w Xvfb: okno testowe zapisuje każde zdarzenie, a zrzut musi pokazać jego kolory | działa |
+| Kursor agenta | To samo okno: strzałka staje kilka pikseli za grotem, po najechaniu pokazuje nazwę, a najechanie nie przerywa agenta. Klatki obejrzane | działa na X11 |
+| Przejęcie myszy, okno zgody, tryb tylko podgląd, wyłączone, Stop w trakcie przytrzymania | Ten sam test | działa |
+| Serwer MCP | Inicjalizacja, lista narzędzi, zrzut jako obraz, kliknięcie z obrazem po nim, odmowa przy wyłączonym | działa |
+| Wayland | [pulpit-wayland.cjs](../tests/pulpit-wayland.cjs): atrapa portalu RemoteDesktop w prywatnej sesji D-Bus. Kolejność wywołań, zapamiętana zgoda, kursor, przyciski, klawisze z ą, przewijanie | działa z atrapą |
+| Prawdziwe KDE i GNOME na Waylandzie, okienko zgody, Spectacle, skrypty KWin, kursor agenta na Waylandzie | | nie sprawdzone |
+| Claude Code, Codex, OpenCode i Antigravity z prawdziwym serwerem MCP | | nie sprawdzone |
+
 ## 24 grudnia 2026: wydanie 4.0
 
 **234 testy zaliczone, 0 nieudanych, 1 pominięty** (ręczny podgląd klatek Octo): Rust 130, okno i pluginy w Electronie i Node.js 104.

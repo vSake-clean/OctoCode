@@ -8,6 +8,7 @@ const readline = require('node:readline')
 const { inspect } = require('./git.cjs')
 const { Plugins, manifest, PERMISSIONS } = require('./plugins.cjs')
 const { english, pick } = require('./lang.cjs')
+const pulpit = require('./pulpit-common.cjs')
 const root = path.join(__dirname, '..')
 // w zainstalowanej paczce program leży w bin, w repozytorium w target
 const engine = [path.join(root, 'bin/octocode'), path.join(root, 'target/debug/octocode')].find(existsSync) || 'octocode'
@@ -134,6 +135,22 @@ async function start() {
     clipboard.writeText(text)
     return true
   })
+  // Sterowanie pulpitem: polecenia podłączenia innych agentów i Zatrzymaj, które od razu wyłącza sterowanie.
+  ipcMain.handle('pulpit', async (e, op) => {
+    if (!valid(e)) return null
+    if (op === 'setup') { const { setup } = require('./pulpit-cli.cjs'); return Object.fromEntries(['claude', 'codex', 'opencode', 'antigravity'].map(t => [t, setup(t, true)])) }
+    if (op === 'stop') { pulpit.setMode('off'); await pulpit.ask(pulpit.paths().socket, { act: 'stop', client: 'octocode' }, 3000).catch(() => {}); desk = ''; send('pulpit', null); return true }
+    return null
+  })
+  // Pasek „agent używa pulpitu” przez 8 s od ostatniego działania, z kolorem jego kursora.
+  let desk = ''
+  const deskClock = setInterval(() => {
+    let st = null
+    try { st = JSON.parse(require('node:fs').readFileSync(pulpit.paths().state, 'utf8')) } catch { }
+    const live = st && Date.now() - st.at < 8000 && !String(st.text).startsWith('błąd') && st.act !== 'status' ? { client: st.client, act: st.act, color: pulpit.agentColor(st.client) } : null
+    const key = JSON.stringify(live)
+    if (key !== desk) { desk = key; send('pulpit', live) }
+  }, 1000)
   // Podgląd zdjęcia zrobionego przez agenta. Tylko pliki narzędzia octo-zdjecie, bez dowiązań.
   ipcMain.handle('shot', async (e, file) => {
     if (!valid(e) || typeof file !== 'string' || !/^\/.+\/\.octocode\/zdjecia\/zdjecie-\d+-\d+\.png$/.test(file)) return ''
@@ -153,6 +170,7 @@ async function start() {
   win.on('closed', () => {
     closed = true
     clearInterval(clock)
+    clearInterval(deskClock)
     void plugins.stopAll()
     child.stdin.end()
   })

@@ -280,6 +280,9 @@ pub fn spawn_run(req: RunRequest, tx: Sender<Engine>) -> RunHandle {
     handle
 }
 
+/// Kolejne numery subagentow OpenCode w podpisie kursora pulpitu.
+static SUBS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Jeden `opencode run` w biezacym watku: zdarzenia ida kanalem (bez Done), zwraca kod wyjscia.
 /// Flaga `cancel` uchwytu zabija proces (takze gdy kilka przebiegow dzieli jedno anulowanie).
 pub fn run_blocking(req: RunRequest, tx: &Sender<Engine>, handle: &RunHandle) -> i32 {
@@ -327,6 +330,8 @@ pub fn run_blocking(req: RunRequest, tx: &Sender<Engine>, handle: &RunHandle) ->
         cmd.stderr(Stdio::piped());
         // Upewnij sie, ze opencode nie probuje trybu interaktywnego.
         cmd.env("CI", "1");
+        // podpis przy kursorze pulpitu (dociera tylko, gdy opencode wykonuje komendy u siebie, a nie w usludze w tle)
+        cmd.env("OCTO_AGENT", if req.archived { format!("octocode-subagent-opencode-{}", SUBS.fetch_add(1, Ordering::Relaxed) % 50 + 1) } else { "octocode-agent-opencode".into() });
         // Wlasna grupa procesow - Stop zabija opencode razem z dziecmi.
         #[cfg(unix)]
         {

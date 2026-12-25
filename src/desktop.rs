@@ -82,7 +82,7 @@ impl OctoApp {
         let config = json!({"approve":self.approve, "max_agents":self.max_agents,"sub_engine":self.sub_engine,
             "planner":self.planner,"reviewer":self.reviewer,"review_rounds":self.review_rounds,
             "engines":self.engines,"fallback_on":self.fallback_on,"fallback":self.fallback,"fb_retries":self.fb_retries,
-            "fb_streak":self.fb_streak,"vault_on":self.vault_on,"vault_path":self.vault_path,"memory_on":self.memory_on,"mission":self.mission,
+            "fb_streak":self.fb_streak,"vault_on":self.vault_on,"vault_path":self.vault_path,"memory_on":self.memory_on,"mission":self.mission,"desktop":crate::pulpit::mode(),"desktop_cursor":crate::pulpit::cursor(),
             "show_thinking":c.show_thinking,"web_thinking":c.web_thinking});
         let mut data = json!({"uid":c.uid,"cwd":c.cwd,"title":c.title(&self.aliases),"items":items,
             "engines":engines,"engine":c.engine,"agent":c.agent,"mode":c.mode,"model":c.model,"models":self.models,
@@ -251,6 +251,16 @@ impl OctoApp {
                 self.vault_on = p.vault_on.unwrap_or(false);
                 self.vault_path = p.vault_path;
                 self.set_memory(p.memory_on);
+                if let Some(m) = v["config"]["desktop"].as_str() {
+                    let cursor = v["config"]["desktop_cursor"].as_bool().unwrap_or_else(crate::pulpit::cursor);
+                    if m != crate::pulpit::mode() || cursor != crate::pulpit::cursor() {
+                        crate::pulpit::set(m, cursor)?;
+                        // agenci dostana nowy opis narzedzi przy nastepnej wiadomosci
+                        for c in &mut self.convs {
+                            c.ds_primed = None;
+                        }
+                    }
+                }
                 self.mission = p.mission.clamped();
                 self.cur_mut().show_thinking = p.show_thinking;
                 self.cur_mut().web_thinking = p.web_thinking;

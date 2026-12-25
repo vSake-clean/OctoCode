@@ -7,7 +7,7 @@ import { Octo } from './octo'
 import { TodoList } from './todo'
 import { MissionPanel, missionAt } from './mission'
 import { Elapsed, Gallery, Grip, Palette, Toasts, type Entry, type Note } from './extras'
-import type { Action, State, Changes, Item, Command, PluginState } from './types'
+import type { Action, State, Changes, Item, Command, PluginState, Desk } from './types'
 import logo from '../assets/octocode.svg'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
@@ -35,10 +35,17 @@ const IDEAS: [Glyph, string, string][] = [
   ['FileDiff', tr('Sprawdź zmiany'), tr('Przejrzyj niezatwierdzone zmiany w tym katalogu i wypisz błędy oraz ryzyka. Niczego nie zmieniaj.')],
   ['CircleCheck', tr('Dopisz testy'), tr('Dopisz testy do najważniejszych funkcji, które ich nie mają, i uruchom je.')]]
 const time = (s: number | null) => s == null ? tr('trwa') : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
+/** Co agent robi na pulpicie, w pasku nad rozmową. */
+const deskVerbs: Record<string, string> = {
+  screenshot: tr('patrzy na ekran'), windows: tr('sprawdza okna'), cursor: tr('sprawdza kursor'), info: tr('sprawdza ekran'), click: tr('klika'), move: tr('rusza kursorem'),
+  drag: tr('przeciąga'), down: tr('trzyma przycisk myszy'), up: tr('puszcza przycisk myszy'), scroll: tr('przewija'), type: tr('pisze'), key: tr('naciska klawisze'),
+  hold: tr('przytrzymuje klawisz'), key_down: tr('przytrzymuje klawisz'), key_up: tr('puszcza klawisz'), focus: tr('przełącza okno'), steps: tr('wykonuje kilka działań'),
+  clipboard_get: tr('czyta schowek'), clipboard_set: tr('zapisuje schowek'), connect: tr('łączy się z pulpitem'), stop: tr('zatrzymany')
+}
 function Main() {
   const [s, state] = useState<State>(), [d, diff] = useState<Changes>(), [error, fatal] = useState('')
   const [notes, saveNotes] = useState(''), [drafts, setDrafts] = useState(kept), [plugins, setPlugins] = useState(noPlugins)
-  const [insert, setInsert] = useState<{ text: string }>(), [toast, setToast] = useState<{ text: string }>()
+  const [insert, setInsert] = useState<{ text: string }>(), [toast, setToast] = useState<{ text: string }>(), [desk, setDesk] = useState<Desk | null>(null)
   useEffect(() => sessionStorage.setItem('drafts', JSON.stringify(drafts)), [drafts])
   useEffect(() => {
     api.send({ action: 'lang', text: lang })
@@ -46,14 +53,14 @@ function Main() {
       if (v.initial != null) setDrafts({ [v.uid]: v.initial })
       if (v.instructions != null) saveNotes(v.instructions)
       state(localState(v))
-    }, v => diff(v.error ? { ...v, error: tr(v.error) } : v), v => fatal(tr(v)), v => setPlugins(localPlugins(v)), text => setInsert({ text }), text => setToast({ text: tr(text) }))
+    }, v => diff(v.error ? { ...v, error: tr(v.error) } : v), v => fatal(tr(v)), v => setPlugins(localPlugins(v)), text => setInsert({ text }), text => setToast({ text: tr(text) }), setDesk)
   }, [])
   if (error || !s) return <div className="empty"><img src={logo} alt="OctoCode" />{error || tr('Uruchamiam OctoCode…')}</div>
-  return <App s={s} insert={insert} toast={toast} plugins={plugins} d={d?.cwd === s.cwd ? d : undefined} notes={notes} saveNotes={saveNotes}
+  return <App s={s} insert={insert} toast={toast} desk={desk} plugins={plugins} d={d?.cwd === s.cwd ? d : undefined} notes={notes} saveNotes={saveNotes}
     draft={drafts[s.uid] || ''} write={val => setDrafts(all => ({ ...all, [s.uid]: val }))} />
 }
 
-export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins, start = '', insert, toast }: { insert?: { text: string }, toast?: { text: string }, plugins?: PluginState, start?: string, s: State, d?: Changes, notes: string, saveNotes: (x: string) => void, draft: string, write: (x: string) => void }) {
+export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins, start = '', insert, toast, desk }: { desk?: Desk | null, insert?: { text: string }, toast?: { text: string }, plugins?: PluginState, start?: string, s: State, d?: Changes, notes: string, saveNotes: (x: string) => void, draft: string, write: (x: string) => void }) {
   const [left, L] = useState(!tiny() && saved('left', true)), [right, R] = useState(!narrow() && saved('right', true))
   const [query, search] = useState(''), [settings, openSettings] = useState<boolean | number>(false), [drag, setDrag] = useState(false)
   const [sel, select] = useState(0), [hide, hideList] = useState(false), [hist, recall] = useState(-1)
@@ -248,6 +255,9 @@ export function App({ s, d, notes, saveNotes, draft, write, plugins = noPlugins,
     {left && <Grip side="left" />}
     {(left || right && !view) && <div className={'veil ' + (right && !view ? 'wide' : '')} onClick={() => { if (tiny()) L(false); R(false); focus() }} />}
     <main className={view ? 'plain' : s.messages.length || s.loading || current.id ? '' : 'start'}>
+      {desk && <div className="desk" role="status"><Icon name="MousePointer2" size={15} /><b style={{ background: desk.color[0], color: desk.color[1] }}>{desk.client}</b>
+        <span className="ell">{deskVerbs[desk.act] || tr('steruje pulpitem')}</span><i />
+        <Button icon="Square" cls="edge error" tip={tr('Zatrzymaj agenta i wyłącz sterowanie pulpitem')} click={() => void window.octo.pulpit?.('stop').then(() => tell(tr('Sterowanie pulpitem wyłączone. Włączysz je w Ustawienia → Pulpit.')))}>{tr('Zatrzymaj')}</Button></div>}
       <header>
         {!left && <><Button icon="PanelLeft" tip={tr('Pokaż sesje (Ctrl+B)')} click={() => side(true, true)} /><Button icon="Plus" tip={tr('Nowe zadanie (Ctrl+N)')} click={newChat} /><Octo agent={s.agent} busy={s.busy} error={!!s.error} tool={tool} cell={2} title={'Octo · agent ' + s.agent} /></>}
         <b className="ell">{plugin?.name || (view === 'octo' ? tr('Scenki Octo') : view ? tr('Pluginy') : s.title)}</b>

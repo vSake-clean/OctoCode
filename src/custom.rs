@@ -192,11 +192,11 @@ pub fn expand(body: &str, args: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// testy podmieniaja $OCTOCODE_CONFIG_DIR - po kolei
-    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(crate) static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn frontmatter_and_expansion() {

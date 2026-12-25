@@ -32,14 +32,15 @@ const tabs: Tab[] = [
   { name: tr('Instrukcje'), icon: 'FileText', hint: tr('Zasady i notatki, które dostaje każdy agent.') },
   { name: tr('Pamięć'), icon: 'Brain', hint: tr('Co agent pamięta o projekcie między rozmowami.') },
   { name: tr('Misja'), icon: 'Workflow', hint: tr('Które silniki robią które zadania i ile mają prób.') },
+  { name: tr('Pulpit'), icon: 'Monitor', hint: tr('Czy agenci mogą robić zrzuty ekranu, klikać i pisać na Twoim komputerze.'), words: tr('Sterowanie pulpitem zrzut ekranu mysz klawiatura MCP') },
   { name: tr('Silniki'), icon: 'Globe', hint: tr('Czy strony i OpenCode są gotowe i czy odpowiadają.'), words: tr('Test stron'), now: true }]
 /** Zakładka z testem stron, otwierana też przez /test-stron. */
 export const SITES_TAB = tabs.length - 1
-const menu: [string, number[]][] = [['', [0, 1]], [tr('Praca agentów'), [2, 6, 3]], [tr('Wiedza'), [4, 5]], [tr('Połączenia'), [SITES_TAB]]]
+const menu: [string, number[]][] = [['', [0, 1]], [tr('Praca agentów'), [2, 6, 3]], [tr('Wiedza'), [4, 5]], [tr('Połączenia'), [7, SITES_TAB]]]
 /** W której zakładce leży pole zapisywane przyciskiem. */
 const home: Partial<Record<keyof Config, number>> = {
   show_thinking: 0, approve: 0, max_agents: 2, sub_engine: 2, planner: 2, reviewer: 2, review_rounds: 2, engines: 2,
-  fallback_on: 3, fallback: 3, fb_retries: 3, fb_streak: 3, vault_on: 4, vault_path: 4, memory_on: 5, mission: 6
+  fallback_on: 3, fallback: 3, fb_retries: 3, fb_streak: 3, vault_on: 4, vault_path: 4, memory_on: 5, mission: 6, desktop: 7, desktop_cursor: 7
 }
 
 const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/g, 'l')
@@ -68,6 +69,16 @@ export const Ranking = ({ rows }: { rows: Rank[] }) => <div className="rank"><ta
   <thead><tr><th>{tr('Silnik i poziom')}</th>{columns.map(([name, tip]) => <th key={name} title={tip}>{name}</th>)}</tr></thead>
   <tbody>{rows.map(r => <tr key={r.engine + r.level}><td><b>{r.engine}</b><small>{r.level}</small></td>{columns.map(([name, , cell]) => <td key={name} data-name={name}>{cell(r)}</td>)}</tr>)}</tbody></table>
   <small>{tr('Liczą się tylko próby sprawdzone komendą i plany. Ocena jest ostrożna: im mniej prób, tym niższa.')}</small></div>
+
+/** Polecenia, które dodają serwer MCP octo-pulpit innym agentom. */
+function DeskSetup() {
+  const [lines, setLines] = useState<Record<string, string>>({})
+  // okno na telefonie może jeszcze nie mieć tej funkcji
+  useEffect(() => { void window.octo.pulpit?.('setup').then(v => { if (v && typeof v === 'object') setLines(v) }) }, [])
+  const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity' }
+  return <>{Object.entries(lines).map(([k, line]) => <Opt key={k} wide name={names[k] || k}><span className="row"><code className="ell">{line}</code>
+    <Button icon="Copy" cls="edge" tip={tr('Kopiuj polecenie')} click={() => void window.octo.copy(line)} /></span></Opt>)}</>
+}
 
 export function Settings({ s, act, close, notes, saveNotes, gallery, start = 0 }: { start?: number, gallery: () => void, s: State, act: Action, close: () => void, notes: string, saveNotes: (v: string) => void }) {
   // Stan z chwili otwarcia: tylko różnice względem niego są „niezapisane” i tylko one idą do zapisu.
@@ -173,6 +184,13 @@ export function Settings({ s, act, close, notes, saveNotes, gallery, start = 0 }
         {s.ranking?.length ? <><Ranking rows={s.ranking} /><div className="row wrap"><Button icon="Trash2" cls={'edge' + (forget ? ' error' : '')} tip={tr('Usuń zapisane wyniki silników')} click={() => { if (forget) act('missionForget'); drop(!forget) }}>{forget ? tr('Na pewno? Wyniki znikną na stałe') : tr('Wyczyść wyniki')}</Button><Instant /></div></>
           : <p>{tr('Nie ma jeszcze wyników. Pojawią się po pierwszej misji.')}</p>}
       </Opts></>,
+    () => <>
+      <Opts title={tr('Sterowanie pulpitem')} hint={tr('Agent robi zrzuty ekranu i może klikać, pisać, przewijać, przeciągać i przytrzymywać klawisze na Twoim prawdziwym pulpicie. Zrzut trafia do modelu razem ze wszystkim, co widać na ekranie.')}>
+        <Opt group name={tr('Co agenci mogą')}><div className="seg">{([['off', tr('Nic')], ['look', tr('Tylko patrzeć')], ['full', tr('Patrzeć i sterować')]] as const).map(([k, name]) => <button key={k} type="button" title={name} aria-pressed={(p.desktop || 'off') === k} onClick={() => set({ ...p, desktop: k })}>{name}</button>)}</div></Opt>
+        {toggle(tr('Kolorowy kursor agenta'), p.desktop_cursor !== false, on => set({ ...p, desktop_cursor: on }), tr('Strzałka w kolorze agenta przy kursorze. Po najechaniu widać, kto steruje, na przykład claude-code albo octocode-subagent-deepseek-1.'))}
+        <p>{tr('Gdy ruszysz myszą, agent przerywa działanie. Gdy OctoCode pyta o zgodę na polecenie, klikanie czeka. Na Waylandzie system raz zapyta, czy pozwolić na sterowanie. Pasek nad rozmową pokazuje, kto używa pulpitu, i ma przycisk Zatrzymaj.')}</p>
+      </Opts>
+      <Opts title={tr('Inni agenci')} hint={tr('Claude Code, Codex, OpenCode i Antigravity dostają te same narzędzia przez serwer MCP octo-pulpit i słuchają tego samego przełącznika. Uruchom polecenie w terminalu.')}><DeskSetup /></Opts></>,
     () => query ? <Opts><Opt group name={tr('Test stron')} hint={tr('Czy strony i OpenCode są gotowe i czy odpowiadają.')}><Button icon="Globe" cls="edge" tip={tr('Otwórz test stron')} click={() => visit(SITES_TAB)}>{tr('Otwórz')}</Button></Opt></Opts> : <SiteTest s={s} act={act} />]
 
   const screen = (i: number) => { const t = tabs[i], whole = !!query && fits(query, t.name, t.words || ''); return <Query.Provider key={i} value={whole ? '' : query.trim()}><section className="pane" aria-label={t.name}>

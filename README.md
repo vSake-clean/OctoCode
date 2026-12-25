@@ -209,7 +209,31 @@ Missions do not run in the home directory. In plan mode only the plan is written
 
 ### Screenshots taken by agents
 
-An agent can capture what it builds or a page you point it to: `bin/octo-zdjecie <address | file>`, with `--telefon` (phone size), `--cala` (full page), `--szer`, `--wys` (width, height) and `--czekaj` (wait in ms). Images are saved in `.octocode/zdjecia`, outside Git, and appear in the chat. ChatGPT, Claude, Gemini, Qwen and Kimi receive the image. DeepSeek and Z.ai get a description with dimensions, overflow, console errors and visible text, and can show the image to another model. The tool runs without a window or your cookies, so it cannot see pages behind a login or your desktop.
+An agent can capture what it builds or a page you point it to: `bin/octo-zdjecie <address | file>`, with `--telefon` (phone size), `--cala` (full page), `--szer`, `--wys` (width, height) and `--czekaj` (wait in ms). Images are saved in `.octocode/zdjecia`, outside Git, and appear in the chat. ChatGPT, Claude, Gemini, Qwen and Kimi receive the image. DeepSeek and Z.ai get a description with dimensions, overflow, console errors and visible text, and can show the image to another model. The tool runs without a window or your cookies, so it cannot see pages behind a login or your desktop. For the desktop, see below.
+
+### Desktop control
+
+Agents can look at your real screen and, if you allow it, click, type, scroll, drag and hold keys, much like OpenAI's Skydive. Turn it on in **Settings → Desktop**: *Nothing* (the default), *Look only* (screenshots and the window list) or *Look and control*.
+
+- **Screenshots** appear in the chat like page shots, and models that see images get them with the next message. `octo-pulpit screenshot` captures the whole screen, `--region X,Y,W,H` zooms into an area at full resolution and `--grid` draws a grid labelled with coordinates. All actions take pixels of the full screenshot, which is scaled to at most 1440 px wide.
+- **Mouse**: `click X Y` (`--right`, `--middle`, `--double`, `--triple`, `--with ctrl+shift`), `move`, `drag X1 Y1 X2 Y2`, `down` and `up` to hold a button, `scroll [X Y] up|down|left|right N`.
+- **Keyboard**: `type "text"`, Polish letters included (`--paste` goes through the clipboard), `key ctrl+s` or several in a row (`"ctrl+a delete"`), `hold shift --ms 500`, `key-down` and `key-up`.
+- **Other**: `windows`, `focus ID`, `clipboard [text]`, `wait MS`, `cursor`, `info`, and `steps '[…]'` for up to 50 actions with one screenshot at the end. `--shot` adds a screenshot after any action.
+- **Who is in control**: a coloured arrow follows the pointer. Claude Code is orange, Codex graphite, Antigravity blue, OpenCode amber, OctoCode agents violet and their subagents light violet. Hover over it to see the name, such as `octocode-agent-deepseek` or `octocode-subagent-deepseek-1`. A bar above the conversation shows which agent just used the desktop. Its Stop button stops the agent and turns control off.
+- **Safety**: when you move the mouse, the agent's action stops; hovering over its arrow does not count. While OctoCode waits for you to approve a command, no agent can click or type, so none can press Run for itself. Held keys and buttons are released after a minute at the latest. Only a person at a terminal can change the mode with `octo-pulpit on|look|off`. This guards against model mistakes; it is not a sandbox.
+- **Privacy**: a screenshot shows everything on the screen, other windows included, and goes to the model's provider.
+
+On X11 the mouse and keyboard use XTest, with no extra programs. On Wayland they go through the RemoteDesktop portal: the system asks once and remembers the answer. KDE takes screenshots with Spectacle and lists windows through KWin. GNOME uses the Screenshot portal. Sway and Hyprland need `grim`, and their portal does not offer control.
+
+**Other agents.** Claude Code, Codex, OpenCode and Antigravity get the same tools from the `octo-pulpit` MCP server and follow the same switch. OctoCode does not need to be running:
+
+```bash
+octo-pulpit setup claude
+```
+
+Use `codex`, `opencode` or `antigravity` in place of `claude`. Each runs that program's own `mcp add` command, and `--print` only shows it. The `.deb` puts `octo-pulpit` in PATH. From source it lives in `bin/` of the OctoCode folder. **Settings → Desktop** shows the commands with full paths.
+
+_Tested on X11 in Xvfb and against a mock portal. Real KDE and GNOME sessions have not been checked yet._
 
 ### Task list in the chat
 

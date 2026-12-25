@@ -715,3 +715,9 @@ td { padding: 6px 11px; border: 1px solid var(--line); }
 .fields .site label.check { margin: 0; font-weight: 560; cursor: pointer; min-width: 0; } .site .badge { margin: 0; justify-self: end; }
 .fields .site small { grid-column: 1/-1; margin: 0; padding-left: 24px; font-variant-numeric: tabular-nums; } .fields .site .tip { color: var(--soft); overflow-wrap: anywhere; } .site small b { font-weight: 600; }
 .tone-ok { color: var(--green); } .tone-warn { color: var(--amber); } .tone-error { color: var(--red); }
+
+/* pasek: agent używa pulpitu */
+main>.desk { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--box); color: var(--soft); font-size: 13px; min-width: 0; }
+main>.desk>b { font: 500 11.5px/18px var(--mono); padding: 1px 7px; border-radius: 2px 6px 6px 6px; white-space: nowrap; }
+main>.desk>i { flex: 1; }
+.settings code.ell { flex: 1; min-width: 0; font-size: 12px; padding: 7px 8px; border-radius: 6px; background: var(--box); border: 1px solid var(--line); white-space: nowrap; }

@@ -861,7 +861,7 @@ fn all_engines() -> Vec<String> {
 fn protocol(cwd: &str, sub: bool, d: &Deleg, own: &str) -> String {
     let todo = if sub { "" } else { crate::todo::WEB_HELP };
     let calls = !sub || d.crew();
-    let shots = crate::shots::help(Some(crate::shots::sees(own)), calls);
+    let shots = crate::shots::help(Some(crate::shots::sees(own)), calls) + &crate::pulpit::help(Some(crate::shots::sees(own)));
     let delegate = if !calls {
         String::new()
     } else {
@@ -1092,7 +1092,7 @@ pub(crate) fn kill_group(pid: u32) {
 /// Wykonuje komende w `bash -c`; zachowuje katalog roboczy miedzy wywolaniami.
 #[cfg(test)]
 fn run_cmd(cmd: &str, cwd: &mut PathBuf, cancel: &AtomicBool, skip: &AtomicBool, on_out: &mut dyn FnMut(String)) -> (i32, String) {
-    run_cmd_inner(cmd,cwd,cancel,skip,&AtomicBool::new(false),on_out)
+    run_cmd_inner(cmd,cwd,cancel,skip,&AtomicBool::new(false),"octocode-agent-test",on_out)
 }
 
 fn run_cmd_inner(
@@ -1101,6 +1101,7 @@ fn run_cmd_inner(
     cancel: &AtomicBool,
     skip: &AtomicBool,
     local: &AtomicBool,
+    who: &str,
     on_out: &mut dyn FnMut(String),
 ) -> (i32, String) {
     skip.store(false, Ordering::SeqCst);
@@ -1110,6 +1111,8 @@ fn run_cmd_inner(
         .arg(script)
         .current_dir(&*cwd)
         .env("PWD", &*cwd)
+        // podpis przy kursorze sterowania pulpitem
+        .env("OCTO_AGENT", who)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -1260,6 +1263,16 @@ impl DsRequest {
     fn chan(&self) -> String {
         norm_chan(Some(&self.chan))
     }
+    /// Podpis agenta przy kursorze pulpitu: octocode-agent-deepseek, octocode-subagent-deepseek-1.
+    fn who(&self) -> String {
+        let chan = self.chan();
+        let (site, name) = chan.split_once(':').unwrap_or((&chan, ""));
+        if !self.sub {
+            return format!("octocode-agent-{site}");
+        }
+        let n: String = name.chars().filter(char::is_ascii_digit).collect();
+        format!("octocode-subagent-{site}-{}", if n.is_empty() { "1" } else { &n })
+    }
 }
 
 pub(crate) static COMMAND_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -1278,6 +1291,7 @@ pub(crate) fn await_approval_locked(h: &RunHandle, cmd: &str, dir: &std::path::P
         }
     };
     h.approval.store(0, Ordering::SeqCst);
+    let _hold = crate::pulpit::Hold::new();
     *h.waiting.lock().unwrap() = Some((COMMAND_ID.fetch_add(1, Ordering::Relaxed), cmd.to_owned(), dir.display().to_string()));
     announce();
     let result = await_approval(&h.approval, cancel);
@@ -1379,6 +1393,7 @@ pub(crate) fn closes_after(chan: &str) -> bool {
 /// Petla agenta na stronie: wiadomosc, odpowiedz, komendy ```bash, delegacje, wynik z powrotem.
 /// Zwraca kod i koncowy tekst ostatniej odpowiedzi.
 pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mut usize) -> (i32, String) {
+    let who = req.who();
     let (cancel, skip) = (&*h.cancel, &*h.skip);
     let b = bridge();
     let chan = req.chan();
@@ -1686,7 +1701,7 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                 let key = COMMAND_ID.fetch_add(1, Ordering::Relaxed);
                 let local = Arc::new(AtomicBool::new(false));
                 h.commands.lock().unwrap().insert(key, (c.clone(), local.clone()));
-                let result = run_cmd_inner(c, &mut cwd, cancel, skip, &local, &mut live);
+                let result = run_cmd_inner(c, &mut cwd, cancel, skip, &local, &who, &mut live);
                 h.commands.lock().unwrap().remove(&key);
                 result
             };

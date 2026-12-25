@@ -16,6 +16,7 @@ mod memory;
 mod mission;
 mod orchestra;
 mod probe;
+mod pulpit;
 mod points;
 mod ranking;
 mod shots;

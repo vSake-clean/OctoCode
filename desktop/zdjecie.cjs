@@ -2,6 +2,7 @@
 const { app, BrowserWindow, nativeImage, session } = require('electron')
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 const { pathToFileURL } = require('node:url')
+const { folder } = require('./zdjecia.cjs')
 const HELP = `Użycie: octo-zdjecie <adres | plik> [opcje]
   --telefon      okno 390x844
   --szer N       szerokość okna (domyślnie 1280)
@@ -12,7 +13,6 @@ const HELP = `Użycie: octo-zdjecie <adres | plik> [opcje]
 Porównanie: octo-zdjecie --porownaj <wzór.png> <zdjęcie.png>, wynik od 0 do 100`
 /** Obrazy, które --wzor przerabia na PNG zamiast fotografować. */
 const IMAGES = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', webp: 'webp', gif: 'gif', bmp: 'bmp', avif: 'avif' }
-const KEEP = 60
 let over = false
 const end = (text, code = 1) => { if (over) return; over = true; fs.writeSync(1, text + '\n'); app.exit(code) }
 const line = s => String(s).replace(/\s+/g, ' ').trim()
@@ -46,21 +46,6 @@ function options(args) {
   }
   return o
 }
-/** Katalog na zdjęcia: bez dowiązań i poza Gitem. */
-function folder() {
-  let dir = process.env.PWD && fs.existsSync(process.env.PWD) ? fs.realpathSync(process.env.PWD) : process.cwd()
-  for (const part of ['.octocode', 'zdjecia']) {
-    dir = path.join(dir, part)
-    fs.mkdirSync(dir, { recursive: true })
-    if (!fs.lstatSync(dir).isDirectory()) throw Error(dir + ' nie jest zwykłym katalogiem')
-  }
-  if (!fs.existsSync(dir + '/.gitignore')) fs.writeFileSync(dir + '/.gitignore', '*\n')
-  // wzory mają o cyfrę dłuższą nazwę i zostają: misja wraca do nich po wielu zdjęciach
-  const old = fs.readdirSync(dir).filter(n => /^zdjecie-\d{1,13}-\d+\.png$/.test(n)).sort((a, b) => a.split('-')[1] - b.split('-')[1])
-  for (const n of old.slice(0, Math.max(0, old.length - KEEP + 1))) fs.unlinkSync(path.join(dir, n))
-  return dir
-}
-
 /**
  * Podobieństwo dwóch obrazów, 0-100. Oba zmniejszone do 128 px szerokości i pocięte na bloki 8x8: w każdym
  * liczy się budowa jasności (SSIM) i zgodność średniego koloru. Bloki z treścią ważą więcej niż puste tło,
