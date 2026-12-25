@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::Sender;
@@ -1059,6 +1059,34 @@ fn incomplete_cmd(cmd: &str) -> bool {
     err.contains("unexpected token `newline'") || err.contains("unexpected EOF") || err.contains("unexpected end of file") || err.contains("delimited by end-of-file")
 }
 
+/// Pierwsze slowo komendy to sciezka, ktorej nie da sie uruchomic: katalog albo poczatek istniejacej nazwy
+/// (`/home/v` zamiast `/home/vsake/...`). Tak wyglada komenda odczytana, zanim strona skonczyla ja pisac,
+/// choc jej skladnia jest poprawna.
+fn cut_path(cmd: &str, cwd: &Path) -> bool {
+    let lines: Vec<&str> = cmd.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    let (Some(first), Some(last)) = (lines.first(), lines.last()) else { return false };
+    [first, last].iter().any(|line| {
+        let w = line.split_whitespace().next().unwrap_or("").trim_matches(|c| c == '"' || c == '\'');
+        if !(w.starts_with('/') || w.starts_with("./") || w.starts_with("~/")) {
+            return false;
+        }
+        let p = match w.strip_prefix("~/") {
+            Some(rest) => std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(rest),
+            None => cwd.join(w),
+        };
+        if p.is_dir() {
+            return true;
+        }
+        if p.exists() || w.ends_with('/') {
+            return false;
+        }
+        let (Some(dir), Some(name)) = (p.parent(), p.file_name().and_then(|n| n.to_str())) else { return false };
+        std::fs::read_dir(dir).is_ok_and(|list| {
+            list.flatten().any(|e| e.file_name().to_str().is_some_and(|n| n.len() > name.len() && n.starts_with(name)))
+        })
+    })
+}
+
 /// Model nie zamknal bloku i dopisal do komendy rozumowanie albo opis: jest w niej znacznik myslenia,
 /// a skladnia sie nie zgadza. (Poprawny skrypt, ktory tylko zawiera taki tekst, przechodzi.)
 fn mixed_with_thoughts(cmd: &str) -> bool {
@@ -1536,7 +1564,9 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                         // urwana komenda: strona jeszcze pisala (przerwa w strumieniu, karta w tle) -
                         // odczytaj odpowiedz jeszcze raz, zamiast wykonywac polowe komendy
                         let runs = !req.dry && req.agent != "plan";
-                        if runs && bash_blocks(&r.text).iter().any(|c| incomplete_cmd(c)) {
+                        // komenda zaczyna sie od niedokonczonej sciezki: najwyzej dwa ponowne odczyty, potem wykonujemy
+                        let looks_cut = rereads < 2 && bash_blocks(&r.text).iter().any(|c| cut_path(c, &cwd));
+                        if runs && (looks_cut || bash_blocks(&r.text).iter().any(|c| incomplete_cmd(c))) {
                             if rereads >= MAX_REREADS && reminders < MAX_REMINDERS {
                                 // to juz cala odpowiedz: model zle zamknal blok (np. ``` w tresci pliku)
                                 b.cancel(id);
@@ -2017,6 +2047,40 @@ mod tests {
         assert!(got[3].starts_with("[WYNIK]"), "{}", got[3]);
         assert_eq!(std::fs::read_to_string(marker).unwrap(), "zażółć gęślą jaźń — \"ok\"\n");
         let _ = std::fs::remove_file(marker);
+    }
+
+    #[test]
+    fn cut_path_spots_commands_read_too_early() {
+        let d = std::env::temp_dir().join(format!("octo-cut-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("proj/bin")).unwrap();
+        std::fs::write(d.join("proj/bin/octo-pulpit"), "").unwrap();
+        let p = |s: &str| s.replace("D", &d.display().to_string());
+        // jak przyszlo z DeepSeeka: sciezka urwana w polowie nazwy albo na ukosniku
+        assert!(cut_path(&p("D/proj/bin/oct"), &d));
+        assert!(cut_path(&p("D/proj/bin/"), &d));
+        assert!(cut_path(&p("D/pr"), &d));
+        assert!(cut_path("./proj/bin/octo-p", &d));
+        assert!(cut_path(&p("echo start\nD/proj/bin/oc"), &d));
+        // pelne komendy i zwykle polecenia przechodza
+        assert!(!cut_path(&p("D/proj/bin/octo-pulpit steps '[{\"action\":\"click\",\"x\":1,\"y\":2}]'"), &d));
+        assert!(!cut_path("ls -la /home/v", &d));
+        assert!(!cut_path("cd /tmp && ls", &d));
+        assert!(!cut_path(&p("D/nie-ma/xyz"), &d));
+        assert!(!cut_path(&p("D/proj/bin/octo-pulpit-nowy"), &d));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn command_with_cut_path_is_reread_then_runs() {
+        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        // pierwszy odczyt urwany po /us, drugi pelny
+        let (got, _) = run_agent("build", vec!["Klikam.\n\n```bash\n/us\n```", "Klikam.\n\n```bash\n/usr/bin/env echo pelna-komenda\n```", "Gotowe."]);
+        assert_eq!(got[1], "<<REREAD>>");
+        assert!(got[2].starts_with("[WYNIK]") && got[2].contains("pelna-komenda"), "{}", got[2]);
+        // gdy po dwoch odczytach nadal tak samo, komenda idzie, a model dostaje blad
+        let (got, _) = run_agent("build", vec!["```bash\n/us\n```"; 3].into_iter().chain(["Gotowe."]).collect());
+        assert_eq!(&got[1..3], ["<<REREAD>>", "<<REREAD>>"]);
+        assert!(got[3].starts_with("[WYNIK]"), "{}", got[3]);
     }
 
     #[test]

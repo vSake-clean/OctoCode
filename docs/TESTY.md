@@ -9,6 +9,7 @@
 | Pasek pulpitu na telefonie i Zatrzymaj z telefonu | [telefon-most.test.cjs](../tests/telefon-most.test.cjs) i okno telefonu w ukrytym Electronie | działa |
 | Parowanie telefonu przez Wi-Fi | Sprawdzone z telefonu przez adb: przez kabel (127.0.0.1) port odpowiada, przez Wi-Fi połączenie wygasa, bo ufw je odrzuca. Ustawienia → Telefon pokazują teraz polecenie ufw dla tej sieci i drogę przez kabel | przyczyna znaleziona, reguły ufw zmienia użytkownik |
 | DeepSeek pisze polecenia znacznikami DSML | Testy w Ruście: zapis ze strony (`<｜｜DSML｜｜ invoke>`), zapis oficjalny, kilka wywołań, odczyt i zapis pliku, nieznane narzędzie, wywołanie urwane w połowie | działa |
+| Komenda DeepSeeka ucięta na początku ścieżki (`/home/v`, `.../bin/oct`) | Testy w Ruście z atrapą rozszerzenia: taka komenda nie rusza, OctoCode czyta odpowiedź jeszcze raz (najwyżej dwa razy), a pełna wersja się wykonuje. Przyczyny po stronie strony DeepSeek nie widać bez jej kodu | działa z atrapą |
 | DeepSeek dostaje zrzuty jako obraz | Testy w Ruście i okna z atrapą rozszerzenia. Gdy strona nie przyjmie obrazu, idzie sam opis, jak dotąd. Prawdziwego wgrania do chat.deepseek.com nie sprawdzono | działa z atrapą |
 | Model bez obrazów bez silnika, który widzi | Instrukcja mówi wtedy wprost, żeby sterował klawiaturą i nie zgadywał współrzędnych | działa |
 | Prawdziwe okienko zgody KDE i ruch prawdziwej myszy przez portal | | nie sprawdzone |
