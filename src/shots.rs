@@ -10,9 +10,9 @@ const MARK: &str = "[ZDJECIE] ";
 const MAX: usize = 4;
 const MAX_BYTES: u64 = 8 << 20;
 
-/// Strony, ktorym wysylamy obraz. DeepSeek i Z.ai w zwyklym czacie dostaja sam opis.
+/// Strony, ktorym wysylamy obraz. DeepSeek widzi obrazy od V4 Flash; Z.ai w zwyklym czacie dostaje sam opis.
 pub fn sees(site: &str) -> bool {
-    matches!(site, "chatgpt" | "claude" | "gemini" | "qwen" | "kimi")
+    matches!(site, "chatgpt" | "claude" | "gemini" | "qwen" | "kimi" | "deepseek")
 }
 
 pub fn tool() -> Option<PathBuf> {
@@ -31,7 +31,7 @@ pub fn help(eyes: Option<bool>, calls: bool) -> String {
         None => "Obraz otworz narzedziem read. Jesli Twoj model nie widzi obrazow, korzystaj z opisu w wyniku.".to_string(),
     };
     let ask = if calls {
-        " Mozesz tez podac sciezke zdjecia w bloku ask albo subagent dla modelu, ktory widzi obrazy (gemini, chatgpt, claude, qwen, kimi): OctoCode dolaczy je do pytania."
+        " Mozesz tez podac sciezke zdjecia w bloku ask albo subagent dla modelu, ktory widzi obrazy (gemini, chatgpt, claude, qwen, kimi, deepseek): OctoCode dolaczy je do pytania."
     } else {
         ""
     };
@@ -117,7 +117,7 @@ mod tests {
         assert_eq!(named("Czy `.octocode/zdjecia/zdjecie-1-1.png`, jest czytelne? A .octocode/zdjecia/zdjecie-1-1.png? ../b/.octocode/zdjecia/zdjecie-1-1.png", &a), want);
         let up = uploads(&want);
         assert_eq!((up.len(), up[0]["mime"].as_str(), up[0]["b64"].as_str()), (1, Some("image/png"), Some(util::base64(png).as_str())));
-        assert!(sees("gemini") && !sees("deepseek"));
+        assert!(sees("gemini") && sees("deepseek") && !sees("zai"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -108,7 +108,7 @@ pub fn help(eyes: Option<bool>, seers: &[String]) -> String {
         return look + "  Uzytkownik pozwolil tylko patrzec: klikanie i pisanie sa wylaczone.\n";
     }
     let keys = if eyes == Some(false) && seers.is_empty() {
-        "  Bez obrazu steruj klawiatura: przelacz okno przez focus ID z listy windows, potem skroty i type (przegladarka: ctrl+l, adres, Enter; ctrl+f szuka tekstu na stronie; Tab i Enter przechodza po przyciskach; kalkulator przyjmuje dzialania z klawiatury, np. type \"12*34=\"). Gdy bez klikniecia w konkretne miejsce sie nie da, napisz uzytkownikowi, ze potrzebny jest silnik, ktory widzi obrazy (gemini, chatgpt, claude, qwen, kimi).\n"
+        "  Bez obrazu steruj klawiatura: przelacz okno przez focus ID z listy windows, potem skroty i type (przegladarka: ctrl+l, adres, Enter; ctrl+f szuka tekstu na stronie; Tab i Enter przechodza po przyciskach; kalkulator przyjmuje dzialania z klawiatury, np. type \"12*34=\"). Gdy bez klikniecia w konkretne miejsce sie nie da, napisz uzytkownikowi, ze potrzebny jest silnik, ktory widzi obrazy (gemini, chatgpt, claude, qwen, kimi, deepseek).\n"
     } else {
         ""
     };

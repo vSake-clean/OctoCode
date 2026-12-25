@@ -231,7 +231,7 @@ Missions do not run in the home directory. In plan mode only the plan is written
 
 ### Screenshots taken by agents
 
-An agent can capture what it builds or a page you point it to: `bin/octo-zdjecie <address | file>`, with `--telefon` (phone size), `--cala` (full page), `--szer`, `--wys` (width, height) and `--czekaj` (wait in ms). Images are saved in `.octocode/zdjecia`, outside Git, and appear in the chat. ChatGPT, Claude, Gemini, Qwen and Kimi receive the image. DeepSeek and Z.ai get a description with dimensions, overflow, console errors and visible text, and can show the image to another model. The tool runs without a window or your cookies, so it cannot see pages behind a login or your desktop. For the desktop, see below.
+An agent can capture what it builds or a page you point it to: `bin/octo-zdjecie <address | file>`, with `--telefon` (phone size), `--cala` (full page), `--szer`, `--wys` (width, height) and `--czekaj` (wait in ms). Images are saved in `.octocode/zdjecia`, outside Git, and appear in the chat. ChatGPT, Claude, Gemini, Qwen, Kimi and DeepSeek receive the image. Z.ai gets a description with dimensions, overflow, console errors and visible text, and can show the image to another model. The tool runs without a window or your cookies, so it cannot see pages behind a login or your desktop. For the desktop, see below.
 
 ### Desktop control
 

@@ -231,7 +231,7 @@ Misja nie działa w katalogu domowym. W trybie plan tylko układa plan.
 
 ### Zdjęcia robione przez agentów
 
-Agent może sfotografować to, co buduje, albo podaną stronę: `bin/octo-zdjecie <adres | plik>`, z opcjami `--telefon`, `--cala`, `--szer`, `--wys` i `--czekaj`. Obrazy trafiają do `.octocode/zdjecia`, poza Gitem, i widać je w rozmowie. ChatGPT, Claude, Gemini, Qwen i Kimi dostają obraz do obejrzenia. DeepSeek i Z.ai dostają opis: wymiary, wystającą treść, błędy konsoli i widoczny tekst, a zdjęcie mogą pokazać innemu modelowi. Narzędzie działa bez okna i bez Twoich ciasteczek, więc nie zobaczy stron za logowaniem ani pulpitu. Pulpit opisuje następna część.
+Agent może sfotografować to, co buduje, albo podaną stronę: `bin/octo-zdjecie <adres | plik>`, z opcjami `--telefon`, `--cala`, `--szer`, `--wys` i `--czekaj`. Obrazy trafiają do `.octocode/zdjecia`, poza Gitem, i widać je w rozmowie. ChatGPT, Claude, Gemini, Qwen, Kimi i DeepSeek dostają obraz do obejrzenia. Z.ai dostaje opis: wymiary, wystającą treść, błędy konsoli i widoczny tekst, a zdjęcie może pokazać innemu modelowi. Narzędzie działa bez okna i bez Twoich ciasteczek, więc nie zobaczy stron za logowaniem ani pulpitu. Pulpit opisuje następna część.
 
 ### Sterowanie pulpitem
 
