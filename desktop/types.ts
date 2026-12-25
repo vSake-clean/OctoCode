@@ -54,7 +54,7 @@ export type Action = (action: string, text?: string, key?: number, config?: Conf
 /** Sparowany telefon albo przeglądarka. */
 export type Phone = { id: string, name: string, added: number, seen: number, web: boolean, online: boolean }
 /** Most do telefonu widziany z okna na komputerze. */
-export type RemoteView = { on: boolean, running: boolean, port: number, name: string, error: string, discovery: string, fp: string, addresses: string[], devices: Phone[], pending: { id: string, device: string, code: string, at: number }[] }
+export type RemoteView = { on: boolean, running: boolean, port: number, name: string, error: string, discovery: string, fp: string, addresses: string[], nets?: string[], ufw?: boolean, devices: Phone[], pending: { id: string, device: string, code: string, at: number }[] }
 /** Zdarzenie rozpoznawania mowy. Po partial i final albo error zawsze przychodzi end. */
 export type Heard = { type: 'partial' | 'final' | 'end' | 'error' | 'level', text?: string, level?: number }
 /** Mikrofon i głos telefonu. Na komputerze ich nie ma. */

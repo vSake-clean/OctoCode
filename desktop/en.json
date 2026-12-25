@@ -1455,7 +1455,7 @@
  "Tylko patrzeć": "Look only",
  "Patrzeć i sterować": "Look and control",
  "Kolorowy kursor agenta": "Coloured agent cursor",
- "Strzałka w kolorze agenta przy kursorze. Po najechaniu widać, kto steruje, na przykład claude-code albo octocode-subagent-deepseek-1.": "An arrow in the agent's colour next to the pointer. Hover over it to see who is in control, for example claude-code or octocode-subagent-deepseek-1.",
+ "Agent ma własną strzałkę w swoim kolorze, która płynnie leci do celu. Twoja mysz skacze tam tylko na czas kliknięcia i wraca na miejsce. Po najechaniu na strzałkę widać, kto steruje, na przykład claude-code albo octocode-subagent-deepseek-1. Wyłączone: agent płynnie jeździ Twoją myszą.": "The agent has its own arrow in its colour that glides to the target. Your pointer jumps there only for the click and comes back. Hover over the arrow to see who is in control, for example claude-code or octocode-subagent-deepseek-1. Off: the agent moves your pointer smoothly.",
  "Gdy ruszysz myszą, agent przerywa działanie. Gdy OctoCode pyta o zgodę na polecenie, klikanie czeka. Na Waylandzie system raz zapyta, czy pozwolić na sterowanie. Pasek nad rozmową pokazuje, kto używa pulpitu, i ma przycisk Zatrzymaj.": "When you move the mouse, the agent stops. While OctoCode asks you to approve a command, clicking waits. On Wayland the system asks once whether to allow control. The bar above the conversation shows who is using the desktop and has a Stop button.",
  "Inni agenci": "Other agents",
  "Claude Code, Codex, OpenCode i Antigravity dostają te same narzędzia przez serwer MCP octo-pulpit i słuchają tego samego przełącznika. Uruchom polecenie w terminalu.": "Claude Code, Codex, OpenCode and Antigravity get the same tools through the octo-pulpit MCP server and follow the same switch. Run the command in a terminal.",
@@ -1546,5 +1546,9 @@
  "Odrzucono na komputerze": "Declined on the computer",
  "Zła prośba o parowanie": "Bad pairing request",
  "Brak dostępu do folderu": "No access to the folder",
- "Wysyłam plik na komputer…": "Sending the file to the computer…"
+ "Wysyłam plik na komputer…": "Sending the file to the computer…",
+ "Zapora ufw jest włączona": "The ufw firewall is on",
+ "Domyślnie odrzuca telefon w sieci Wi-Fi, także wyszukiwanie. Pozwól swojej sieci na ten port, raz, w terminalu:": "By default it blocks the phone on Wi-Fi, discovery included. Allow your network on this port once, in a terminal:",
+ "Przez kabel USB": "Over a USB cable",
+ "Bez Wi-Fi i bez zmian w zaporze: telefon z debugowaniem USB, potem w aplikacji Wpisz adres ręcznie i 127.0.0.1:": "No Wi-Fi and no firewall change: a phone with USB debugging, then in the app choose Enter the address by hand and type 127.0.0.1:"
 }

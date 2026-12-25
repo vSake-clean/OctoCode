@@ -145,6 +145,30 @@ function kwinPlace(bus, caption, rect, prev = '') {
   done({ found: found })`)
 }
 
+/** Przesuwa okno kursora agenta płynnie z `from` do `to` w `ms`. Klatki liczy licznik w KWin, więc to jeden skrypt na cały ruch. */
+function kwinGlide(bus, caption, from, to, size, ms, prev = '') {
+  const steps = Math.max(1, Math.round(ms / 16))
+  return kwinScript(bus, `var w = null, prev = ${JSON.stringify(prev)}
+  for (var i = 0; i < list.length; i++) if (String(list[i].caption) === ${JSON.stringify(caption)}) w = list[i]
+  if (!w) done({ found: false })
+  else {
+    w.keepAbove = true; w.skipTaskbar = true; w.skipSwitcher = true; w.skipPager = true; w.onAllDesktops = true
+    try { w.noBorder = true } catch (e) {}
+    if (act === w && prev) for (var j = 0; j < list.length; j++) if (String(list[j].internalId) === prev) activate(list[j])
+    var n = 0, N = ${steps}, fx = ${Math.round(from.x)}, fy = ${Math.round(from.y)}, tx = ${Math.round(to.x)}, ty = ${Math.round(to.y)}
+    var at = function (p) {
+      var e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2
+      w.frameGeometry = { x: Math.round(fx + (tx - fx) * e), y: Math.round(fy + (ty - fy) * e), width: ${size.width}, height: ${size.height} }
+    }
+    if (N <= 1) { at(1); done({ found: true }) }
+    else {
+      var t = new QTimer(); t.interval = 16
+      t.timeout.connect(function () { n++; at(n / N); if (n >= N) { t.stop(); done({ found: true }) } })
+      at(0); t.start()
+    }
+  }`)
+}
+
 /** Zrzut całego pulpitu do pliku PNG. Zwraca ścieżkę albo rzuca błąd z podpowiedzią. */
 async function screenshot(file, bus) {
   const own = process.env.OCTO_PULPIT_SHOT_CMD
@@ -168,4 +192,4 @@ async function screenshot(file, bus) {
   throw Error('Nie mam czym zrobić zrzutu ekranu na Waylandzie. Zainstaluj spectacle (KDE) albo grim (Sway, Hyprland)')
 }
 
-module.exports = { Portal, kwin, kwinPlace, screenshot }
+module.exports = { Portal, kwin, kwinPlace, kwinGlide, kwinScript, screenshot }

@@ -241,7 +241,7 @@ Agents can look at your real screen and, if you allow it, click, type, scroll, d
 - **Mouse**: `click X Y` (`--right`, `--middle`, `--double`, `--triple`, `--with ctrl+shift`), `move`, `drag X1 Y1 X2 Y2`, `down` and `up` to hold a button, `scroll [X Y] up|down|left|right N`.
 - **Keyboard**: `type "text"`, Polish letters included (`--paste` goes through the clipboard), `key ctrl+s` or several in a row (`"ctrl+a delete"`), `hold shift --ms 500`, `key-down` and `key-up`.
 - **Other**: `windows`, `focus ID`, `clipboard [text]`, `wait MS`, `cursor`, `info`, and `steps '[…]'` for up to 50 actions with one screenshot at the end. `--shot` adds a screenshot after any action.
-- **Who is in control**: a coloured arrow follows the pointer. Claude Code is orange, Codex graphite, Antigravity blue, OpenCode amber, OctoCode agents violet and their subagents light violet. Hover over it to see the name, such as `octocode-agent-deepseek` or `octocode-subagent-deepseek-1`. A bar above the conversation shows which agent just used the desktop. Its Stop button stops the agent and turns control off.
+- **Who is in control**: the agent has its own coloured arrow that glides smoothly to each target. Your pointer jumps there only for the click and returns to where you left it. Claude Code is orange, Codex graphite, Antigravity blue, OpenCode amber, OctoCode agents violet and their subagents light violet. Hover over the arrow to see the name, such as `octocode-agent-deepseek` or `octocode-subagent-deepseek-1`. With the arrow turned off the agent moves your pointer, smoothly. The bar above the conversation shows which agent used the desktop a moment ago. Its Stop button stops the agent and turns control off. KDE and X11 have one real pointer, so a click still needs it for a split second.
 - **Safety**: when you move the mouse, the agent's action stops; hovering over its arrow does not count. While OctoCode waits for you to approve a command, no agent can click or type, so none can press Run for itself. Held keys and buttons are released after a minute at the latest. Only a person at a terminal can change the mode with `octo-pulpit on|look|off`. This guards against model mistakes; it is not a sandbox.
 - **Privacy**: a screenshot shows everything on the screen, other windows included, and goes to the model's provider.
 
@@ -257,7 +257,7 @@ Use `codex`, `opencode` or `antigravity` in place of `claude`. Each runs that pr
 
 The phone app shows the same bar, so you can see from the couch which agent is clicking and stop it with one tap.
 
-_Tested on X11 in Xvfb and against a mock portal. Real KDE and GNOME sessions have not been checked yet._
+_Tested on X11 in Xvfb, in a hidden virtual KWin (the arrow, its flight, focus and the pointer coming back) and against a mock portal. A real KDE consent dialog and GNOME have not been checked yet._
 
 ### Task list in the chat
 

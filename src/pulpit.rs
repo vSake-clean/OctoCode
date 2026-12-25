@@ -87,23 +87,33 @@ impl Drop for Hold {
 }
 
 /// Dopisek do instrukcji agenta, gdy uzytkownik wlaczyl sterowanie pulpitem. `eyes` jak w shots::help.
-pub fn help(eyes: Option<bool>) -> String {
+/// `seers`: silniki, ktore agent moze zapytac i ktore widza obrazy.
+pub fn help(eyes: Option<bool>, seers: &[String]) -> String {
     let m = mode();
     let Some(t) = tool().filter(|_| m != "off") else { return String::new() };
     let t = format!("'{}'", t.display().to_string().replace('\'', "'\\''"));
     let see = match eyes {
-        Some(true) => "OctoCode dolaczy zrzut do nastepnej wiadomosci, wiec go obejrzysz.",
-        Some(false) => "Twoj model nie widzi obrazow, wiec nie klikaj na slepo: podaj sciezke zrzutu w bloku ask dla modelu, ktory widzi (gemini, chatgpt, claude, qwen, kimi), i popros o wspolrzedne.",
-        None => "Zrzut otworz narzedziem read.",
+        Some(true) => "OctoCode dolaczy zrzut do nastepnej wiadomosci, wiec go obejrzysz.".to_string(),
+        Some(false) if !seers.is_empty() => format!(
+            "Twoj model nie widzi obrazow, wiec nie klikaj na slepo: podaj sciezke zrzutu w bloku ask dla modelu, ktory widzi ({}), i popros o wspolrzedne.",
+            seers.join(", ")
+        ),
+        Some(false) => "Twoj model nie widzi obrazow i zaden silnik, ktory mozesz zapytac, tez ich nie widzi: zrzut nic Ci nie da, wiec nie zgaduj wspolrzednych.".to_string(),
+        None => "Zrzut otworz narzedziem read.".to_string(),
     };
     let look = format!(
-        "- Pulpit uzytkownika: '{t} screenshot' robi zrzut calego ekranu i zapisuje go w .octocode/zdjecia. {see} --region X,Y,W,H daje zblizenie obszaru, --grid rysuje siatke z podpisanymi wspolrzednymi. Lista okien: {t} windows. Rob zrzuty tylko wtedy, gdy zadanie dotyczy tego, co jest na ekranie: trafiaja do modelu razem z cala zawartoscia ekranu.\n"
+        "- Pulpit uzytkownika: {t} screenshot robi zrzut calego ekranu i zapisuje go w .octocode/zdjecia. {see} --region X,Y,W,H daje zblizenie obszaru, --grid rysuje siatke z podpisanymi wspolrzednymi. Lista okien: {t} windows. Rob zrzuty tylko wtedy, gdy zadanie dotyczy tego, co jest na ekranie: trafiaja do modelu razem z cala zawartoscia ekranu.\n"
     );
     if m == "look" {
         return look + "  Uzytkownik pozwolil tylko patrzec: klikanie i pisanie sa wylaczone.\n";
     }
+    let keys = if eyes == Some(false) && seers.is_empty() {
+        "  Bez obrazu steruj klawiatura: przelacz okno przez focus ID z listy windows, potem skroty i type (przegladarka: ctrl+l, adres, Enter; ctrl+f szuka tekstu na stronie; Tab i Enter przechodza po przyciskach; kalkulator przyjmuje dzialania z klawiatury, np. type \"12*34=\"). Gdy bez klikniecia w konkretne miejsce sie nie da, napisz uzytkownikowi, ze potrzebny jest silnik, ktory widzi obrazy (gemini, chatgpt, claude, qwen, kimi).\n"
+    } else {
+        ""
+    };
     format!(
-        "{look}  Mozesz tez sterowac pulpitem. Wspolrzedne to piksele pelnego zrzutu. {t} click X Y [--right|--middle|--double|--with ctrl], move X Y, drag X1 Y1 X2 Y2, down/up [X Y] (przytrzymanie przycisku), scroll [X Y] down 3, type \"tekst\" [--paste dla dlugiego tekstu], key ctrl+s (kilka po kolei: \"ctrl+a delete\"), hold shift --ms 500, focus ID, clipboard [tekst], wait MS. Kilka dzialan naraz z jednym zrzutem na koncu: {t} steps '[{{\"action\":\"click\",\"x\":10,\"y\":20}},{{\"action\":\"type\",\"text\":\"hej\"}}]'. --shot po dzialaniu robi zrzut.\n  Zasady: najpierw zrzut, potem dzialanie; po kazdym kroku sprawdz efekt. Nie klikaj w okno OctoCode i nie wysylaj niczego w imieniu uzytkownika, jesli o to nie prosil. Gdy uzytkownik ruszy mysza, dzialanie zostaje przerwane: zrob nowy zrzut i nie walcz z nim o kursor.\n"
+        "{look}  Mozesz tez sterowac pulpitem. Wspolrzedne to piksele pelnego zrzutu. {t} click X Y [--right|--middle|--double|--with ctrl], move X Y, drag X1 Y1 X2 Y2, down/up [X Y] (przytrzymanie przycisku), scroll [X Y] down 3, type \"tekst\" [--paste dla dlugiego tekstu], key ctrl+s (kilka po kolei: \"ctrl+a delete\"), hold shift --ms 500, focus ID, clipboard [tekst], wait MS. Kilka dzialan naraz z jednym zrzutem na koncu: {t} steps '[{{\"action\":\"click\",\"x\":10,\"y\":20}},{{\"action\":\"type\",\"text\":\"hej\"}}]'. --shot po dzialaniu robi zrzut.\n  Zasady: najpierw zrzut, potem dzialanie; po kazdym kroku sprawdz efekt. Nie klikaj w okno OctoCode i nie wysylaj niczego w imieniu uzytkownika, jesli o to nie prosil. Gdy uzytkownik ruszy mysza, dzialanie zostaje przerwane: zrob nowy zrzut i nie walcz z nim o kursor.\n{keys}"
     )
 }
 
@@ -118,10 +128,17 @@ mod tests {
         std::env::set_var("OCTOCODE_CONFIG_DIR", d.join("cfg"));
         std::env::set_var("OCTO_PULPIT_HOLD", d.join("hold"));
         assert_eq!((mode(), cursor()), ("off", true));
-        assert!(help(Some(true)).is_empty());
+        assert!(help(Some(true), &[]).is_empty());
         set("look", false).unwrap();
         assert_eq!((mode(), cursor()), ("look", false));
         assert!(set("all", true).is_err());
+        let blind = help(Some(false), &[]);
+        assert!(blind.contains("zaden silnik") && blind.contains("tylko patrzec") && !blind.contains("Bez obrazu steruj"), "{blind}");
+        set("full", true).unwrap();
+        let blind = help(Some(false), &[]);
+        assert!(blind.contains("Bez obrazu steruj klawiatura") && blind.contains("click X Y"), "{blind}");
+        let asks = help(Some(false), &["gemini".into(), "qwen".into()]);
+        assert!(asks.contains("(gemini, qwen)") && !asks.contains("Bez obrazu"), "{asks}");
         {
             let _a = Hold::new();
             let _b = Hold::new();

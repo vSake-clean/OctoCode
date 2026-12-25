@@ -66,15 +66,20 @@ async function main() {
   const yellow = p.at(m(850), m(550))
   assert.ok(yellow[0] > 230 && yellow[1] > 190 && yellow[2] < 90, 'żółte pole: ' + yellow)
 
-  // kliknięcia: lewy, podwójny, prawy, środkowy, z klawiszem
+  // kliknięcia: lewy, podwójny, prawy, środkowy, z klawiszem. Własny kursor agenta: mysz użytkownika wraca na miejsce.
+  const pointer = async () => { const x = await X11.connect(process.env.DISPLAY); try { return await x.pointer() } finally { x.close() } }
+  const mine = await pointer()
   clear(); must('click', m(200), m(130))
   const c = await wait(e => e.type === 'click', 'click')
   assert.ok(Math.abs(c.x - 200) <= 2 && Math.abs(c.y - 130) <= 2, JSON.stringify(c))
+  const after = await pointer()
+  assert.deepEqual([after.x, after.y], [mine.x, mine.y], 'mysz wróciła do użytkownika')
   clear(); must('click', m(200), m(130), '--double'); await wait(e => e.type === 'dblclick', 'dblclick')
   clear(); must('click', m(210), m(140), '--right'); await wait(e => e.type === 'contextmenu', 'contextmenu')
   clear(); must('click', m(210), m(140), '--middle'); await wait(e => e.type === 'auxclick' && e.button === 1, 'środkowy')
   clear(); must('click', m(200), m(130), '--with', 'ctrl+shift'); await wait(e => e.type === 'click' && e.ctrl && e.shift, 'click z ctrl+shift')
-  assert.match(must('cursor'), new RegExp(`Kursor: ${m(200)},${m(130)}`))
+  assert.match(must('cursor'), new RegExp(`Twój kursor: ${m(200)},${m(130)}`))
+  assert.match(must('screenshot'), new RegExp(`Twój kursor \\(kolorowa strzałka\\): ${m(200)},${m(130)}`))
   assert.match(pulpit('click', 99999, 5).out, /poza ekranem/)
 
   // pisanie, także polskich liter, których nie ma w układzie klawiatury Xvfb
@@ -128,7 +133,8 @@ async function main() {
   must('move', m(400), m(500))
   let ov = await kursor()
   assert.ok(ov, 'brak okna kursora agenta')
-  assert.deepEqual([ov.x, ov.y, ov.w, ov.h], [Math.round(m(400) / k) + 9, Math.round(m(500) / k) + 11, 20, 22])
+  // czubek strzałki tuż przy punkcie agenta, okno zaczyna się 1 px za nim
+  assert.deepEqual([ov.x, ov.y, ov.w, ov.h], [Math.round(m(400) / k) + 1, Math.round(m(500) / k) + 1, 20, 22])
   assert.match(JSON.parse(fs.readFileSync(env.OCTO_PULPIT_SOCKET.replace(/\.sock$/, '.json'), 'utf8')).client, /^octocode-subagent-deepseek-1$/)
   delete env.OCTO_AGENT
   await sleep(1500)
@@ -138,6 +144,15 @@ async function main() {
   assert.ok(ov.w > 150 && ov.h > 22, 'napis po najechaniu: ' + JSON.stringify(ov))
   // oglądanie napisu nie jest przejęciem myszy
   must('move', m(420), m(520))
+
+  // bez strzałki agenta prawdziwa mysz dojeżdża płynnie, a nie skacze, i zostaje w punkcie kliknięcia
+  fs.writeFileSync(path.join(dir, 'cfg/pulpit.json'), JSON.stringify({ mode: 'full', cursor: false }))
+  clear(); must('click', m(200), m(130))
+  const smooth = await wait(e => e.type === 'click', 'klik bez strzałki')
+  assert.ok(smooth.free >= 4, 'ruchy przed kliknięciem: ' + smooth.free)
+  const stays = await pointer()
+  assert.ok(Math.abs(stays.x - 200) <= 2 && Math.abs(stays.y - 130) <= 2, JSON.stringify(stays))
+  mode('full')
 
   // użytkownik rusza myszą: przerywamy i chwilę czekamy
   const x = await X11.connect(process.env.DISPLAY)

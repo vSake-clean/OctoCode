@@ -861,11 +861,12 @@ fn all_engines() -> Vec<String> {
 fn protocol(cwd: &str, sub: bool, d: &Deleg, own: &str) -> String {
     let todo = if sub { "" } else { crate::todo::WEB_HELP };
     let calls = !sub || d.crew();
-    let shots = crate::shots::help(Some(crate::shots::sees(own)), calls) + &crate::pulpit::help(Some(crate::shots::sees(own)));
+    let engines = if d.engines.is_empty() { all_engines() } else { d.engines.clone() };
+    let seers: Vec<String> = if calls { engines.iter().filter(|e| crate::shots::sees(e)).cloned().collect() } else { Vec::new() };
+    let shots = crate::shots::help(Some(crate::shots::sees(own)), calls) + &crate::pulpit::help(Some(crate::shots::sees(own)), &seers);
     let delegate = if !calls {
         String::new()
     } else {
-        let engines = if d.engines.is_empty() { all_engines() } else { d.engines.clone() };
         let default = d.default.as_ref().map_or_else(|| own.to_string(), |s| s.label());
         format!("{}\n", orchestra::deleg_help(&engines, &default).trim_end())
     };
@@ -955,6 +956,9 @@ fn bash_blocks(text: &str) -> Vec<String> {
 /// Odpowiedz wyglada na polecenie zapisane w zlym formacie: <bash>...</bash> albo konczacy ja blok bez
 /// jezyka, ktory zaczyna sie od znanego programu. Takiego tekstu nie uruchamiamy, tylko prosimy o poprawke.
 fn malformed_command(text: &str) -> bool {
+    if crate::dsml::leftover(text) {
+        return true;
+    }
     let low = text.to_lowercase();
     if ["bash", "sh", "shell"].iter().any(|t| low.contains(&format!("<{t}>")) && low.contains(&format!("</{t}>"))) {
         return true;
@@ -1494,7 +1498,9 @@ pub(crate) fn run(req: DsRequest, tx: &Sender<Engine>, h: &RunHandle, since: &mu
                 return (0, last_text);
             }
             match b.wait_reply(id, seen) {
-                Some(r) => {
+                Some(mut r) => {
+                    // DeepSeek potrafi zapisac polecenia wlasnymi znacznikami DSML zamiast blokow ```bash
+                    r.text = crate::dsml::to_fences(&r.text);
                     seen = r.rev;
                     last_act = Instant::now();
                     if let Some(e) = r.error {

@@ -24,6 +24,18 @@ export function PairRequests({ remote }: { remote?: RemoteView }) {
   </section>
 }
 
+/** Zapora i kabel: dwie najczęstsze przyczyny, dla których telefon nie widzi komputera. */
+function Blocked({ remote }: { remote: RemoteView }) {
+  const port = remote.port, line = (cmd: string) => <span className="row"><code className="ell">{cmd}</code>
+    <Button icon="Copy" cls="edge" tip={tr('Kopiuj polecenie')} click={() => void window.octo.copy(cmd)} /></span>
+  return <>
+    {remote.ufw && <Opt wide group name={tr('Zapora ufw jest włączona')} hint={tr('Domyślnie odrzuca telefon w sieci Wi-Fi, także wyszukiwanie. Pozwól swojej sieci na ten port, raz, w terminalu:')}>
+      {(remote.nets?.length ? remote.nets : ['192.168.1.0/24']).map(n => <div key={n}>{line(`sudo ufw allow from ${n} to any port ${port}`)}</div>)}</Opt>}
+    <Opt wide group name={tr('Przez kabel USB')} hint={tr('Bez Wi-Fi i bez zmian w zaporze: telefon z debugowaniem USB, potem w aplikacji Wpisz adres ręcznie i 127.0.0.1:') + port}>
+      {line(`adb reverse tcp:${port} tcp:${port}`)}</Opt>
+  </>
+}
+
 /** Zakładka Telefon. Na komputerze włącza most i pokazuje sparowane telefony, na telefonie pokazuje połączenie. */
 export function PhonePane({ remote }: { remote?: RemoteView }) {
   const phone = window.octo.phone, [link, setLink] = useState(phone?.link() || ''), [sure, ask] = useState('')
@@ -44,6 +56,7 @@ export function PhonePane({ remote }: { remote?: RemoteView }) {
         <Opt group name={tr('Odcisk certyfikatu')} hint={tr('Połączenie jest szyfrowane. Telefon zapamiętuje ten odcisk przy parowaniu.')}><code className="fp">{remote.fp.slice(0, 32).match(/.{4}/g)?.join(' ')}</code></Opt>
         {remote.discovery && <p className="problem"><Icon name="CircleAlert" />{tr('Wyszukiwanie w sieci nie działa: ') + remote.discovery}</p>}
       </div>}
+      {remote.running && <Blocked remote={remote} />}
     </Opts>
     <Opts title={tr('Sparowane telefony')} hint={remote.devices.length ? '' : tr('Jeszcze żadnego. Prośba z telefonu pojawi się tutaj i na środku okna.')}>
       {remote.devices.map(d => <div key={d.id} className="device">

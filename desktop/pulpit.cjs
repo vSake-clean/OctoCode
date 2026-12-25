@@ -6,7 +6,7 @@ const fs = require('node:fs'), net = require('node:net'), path = require('node:p
 const { execFile } = require('node:child_process')
 const common = require('./pulpit-common.cjs')
 const { X11 } = require('./pulpit-x11.cjs')
-const { Portal, kwin, kwinPlace, screenshot } = require('./pulpit-portal.cjs')
+const { Portal, kwin, kwinPlace, kwinGlide, screenshot } = require('./pulpit-portal.cjs')
 
 const P = common.paths()
 const IDLE = 1000 * (Number(process.env.OCTO_PULPIT_IDLE) || 600)
@@ -180,11 +180,13 @@ function marker(img, x, y) {
 
 // ---------------------------------------------------------------- kursor agenta
 
-// Kolorowa strzałka z nazwą agenta obok prawdziwego kursora. Okno zaczyna się kilka pikseli za grotem,
-// więc kliknięcie agenta nigdy w nie nie trafia, a podczas działań i tak przepuszcza mysz. Nazwa pokazuje się po najechaniu.
+// Własny kursor agenta: kolorowa strzałka, której czubek pokazuje punkt agenta. Leci płynnie do celu,
+// a prawdziwa mysz skacze tam tylko na czas kliknięcia i wraca do użytkownika. Podczas działań okno przepuszcza mysz,
+// a po chwili spokoju najechanie na strzałkę pokazuje nazwę agenta.
 const HEADLESS = app.commandLine.getSwitchValue('ozone-platform') === 'headless'
 const CAPTION = 'octo-pulpit-kursor-' + process.pid
-const OV = { dx: 9, dy: 11, w: 20, h: 22 }
+// okno zaczyna się 1 px za punktem agenta, więc kliknięcie nigdy w nie nie trafi; czubek wypada 3 px dalej
+const OV = { dx: 1, dy: 1, w: 20, h: 22 }
 const PAGE = `<!doctype html><meta charset="utf-8"><title>${CAPTION}</title><style>html,body{margin:0;background:transparent;overflow:hidden;user-select:none}
 #a{position:absolute;left:0;top:0}#t{position:absolute;left:13px;top:14px;display:none;white-space:nowrap;font:11px/16px ui-monospace,'DejaVu Sans Mono',monospace;padding:2px 7px;border-radius:2px 6px 6px 6px}
 body.on #t{display:block}</style><svg id="a" width="20" height="22" viewBox="0 0 16 18"><path id="p" d="M1.5 1.5 L1.5 16 L5.6 12.4 L13.5 11.6 Z" fill="#5E5E5E" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg><div id="t"></div>
@@ -194,10 +196,33 @@ document.documentElement.addEventListener('mouseleave', () => { document.body.cl
 let ov = null, ovBroken = false, current = 'agent'
 function ovLog(e) { if (!ovBroken) { ovBroken = true; try { fs.appendFileSync(P.log, `${new Date().toISOString()} kursor agenta: ${e.stack || e}\n`) } catch { } } }
 const ovSize = () => ov.big ? { width: 13 + Math.ceil(ov.name.length * 6.8) + 18, height: 34 } : { width: OV.w, height: OV.h }
+const ovRect = () => ({ x: Math.round(ov.x + OV.dx), y: Math.round(ov.y + OV.dy), ...ovSize() })
+const ease = p => p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2
+/** Czas lotu: krótki ruch szybko, przez cały ekran najwyżej pół sekundy. */
+const flight = d => Math.round(Math.min(520, Math.max(140, 120 + d * 0.42)))
 async function ovPlace() {
-  const rect = { x: Math.round(ov.x + OV.dx), y: Math.round(ov.y + OV.dy), ...ovSize() }
+  const rect = ovRect()
   if (backend instanceof WaylandBackend) { if (backend.kde) await kwinPlace(backend.bus, CAPTION, rect, ov.prev || '').catch(ovLog) }
   else ov.win.setBounds(rect)
+}
+/** Płynny lot strzałki do punktu (x, y). */
+async function ovGlide(x, y, ms) {
+  const from = ovRect()
+  ov.x = x; ov.y = y; ov.big = false
+  const to = ovRect(), d = Math.hypot(to.x - from.x, to.y - from.y)
+  if (d < 3) return ovPlace()
+  ms ??= flight(d)
+  if (backend instanceof WaylandBackend) {
+    if (backend.kde) await kwinGlide(backend.bus, CAPTION, from, to, ovSize(), ms, ov.prev || '').catch(ovLog)
+    return
+  }
+  const n = Math.max(1, Math.round(ms / 16))
+  for (let i = 1; i <= n && !abort; i++) {
+    const e = ease(i / n)
+    ov.win.setBounds({ x: Math.round(from.x + (to.x - from.x) * e), y: Math.round(from.y + (to.y - from.y) * e), width: to.width, height: to.height })
+    await sleep(16)
+  }
+  ov.win.setBounds(to)
 }
 async function ovMake() {
   const win = new BrowserWindow({
@@ -214,9 +239,14 @@ async function ovMake() {
   await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(PAGE))
   return { win, name: '', x: -100, y: -100, big: false, shown: false, prev: '' }
 }
-/** Pokazuje kursor agenta przy punkcie (w punktach logicznych pulpitu). Błąd nakładki nigdy nie psuje działania. */
-async function cursorAt(x, y) {
-  if (HEADLESS || ovBroken || !common.settings().cursor) return
+/** Czy da się pokazać własny kursor agenta na tym pulpicie. */
+const ovUsable = b => !HEADLESS && !ovBroken && common.settings().cursor && (b instanceof XBackend || !!b.kde)
+/**
+ * Pokazuje kursor agenta w punkcie (w punktach logicznych pulpitu). `glide`: leci płynnie z poprzedniego miejsca,
+ * a pokazany pierwszy raz wylatuje z `from` (zwykle spod myszy użytkownika). Błąd nakładki nigdy nie psuje działania.
+ */
+async function cursorAt(x, y, { glide = false, from = null, ms } = {}) {
+  if (!backend || !ovUsable(backend)) { cursorHide(); return }
   try {
     if (!ov) ov = await ovMake()
     ov.win.setIgnoreMouseEvents(true)
@@ -225,14 +255,20 @@ async function cursorAt(x, y) {
       const [bg, fg] = common.agentColor(current)
       await ov.win.webContents.executeJavaScript(`paint(${JSON.stringify(current)}, ${JSON.stringify(bg)}, ${JSON.stringify(fg)})`)
     }
-    ov.x = x; ov.y = y; ov.big = false
     if (!ov.shown) {
       // na Waylandzie nowe okno może zabrać fokus: zapamiętujemy aktywne i oddajemy mu go
       if (backend instanceof WaylandBackend && backend.kde) ov.prev = (await backend.kwin().catch(() => ({}))).active || ''
+      const start = from || { x, y }
+      ov.x = start.x; ov.y = start.y; ov.big = false
+      if (!(backend instanceof WaylandBackend)) ov.win.setBounds(ovRect())
       ov.win.showInactive(); ov.shown = true
       await sleep(60)
+      await ovPlace()
     }
-    await ovPlace()
+    if (glide) await ovGlide(x, y, ms)
+    else if (ov.x !== x || ov.y !== y || ov.big) { ov.x = x; ov.y = y; ov.big = false; await ovPlace() }
+    // okno strzałki przepuszcza mysz dopiero po ustawieniu; chwila na to, zanim mysz kliknie w tym miejscu
+    await sleep(20)
     clearTimeout(ov.idle); ov.idle = setTimeout(() => ov?.win.setIgnoreMouseEvents(false), 1200)
     clearTimeout(ov.hide); ov.hide = setTimeout(cursorHide, 60000)
   } catch (e) { ovLog(e) }
@@ -242,7 +278,9 @@ function cursorHide() { if (ov?.shown) { ov.win.hide(); ov.shown = false; ov.big
 // ---------------------------------------------------------------- bezpieczeństwo
 
 const keys = new Set(), buttons = new Set()
-let last = null, quietUntil = 0, abort = false, holdTimer = null
+// last: gdzie powinna być prawdziwa mysz po naszym ostatnim ruchu. home: gdzie zostawił ją użytkownik.
+// parked: mysz została w punkcie agenta (ruch dla najechania albo wciśnięty przycisk) i wróci po następnym działaniu.
+let last = null, quietUntil = 0, abort = false, holdTimer = null, home = null, parked = false, seen = null
 function held() {
   let pid = 0
   try { pid = Number(fs.readFileSync(P.hold, 'utf8')) } catch { return }
@@ -253,11 +291,13 @@ async function takeover(b, force) {
   if (Date.now() < quietUntil) throw Error('Użytkownik przejął mysz. Poczekaj kilka sekund, zrób nowy zrzut i dopiero wtedy działaj dalej')
   if (!last || (!b.cheapCursor && !force)) return
   const c = await b.cursor().catch(() => null)
-  // najechanie na napis kursora agenta, żeby zobaczyć, kto steruje, nie przerywa pracy
-  const r = ov?.shown && { x: ov.x + OV.dx, y: ov.y + OV.dy, ...ovSize() }
+  if (c) seen = { x: c.x, y: c.y, at: Date.now() }
+  // najechanie na strzałkę agenta, żeby zobaczyć, kto steruje, nie przerywa pracy: mysz wróci potem właśnie tam
+  const r = ov?.shown && ovRect()
   const onBadge = r && c && c.x >= r.x - 2 && c.y >= r.y - 2 && c.x <= r.x + r.width + 2 && c.y <= r.y + r.height + 2
+  if (onBadge && !parked) { home = { x: c.x, y: c.y }; last = { ...home } }
   if (c && !onBadge && Math.hypot(c.x - last.x, c.y - last.y) > 6) {
-    last = null; quietUntil = Date.now() + 4000
+    last = null; home = null; parked = false; quietUntil = Date.now() + 4000
     await releaseAll()
     throw Error('Użytkownik poruszył myszą, więc przerywam. Zrób nowy zrzut i zacznij od nowa')
   }
@@ -278,7 +318,59 @@ function arm() { clearTimeout(holdTimer); if (keys.size || buttons.size) holdTim
 
 const BUTTONS = Object.keys(XBUTTON)
 const button = v => { const b = String(v || 'left').toLowerCase(); if (!BUTTONS.includes(b)) throw Error('Przycisk: left, right, middle, back albo forward'); return b }
-async function moveTo(b, x, y) { const [lx, ly] = await point(x, y); await b.move(lx, ly); last = { x: lx, y: ly }; await cursorAt(lx, ly) }
+/** Własny kursor agenta działa, gdy widać strzałkę i da się odczytać, gdzie użytkownik ma mysz. */
+const own = b => ovUsable(b) && process.env.OCTO_PULPIT_WLASNY !== '0'
+async function whereIs(b) {
+  if (seen && Date.now() - seen.at < 400) return seen
+  if (!b.cheapCursor && !(b instanceof WaylandBackend && b.kde)) return null
+  const c = await b.cursor().catch(() => null)
+  if (c) seen = { x: c.x, y: c.y, at: Date.now() }
+  return c
+}
+/** Prawdziwa mysz jedzie płynnie, a nie skacze. */
+async function slide(b, from, to, ms) {
+  const d = Math.hypot(to.x - from.x, to.y - from.y)
+  if (d < 3) return
+  const n = Math.max(2, Math.round((ms ?? flight(d)) / 16))
+  for (let i = 1; i < n && !abort; i++) {
+    const e = ease(i / n)
+    await b.move(Math.round(from.x + (to.x - from.x) * e), Math.round(from.y + (to.y - from.y) * e))
+    await sleep(16)
+  }
+}
+/**
+ * Doprowadza mysz do punktu agenta (punkty logiczne). Z własnym kursorem strzałka leci płynnie, a prawdziwa mysz skacze
+ * tam dopiero teraz; zwraca wtedy true i trzeba potem wołać back(). Bez strzałki prawdziwa mysz jedzie płynnie sama.
+ */
+async function reach(b, lx, ly) {
+  if (own(b)) {
+    if (!parked) { const c = await whereIs(b); if (c) home = { x: c.x, y: c.y } }
+    if (home) {
+      await cursorAt(lx, ly, { glide: true, from: home })
+      if (ov?.shown) {
+        await b.move(lx, ly); last = { x: lx, y: ly }; seen = null
+        await sleep(25)
+        return true
+      }
+    }
+  }
+  const c = await whereIs(b) || last
+  if (c) await slide(b, c, { x: lx, y: ly })
+  await b.move(lx, ly); last = { x: lx, y: ly }; seen = null
+  return false
+}
+/** Oddaje mysz użytkownikowi tam, gdzie ją miał. `stay`: mysz zostaje w punkcie agenta do następnego działania. */
+async function back(b, owned, stay = false) {
+  if (!owned || !home) return
+  if (stay) { parked = true; return }
+  await b.move(home.x, home.y); last = { ...home }; parked = false; seen = null
+}
+async function moveTo(b, x, y) { const [lx, ly] = await point(x, y); return reach(b, lx, ly) }
+/** Punkt działania bez współrzędnych: przy własnym kursorze tam, gdzie stoi strzałka agenta. */
+async function agentSpot(b) {
+  if (!own(b) || !ov?.shown || parked) return false
+  return reach(b, ov.x, ov.y)
+}
 async function press(b, list, down) {
   for (const s of down ? list : [...list].reverse()) { await b.key(s, down); if (down) keys.add(s); else keys.delete(s) }
 }
@@ -300,10 +392,12 @@ const ACTIONS = {
       if (o.width > MAXW) out = out.resize({ width: MAXW, quality: 'best' })
     } else out = size.width === f.w && size.height === f.h ? image : image.resize({ width: f.w, height: f.h, quality: 'best' })
     const o = out.getSize(), sx = o.width / rw
-    const cur = toModel(f, await b.cursor().catch(() => null))
-    if (cur && !cursorDrawn && cur.x >= rx && cur.y >= ry && cur.x < rx + rw && cur.y < ry + rh) out = marker(out, Math.round((cur.x - rx) * sx), Math.round((cur.y - ry) * o.height / rh))
+    const mine = own(b) && ov?.shown ? toModel(f, { x: ov.x, y: ov.y }) : null
+    const cur = mine || toModel(f, await b.cursor().catch(() => null))
+    // strzałka agenta jest na zrzucie sama; znacznik rysujemy tylko za prawdziwą mysz, której zrzut nie pokazuje
+    if (cur && !mine && !cursorDrawn && cur.x >= rx && cur.y >= ry && cur.x < rx + rw && cur.y < ry + rh) out = marker(out, Math.round((cur.x - rx) * sx), Math.round((cur.y - ry) * o.height / rh))
     if (a.grid) out = grid(out, rx, ry, rw, rh)
-    const where = cur ? ` Kursor: ${cur.x},${cur.y}.` : ''
+    const where = mine ? ` Twój kursor (kolorowa strzałka): ${cur.x},${cur.y}.` : cur ? ` Kursor: ${cur.x},${cur.y}.` : ''
     const text = a.region
       ? `Zbliżenie obszaru x=${rx} y=${ry} ${rw}x${rh} (współrzędne ekranu) jako obraz ${o.width}x${o.height}. Punkt (px, py) tego obrazu to na ekranie x = ${rx} + px*${(rw / o.width).toFixed(4)}, y = ${ry} + py*${(rh / o.height).toFixed(4)}.${a.grid ? ' Podpisy siatki to już współrzędne ekranu.' : ''}${where}`
       : `Zrzut ekranu ${o.width}x${o.height}${f.k < 1 ? ` (pulpit ${f.lw}x${f.lh}, zmniejszony)` : ''}. Współrzędne do kliknięć podawaj w pikselach tego obrazu.${a.grid ? ' Podpisy siatki to współrzędne.' : ''}${where}`
@@ -312,49 +406,55 @@ const ACTIONS = {
   async click(a) {
     const b = await getBackend(), btn = button(a.button), count = num(a.count ?? 1, 'count', 1, 3)
     const mods = (Array.isArray(a.modifiers) ? a.modifiers : String(a.modifiers || '').split(/[+, ]+/)).filter(Boolean).flatMap(m => common.combo(m))
-    await moveTo(b, a.x, a.y); await sleep(30)
+    const owned = await moveTo(b, a.x, a.y); await sleep(30)
     await press(b, mods, true)
     try {
       for (let i = 0; i < count; i++) { await b.button(btn, true); await sleep(25); await b.button(btn, false); if (i < count - 1) await sleep(70) }
-    } finally { await press(b, mods, false) }
+    } finally { await press(b, mods, false); await sleep(40); await back(b, owned) }
     return { text: `Kliknięto ${btn}${count > 1 ? ' x' + count : ''} w ${a.x},${a.y}` }
   },
-  async move(a) { await moveTo(await getBackend(), a.x, a.y); return { text: `Kursor w ${a.x},${a.y}` } },
+  async move(a) { const b = await getBackend(), owned = await moveTo(b, a.x, a.y); await back(b, owned, true); return { text: `Kursor w ${a.x},${a.y}` } },
   async drag(a) {
     const b = await getBackend(), btn = button(a.button), ms = num(a.ms ?? 500, 'ms', 50, 10000)
     const [x1, y1] = await point(a.x1, a.y1), [x2, y2] = await point(a.x2, a.y2)
-    await b.move(x1, y1); last = { x: x1, y: y1 }; await cursorAt(x1, y1); await sleep(40)
+    const owned = await reach(b, x1, y1); await sleep(40)
     await b.button(btn, true); buttons.add(btn)
     try {
       const n = Math.max(8, Math.round(ms / 16))
+      // strzałka leci razem z myszą: na Waylandzie jednym skryptem KWin, na X11 krok po kroku
+      const along = owned && backend instanceof WaylandBackend ? ovGlide(x2, y2, ms).catch(() => {}) : null
       for (let i = 1; i <= n; i++) {
         if (abort) throw Error('Zatrzymano')
         const x = Math.round(x1 + (x2 - x1) * i / n), y = Math.round(y1 + (y2 - y1) * i / n)
         await b.move(x, y); last = { x, y }
-        if (b.cheapCursor || i === n) await cursorAt(x, y)
+        if (owned && !along && ov) { ov.x = x; ov.y = y; ov.win.setBounds(ovRect()) }
         await sleep(ms / n)
       }
+      await along
       await sleep(60)
-    } finally { await b.button(btn, false); buttons.delete(btn) }
+    } finally { await b.button(btn, false); buttons.delete(btn); await sleep(40); await back(b, owned) }
     return { text: `Przeciągnięto z ${a.x1},${a.y1} do ${a.x2},${a.y2}` }
   },
   async down(a) {
     const b = await getBackend(), btn = button(a.button)
-    if (a.x !== undefined) await moveTo(b, a.x, a.y)
+    const owned = a.x !== undefined ? await moveTo(b, a.x, a.y) : await agentSpot(b)
     await b.button(btn, true); buttons.add(btn); arm()
+    await back(b, owned || parked, true)
     return { text: `Wciśnięty ${btn}. Puść go działaniem up (najpóźniej po minucie puszczę go sam)` }
   },
   async up(a) {
     const b = await getBackend(), btn = button(a.button)
-    if (a.x !== undefined) await moveTo(b, a.x, a.y)
+    const owned = (a.x !== undefined ? await moveTo(b, a.x, a.y) : await agentSpot(b)) || parked
     await b.button(btn, false); buttons.delete(btn); arm()
+    await sleep(40); await back(b, owned)
     return { text: `Puszczony ${btn}` }
   },
   async scroll(a) {
     const b = await getBackend(), dir = String(a.direction || 'down').toLowerCase(), n = num(a.amount ?? 3, 'amount', 1, 50)
     if (!['up', 'down', 'left', 'right'].includes(dir)) throw Error('Kierunek: up, down, left albo right')
-    if (a.x !== undefined) await moveTo(b, a.x, a.y)
+    const owned = a.x !== undefined ? await moveTo(b, a.x, a.y) : await agentSpot(b)
     await b.scroll(dir, n)
+    await sleep(60); await back(b, owned)
     return { text: `Przewinięto ${dir} o ${n}` }
   },
   async type(a) {
@@ -385,7 +485,9 @@ const ACTIONS = {
   async key_down(a) { const b = await getBackend(); await press(b, common.combo(a.keys), true); arm(); return { text: `Wciśnięty ${a.keys}. Puść go działaniem key_up (najpóźniej po minucie puszczę go sam)` } },
   async key_up(a) { const b = await getBackend(); await press(b, common.combo(a.keys), false); arm(); return { text: `Puszczony ${a.keys}` } },
   async cursor() {
-    const b = await getBackend(), f = await frame(), c = toModel(f, await b.cursor())
+    const b = await getBackend(), f = await frame()
+    if (own(b) && ov?.shown) { const m = toModel(f, { x: ov.x, y: ov.y }); return { text: `Twój kursor: ${m.x},${m.y}`, x: m.x, y: m.y } }
+    const c = toModel(f, await b.cursor())
     if (!c) throw Error('Na tym pulpicie nie da się odczytać pozycji kursora. Jest widoczna na zrzucie')
     return { text: `Kursor: ${c.x},${c.y}`, x: c.x, y: c.y }
   },

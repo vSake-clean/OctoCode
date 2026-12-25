@@ -122,7 +122,7 @@ pub fn opencode_prefix(d: &Deleg, own: &EngineSpec) -> String {
 Bloki subagent/ask dawaj na samym koncu odpowiedzi i wtedy zakoncz odpowiedz.\n{}{}",
         deleg_help(&d.engines, &default),
         // zadanie misji ma osobny opis zdjec, a liste zadan prowadzi panel
-        if d.crew() { String::new() } else { crate::shots::help(None, true) + &crate::pulpit::help(None) },
+        if d.crew() { String::new() } else { crate::shots::help(None, true) + &crate::pulpit::help(None, &[]) },
         if d.crew() { "" } else { crate::todo::OC_HELP }
     ))
 }
@@ -298,7 +298,7 @@ pub fn run_task(spec: &EngineSpec, t: TaskReq, h: &RunHandle, on: &mut dyn FnMut
             }
             EngineSpec::Opencode(model) => {
                 let notes = memory::prompt(t.extra.memory.as_deref(), None, false);
-                let shots = if t.dry { String::new() } else { crate::shots::help(None, t.deleg.is_some()) + &crate::pulpit::help(None) };
+                let shots = if t.dry { String::new() } else { crate::shots::help(None, t.deleg.is_some()) + &crate::pulpit::help(None, &[]) };
                 let calls = t.deleg.as_ref().filter(|_| !t.dry).map(|d| opencode_prefix(d, spec)).unwrap_or_default();
                 let extra: String = [&t.extra.oc, &notes, &shots].into_iter().filter(|s| !s.is_empty()).map(|s| hidden(s)).collect();
                 let req = RunRequest {

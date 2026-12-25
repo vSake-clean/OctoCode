@@ -43,3 +43,8 @@ test('Wayland: portal RemoteDesktop w prywatnej sesji D-Bus', t => {
   const r = spawnSync('dbus-run-session', ['--', 'node', path.join(__dirname, 'pulpit-wayland.cjs')], { encoding: 'utf8', timeout: 120000 })
   assert.match(r.stdout, /^WAYLAND OK$/m, r.stdout.slice(-3000) + r.stderr.slice(-800))
 })
+test('KDE Wayland: strzałka agenta w ukrytym KWin leci płynnie, nie zabiera fokusu, a mysz wraca do użytkownika', t => {
+  if (spawnSync('which', ['kwin_wayland']).status || spawnSync('which', ['dbus-run-session']).status || spawnSync('python3', ['-c', 'import dbus, gi']).status) return t.skip('potrzebne kwin_wayland, dbus-run-session i python3-dbus z gi')
+  const r = spawnSync(path.join(__dirname, 'pulpit-kwin.sh'), [], { encoding: 'utf8', timeout: 200000 })
+  assert.match(r.stdout, /^KWIN OK$/m, r.stdout.slice(-3000) + r.stderr.slice(-800))
+})

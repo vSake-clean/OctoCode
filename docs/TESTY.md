@@ -1,5 +1,17 @@
 # OctoCode na Linuksie · weryfikacja
 
+## 25 grudnia 2026, po południu: poprawki po pierwszym teście na KDE
+
+| Zakres | Sposób sprawdzenia | Stan |
+| --- | --- | --- |
+| Własny kursor agenta na KDE Wayland | [pulpit-kwin.sh](../tests/pulpit-kwin.sh): prawdziwy KWin na wirtualnym ekranie, w prywatnej sesji D-Bus, z atrapą portalu. Strzałka staje 1 px za punktem kliknięcia, leci przez punkty pośrednie, okno z fokusem go nie traci, a mysz po kliknięciu wraca do użytkownika | działa |
+| Własny kursor agenta na X11 | [pulpit-okno.cjs](../tests/pulpit-okno.cjs): mysz użytkownika wraca na miejsce. Bez strzałki mysz dojeżdża płynnie (co najmniej 4 ruchy przed kliknięciem) | działa |
+| Pasek pulpitu na telefonie i Zatrzymaj z telefonu | [telefon-most.test.cjs](../tests/telefon-most.test.cjs) i okno telefonu w ukrytym Electronie | działa |
+| Parowanie telefonu przez Wi-Fi | Sprawdzone z telefonu przez adb: przez kabel (127.0.0.1) port odpowiada, przez Wi-Fi połączenie wygasa, bo ufw je odrzuca. Ustawienia → Telefon pokazują teraz polecenie ufw dla tej sieci i drogę przez kabel | przyczyna znaleziona, reguły ufw zmienia użytkownik |
+| DeepSeek pisze polecenia znacznikami DSML | Testy w Ruście: zapis ze strony (`<｜｜DSML｜｜ invoke>`), zapis oficjalny, kilka wywołań, odczyt i zapis pliku, nieznane narzędzie, wywołanie urwane w połowie | działa |
+| Model bez obrazów bez silnika, który widzi | Instrukcja mówi wtedy wprost, żeby sterował klawiaturą i nie zgadywał współrzędnych | działa |
+| Prawdziwe okienko zgody KDE i ruch prawdziwej myszy przez portal | | nie sprawdzone |
+
 ## 25 grudnia 2026: sterowanie pulpitem
 
 | Zakres | Sposób sprawdzenia | Stan |

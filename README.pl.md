@@ -241,7 +241,7 @@ Agenci mogą patrzeć na Twój prawdziwy ekran, a jeśli pozwolisz, także klika
 - **Mysz**: `click X Y` (`--right`, `--middle`, `--double`, `--triple`, `--with ctrl+shift`), `move`, `drag X1 Y1 X2 Y2`, `down` i `up` do przytrzymania przycisku, `scroll [X Y] up|down|left|right N`.
 - **Klawiatura**: `type "tekst"`, także z polskimi literami (`--paste` idzie przez schowek), `key ctrl+s` albo kilka po kolei (`"ctrl+a delete"`), `hold shift --ms 500`, `key-down` i `key-up`.
 - **Inne**: `windows`, `focus ID`, `clipboard [tekst]`, `wait MS`, `cursor`, `info` oraz `steps '[…]'`: do 50 działań naraz z jednym zrzutem na końcu. `--shot` dodaje zrzut po każdym działaniu. Polecenia mają też polskie nazwy, na przykład `zrzut`, `klik`, `pisz`.
-- **Kto steruje**: przy kursorze idzie kolorowa strzałka. Claude Code jest pomarańczowy, Codex grafitowy, Antigravity niebieski, OpenCode bursztynowy, agenci OctoCode fioletowi, a ich subagenci jasnofioletowi. Po najechaniu widać nazwę, na przykład `octocode-agent-deepseek` albo `octocode-subagent-deepseek-1`. Pasek nad rozmową pokazuje, który agent przed chwilą używał pulpitu. Jego przycisk Zatrzymaj przerywa agenta i wyłącza sterowanie.
+- **Kto steruje**: agent ma własną kolorową strzałkę, która płynnie leci do każdego celu. Twoja mysz skacze tam tylko na czas kliknięcia i wraca tam, gdzie ją zostawiłeś. Claude Code jest pomarańczowy, Codex grafitowy, Antigravity niebieski, OpenCode bursztynowy, agenci OctoCode fioletowi, a ich subagenci jasnofioletowi. Po najechaniu na strzałkę widać nazwę, na przykład `octocode-agent-deepseek` albo `octocode-subagent-deepseek-1`. Z wyłączoną strzałką agent płynnie jeździ Twoją myszą. Pasek nad rozmową pokazuje, który agent przed chwilą używał pulpitu. Jego przycisk Zatrzymaj przerywa agenta i wyłącza sterowanie. KDE i X11 mają jedną prawdziwą mysz, więc kliknięcie i tak potrzebuje jej na ułamek sekundy.
 - **Bezpieczeństwo**: gdy ruszysz myszą, działanie agenta się przerywa; najechanie na jego strzałkę się nie liczy. Gdy OctoCode czeka na Twoją zgodę na polecenie, żaden agent nie kliknie ani nie napisze, więc nie naciśnie sam Uruchom. Przytrzymane klawisze i przyciski puszczają się najpóźniej po minucie. Tryb zmienia tylko człowiek w terminalu, poleceniem `octo-pulpit on|look|off`. To chroni przed pomyłkami modeli, ale nie jest piaskownicą.
 - **Prywatność**: zrzut pokazuje wszystko, co jest na ekranie, także inne okna, i trafia do dostawcy modelu.
 
@@ -257,7 +257,7 @@ Zamiast `claude` wpisz `codex`, `opencode` albo `antigravity`. Każde uruchamia 
 
 Aplikacja na telefon pokazuje ten sam pasek, więc z kanapy widać, który agent klika, i można go zatrzymać jednym dotknięciem.
 
-_Sprawdzone na X11 w Xvfb i z atrapą portalu. Prawdziwych sesji KDE i GNOME jeszcze nie sprawdzono._
+_Sprawdzone na X11 w Xvfb, w ukrytym wirtualnym KWin (strzałka, jej lot, fokus i powrót myszy) i z atrapą portalu. Prawdziwego okienka zgody KDE i GNOME jeszcze nie sprawdzono._
 
 ### Lista zadań w rozmowie
 

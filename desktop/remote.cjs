@@ -7,6 +7,7 @@ const crypto = require('node:crypto')
 const fs = require('node:fs')
 const fsp = require('node:fs/promises')
 const os = require('node:os')
+const { execFile } = require('node:child_process')
 const path = require('node:path')
 const { pipeline } = require('node:stream/promises')
 const cert = require('./cert.cjs')
@@ -91,11 +92,25 @@ class Remote {
     }
     return out
   }
+  /** Sieci, z których może przyjść telefon, jako adres/maska, np. 192.168.1.0/24. */
+  nets() {
+    const out = new Set()
+    for (const [name, list] of Object.entries(os.networkInterfaces())) {
+      if (VIRTUAL.test(name)) continue
+      for (const a of list || []) {
+        if (a.family !== 'IPv4' || a.internal || !a.cidr) continue
+        const bits = Number(a.cidr.split('/')[1]), ip = a.address.split('.').reduce((n, x) => n * 256 + Number(x), 0)
+        const net = bits ? ip - ip % 2 ** (32 - bits) : 0
+        out.add([24, 16, 8, 0].map(s => Math.floor(net / 2 ** s) % 256).join('.') + '/' + bits)
+      }
+    }
+    return [...out]
+  }
   view() {
     const online = new Set([...this.clients].map(c => c.device.id))
     return {
       on: this.on, running: !!this.server, port: this.o.port, name: this.o.name, error: this.error, discovery: this.discovery,
-      fp: this.on ? this.identity().fp : '', addresses: this.server ? this.addresses() : [],
+      fp: this.on ? this.identity().fp : '', addresses: this.server ? this.addresses() : [], nets: this.server ? this.nets() : [], ufw: !!this.ufw,
       devices: this.cfg.devices.map(d => ({ id: d.id, name: d.name, added: d.added, seen: d.seen, web: !!d.web, online: online.has(d.id) })),
       pending: [...this.pending.values()].map(p => ({ id: p.id, device: p.device, code: p.code, at: p.at }))
     }
@@ -111,6 +126,8 @@ class Remote {
   }
   async start() {
     if (!this.on || this.server) return
+    // ufw domyślnie odrzuca połączenia z sieci, a bez roota nie przeczytamy jego reguł: pokazujemy polecenie
+    execFile('systemctl', ['is-active', '--quiet', 'ufw'], { timeout: 3000 }, e => { const on = !e; if (on !== !!this.ufw) { this.ufw = on; this.changed() } })
     let id
     try { id = this.identity() } catch (error) { this.error = 'Nie mogę zapisać certyfikatu: ' + error.message; this.changed(); return }
     const server = https.createServer({ key: id.key, cert: id.cert, minVersion: 'TLSv1.2' }, (req, res) => {

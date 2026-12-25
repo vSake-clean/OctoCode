@@ -10,7 +10,10 @@ const page = `<!doctype html><meta charset="utf-8"><title>Cel pulpitu</title>
 <script>
 const log = (type, o = {}) => console.log('EV ' + JSON.stringify({ type, t: Math.round(performance.now()), ...o }))
 const b = document.getElementById('b'), t = document.getElementById('t'), s = document.getElementById('s'), d = document.getElementById('d')
-b.addEventListener('click', e => log('click', { x: e.clientX, y: e.clientY, detail: e.detail, ctrl: e.ctrlKey, shift: e.shiftKey }))
+// ruchy myszy bez przycisku przed kliknięciem: płynny dojazd daje ich kilka, skok jeden
+let free = 0
+addEventListener('mousemove', e => { if (!e.buttons) free++ })
+b.addEventListener('click', e => { log('click', { x: e.clientX, y: e.clientY, detail: e.detail, ctrl: e.ctrlKey, shift: e.shiftKey, free }); free = 0 })
 b.addEventListener('dblclick', e => log('dblclick', { x: e.clientX, y: e.clientY }))
 b.addEventListener('contextmenu', e => { e.preventDefault(); log('contextmenu', { x: e.clientX, y: e.clientY }) })
 b.addEventListener('auxclick', e => log('auxclick', { button: e.button }))
